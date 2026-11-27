@@ -61,6 +61,57 @@ async function main(){
       e.h.unmount();gate.resolve(status());await tick();assert.equal(e.h.lateWrites,0)
     }finally{if(e&&!e.h.unmounted)e.h.unmount();time.restore()}
   })
+  await test('slow first scan opens spare slot at 3s so medium second scan and following repos finish without false deferred',async()=>{
+    const time=clock();let e
+    try{
+      const slowA=deferred(),c=new StatusCoordinator({slowScanMs:3000,maxActiveScans:2,writeWaitMs:10000})
+      e=hookEnv(['a-slow','b-medium','c-fast','d-fast'],key=>c.read(key,()=>c.scan(key,'列表下拉',async()=>{
+        if(key==='a-slow') return slowA.promise
+        const ms=key==='b-medium'?5000:500
+        await new Promise(resolve=>setTimeout(resolve,ms))
+        return status({ahead:key==='b-medium'?1:0})
+      })))
+      e.api().appear();const cycle=e.api().refreshAll(true);await tick();await time.advance(0)
+      await time.advance(10000);await cycle
+      const view=e.api()
+      assert.equal(view.repoRefreshMap['a-slow'].phase,'slow')
+      assert.equal(view.statusMap['b-medium'].ahead,1);assert.equal(view.repoRefreshMap['b-medium'],undefined)
+      assert.equal(view.statusMap['c-fast'].workdirOk,true);assert.equal(view.repoRefreshMap['c-fast'],undefined)
+      assert.equal(view.statusMap['d-fast'].workdirOk,true);assert.equal(view.repoRefreshMap['d-fast'],undefined)
+      slowA.resolve(status());await tick();await time.advance(100)
+      assert.equal(e.api().statusMap['a-slow'].workdirOk,true);assert.equal(e.api().repoRefreshMap['a-slow'],undefined)
+    }finally{e?.h.unmount();time.restore()}
+  })
+  await test('deferred repos automatically drain once slow reads finish without exceeding concurrency cap',async()=>{
+    const time=clock();let e
+    try{
+      const slowA=deferred(),slowB=deferred()
+      let active=0,peak=0
+      e=hookEnv(['a','b','c','d','e'],async key=>{
+        peak=Math.max(peak,++active)
+        try{
+          if(key==='a') return await slowA.promise
+          if(key==='b') return await slowB.promise
+          await new Promise(resolve=>setTimeout(resolve,200))
+          return status({uncommitted:key==='e'?3:0})
+        }finally{active--}
+      })
+      e.api().appear();const pending=e.api().refreshAll(true);await tick();await time.advance(0);await time.advance(10000);await pending
+      assert.equal(e.calls.length,2)
+      assert.equal(e.api().repoRefreshMap.c.phase,'deferred')
+      assert.equal(e.api().repoRefreshMap.d.phase,'deferred')
+      assert.equal(e.api().repoRefreshMap.e.phase,'deferred')
+      // Release first slow read: deferred queue drains one-by-one while second slow read still holds one slot.
+      slowA.resolve(status());await tick();await time.advance(1000)
+      assert.equal(peak,2)
+      assert.equal(e.api().statusMap.a.workdirOk,true)
+      assert.equal(e.api().statusMap.c.workdirOk,true);assert.equal(e.api().repoRefreshMap.c,undefined)
+      assert.equal(e.api().statusMap.d.workdirOk,true);assert.equal(e.api().repoRefreshMap.d,undefined)
+      assert.equal(e.api().statusMap.e.uncommitted,3);assert.equal(e.api().repoRefreshMap.e,undefined)
+      slowB.resolve(status());await tick();await time.advance(100)
+      assert.equal(e.api().statusMap.b.workdirOk,true);assert.equal(e.api().repoRefreshMap.b,undefined)
+    }finally{e?.h.unmount();time.restore()}
+  })
   await test('unresolved snapshot does not gate refresh; hidden bulk-added repos do not enqueue scans; reentry resumes without duplicates',async()=>{
     const time=clock();let e
     try{

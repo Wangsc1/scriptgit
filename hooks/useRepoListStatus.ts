@@ -6,6 +6,7 @@ import { sortReposByGithubUpdated } from "../utils/repoSort"
 import { useRepoGithubUpdated } from "./useRepoGithubUpdated"
 
 export type RepoRefreshState = { phase: "queued" | "reading" | "slow" | "error" | "deferred"; message?: string }
+type DeferredRead = { repo: RepoMeta; force: boolean; source: string; epoch: number }
 const VIEW_WAIT_MS = 10_000
 const MAX_READS = 2
 
@@ -47,6 +48,7 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
     active: false, epoch: 0, rerun: false, forceNext: false, forcing: false,
     pending: null as Promise<void> | null,
     reads: new Map<string, { promise: Promise<RepoListStatus>; startedAt: number }>(),
+    deferred: new Map<string, DeferredRead>(),
   })
   const exists = (key: string) => listRepos().some(repo => repo.bookmarkName === key)
 
@@ -83,6 +85,7 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
   function stop() {
     githubUpdated.stop()
     state.current.active = false
+    state.current.deferred.clear()
     publish() // 取消待发布计时器，不在隐藏/卸载后写 UI 状态。
     state.current.epoch++
     state.current.rerun = false
@@ -90,6 +93,21 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
     // 不终止仍在进行的原生读取；返回页面只能复用它，不能启动同仓第二次读取。
   }
   useEffect(() => stop, [])
+
+  function drainDeferred() {
+    if (!state.current.active) {
+      state.current.deferred.clear()
+      return
+    }
+    while (state.current.reads.size < MAX_READS && state.current.deferred.size > 0) {
+      const next = state.current.deferred.entries().next().value as [string, DeferredRead] | undefined
+      if (!next) break
+      const [key, item] = next
+      state.current.deferred.delete(key)
+      if (item.epoch !== state.current.epoch || !exists(key)) continue
+      void readForView(item.repo, item.force, item.source, item.epoch)
+    }
+  }
 
   function startRead(repo: RepoMeta, force: boolean, source: string) {
     const key = repo.bookmarkName
@@ -106,31 +124,45 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
       schedulePublish()
       setRefresh(key, status.error ? { phase: "error", message: status.error } : undefined)
     }, error => {
+      if (!state.current.active || !exists(key)) return
       setRefresh(key, { phase: "error", message: String(error?.message || error) })
     }).finally(() => {
       if (state.current.reads.get(key) === entry) state.current.reads.delete(key)
+      drainDeferred()
     })
     return entry
   }
 
-  async function readForView(repo: RepoMeta, force: boolean, source: string, epoch: number) {
+  async function readForView(
+    repo: RepoMeta,
+    force: boolean,
+    source: string,
+    epoch: number
+  ): Promise<"done" | "slow" | "deferred"> {
     const key = repo.bookmarkName
     const current = () => state.current.active && state.current.epoch === epoch && exists(key)
     const entry = startRead(repo, force, source)
     if (!entry) {
-      if (current()) setRefresh(key, { phase: "deferred", message: "已有两个状态读取仍在进行，本仓暂未扫描；请稍后重试" })
-      return
+      if (current()) {
+        state.current.deferred.set(key, { repo, force, source, epoch })
+        setRefresh(key, { phase: "deferred", message: "已有两个状态读取仍在进行，空闲后将自动扫描" })
+      }
+      return "deferred"
     }
+    state.current.deferred.delete(key)
     if (current()) setRefresh(key, { phase: "reading" })
     const done = await waitForView(entry.promise, VIEW_WAIT_MS - (Date.now() - entry.startedAt))
     if (!done && current() && state.current.reads.get(key) === entry) {
       setRefresh(key, { phase: "slow", message: "状态读取较慢，原任务仍在后台进行；重试会复用它，不会重复扫描。尚不能判定目录失效。" })
+      return "slow"
     }
+    return done ? "done" : "slow"
   }
 
   async function refreshRound(force: boolean) {
     const epoch = state.current.epoch
     const current = () => state.current.active && state.current.epoch === epoch
+    state.current.deferred.clear()
     const latest = listRepos()
     setRepos(latest)
     const statuses = cachedStatuses(latest)
@@ -151,12 +183,20 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
       while (current()) {
         const repo = targets[cursor++]
         if (!repo) return
-        await readForView(repo, force, force ? "列表下拉" : "列表出现", epoch)
+        const outcome = await readForView(repo, force, force ? "列表下拉" : "列表出现", epoch)
         completed++
         if (current()) setProgress({ running: true, completed, total: targets.length, current: repo.name })
+        // 该仓库超时但仍在后台占着一个读取槽位：退出本 worker，把其余仓库留给仍在正常运行的 worker，避免瞬间抢空误标 deferred。
+        if (outcome === "slow") return
       }
     }
     await Promise.all(Array.from({ length: Math.min(MAX_READS, targets.length) }, () => worker()))
+    while (current() && cursor < targets.length) {
+      const repo = targets[cursor++]
+      await readForView(repo, force, force ? "列表下拉" : "列表出现", epoch)
+      completed++
+      if (current()) setProgress({ running: true, completed, total: targets.length, current: repo.name })
+    }
     if (current()) {
       publish()
       setProgress({ running: false, completed, total: targets.length, current: "" })
@@ -209,6 +249,7 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
   }
 
   function forgetRepo(bookmarkName: string) {
+    state.current.deferred.delete(bookmarkName)
     setStatusMap(previous => { const next = { ...previous }; delete next[bookmarkName]; return next })
     setRepoRefreshMap(previous => { const next = { ...previous }; delete next[bookmarkName]; return next })
   }

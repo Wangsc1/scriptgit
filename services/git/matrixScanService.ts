@@ -5,9 +5,9 @@ import { findRepo, listRepos, getGitdirPath } from "../repoStore"
 import type { GitContext } from "./runtime"
 
 export type StatusMatrix = [string, number, number, number][]
-// 保持常态串行；慢任务不释放同仓读锁，只给其它仓库一个备用扫描槽。
+// 保持常态串行；慢任务不释放同仓读锁，3 秒后为其它仓库开放一个备用扫描槽，避免第二个仓因排队过久被上层视图超时误判。
 export const statusCoordinator = new StatusCoordinator<StatusMatrix>({
-  slowScanMs: 8_000, maxActiveScans: 2, writeWaitMs: 10_000,
+  slowScanMs: 3_000, maxActiveScans: 2, writeWaitMs: 10_000,
 })
 let scanSequence = 0
 let mutationSequence = 0
