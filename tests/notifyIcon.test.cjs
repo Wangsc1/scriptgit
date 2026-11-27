@@ -70,7 +70,7 @@ async function main(){
  const Clone=load('pages/ClonePage.tsx',{
   scripting:ui,'../components/FormRow':{FormRow:'FormRow'},'../components/AvatarView':{AvatarView:'AvatarView'},'../components/BusyOverlay':{BusyOverlay:'BusyOverlay'},...toastMocks,
   '../hooks/useGitHubUserSearch':{useGitHubUserSearch:()=>({candidates:[],total:null,changeQuery(){},selectUser(){}})},
-  '../utils/displayPaths':load('utils/displayPaths.ts'),'../services/cloneDiagnostics':{runDirectoryCheck:async()=>''},
+  '../utils/displayPaths':load('utils/displayPaths.ts'),
   '../utils/clonedGithubRepos':marker,'../services/repoStore':{listRepos:()=>[],pickDirectory:async()=>null},
   '../services/gitService':progress,'../services/cloneWorkspace':e.workspace,
   '../services/cloneQueue':{runCloneQueue:async(requests,destination,options)=>{

@@ -297,7 +297,7 @@ export function createFS(
       const entries = await fileManager.readDirectory(dirPath)
       // FileManager 可能返回绝对路径或相对名；
       // isomorphic-git 要求 readdir 只返回 basename，否则 statusMatrix 会把工作区误判为全部删除
-      return entries.map((entry) => {
+      return entries.map((entry: string) => {
         const raw = String(entry || "")
         if (!raw) return raw
         // 去掉末尾斜杠

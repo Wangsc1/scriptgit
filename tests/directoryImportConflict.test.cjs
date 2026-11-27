@@ -14,7 +14,7 @@ const fm={
  createDirectory:async p=>{trace.push(['mkdir',p]);fs.mkdirSync(p)},copyFile:async(s,d)=>{trace.push(['copy',d]);if(copyFail)throw Error('injected copy failure');fs.copyFileSync(s,d,fs.constants.COPYFILE_EXCL)},
 }
 global.FileManager=fm
-const service=load('services/git/localFileService.ts',{'../repoStore':{resolveWorkdir:()=>work},'../localImportExecution':{},})
+const service=load('services/git/localFileService.ts',{'../repoStore':{resolveWorkdir:()=>work},'../localImportExecution':{},'../../utils/imageDiff':load('utils/imageDiff.ts',{'./format':load('utils/format.ts')})})
 const importer=source=>service.importLocalDirectoryInternal('repo',source,work)
 function snapshot(root){const out={};function walk(p){for(const n of fs.readdirSync(p)){const c=p+'/'+n,s=fs.lstatSync(c);out[c]=s.isDirectory()?['dir']:s.isSymbolicLink()?['link',fs.readlinkSync(c)]:['file',fs.readFileSync(c).toString('base64')];if(s.isDirectory())walk(c)}}walk(root);return out}
 function source(name){const p=sources+'/'+name;fs.mkdirSync(p);return p}

@@ -51,12 +51,28 @@ export function repoNameFromUrl(url: string): string {
   return name || "repo"
 }
 
-/** 字节 → 人类可读大小 */
+/** 字节 → 人类可读大小（可空/负数返回空串，供列表元数据使用） */
 export function formatBytes(bytes?: number): string {
-  if (bytes == null || bytes < 0) return ""
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return ""
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+/** 字节 → 人类可读大小（始终返回有效文本，0/负数/非有限数返回 "0 B"） */
+export function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
+  if (bytes < 1024) return `${bytes} B`
+  const units = ["KB", "MB", "GB"]
+  let value = bytes / 1024
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
+  }
+  const text = value >= 100 ? String(Math.round(value)) : value.toFixed(1)
+  return `${text} ${units[unit]}`
 }
 
 /** 时间戳 → 短日期（列表用）：今天/昨天/月/日/年 */

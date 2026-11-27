@@ -1,6 +1,7 @@
 /* Original List/native-row structure and JS wiring only; not native layout/drop validation. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
 const {load,mount,ui,all,tick}=require('./remoteFiles.test.cjs')
+const {isFolderRow}=require('./standardTreeHelpers.js')
 const source=fs.readFileSync(path.join(__dirname,'../pages/RepoDetailPage.tsx'),'utf8'),mocks={scripting:ui}
 for(const match of source.matchAll(/import\s+\{([^}]+)\}\s+from\s+"([^"]+)"/g)){
  const [,names,module]=match;if(module==='scripting')continue;mocks[module]={}
@@ -20,6 +21,7 @@ mocks['../utils/format']={suggestCommitTitle:()=>'',shortOid(){}}
 const Parent=load('pages/RepoDetailPage.tsx',mocks).RepoDetailPage
 const FilesTab=load('pages/FilesTab.tsx',{
  scripting:ui,
+ '../components/StandardFolderRow':load('components/StandardFolderRow.tsx',{scripting:ui}),
  '../utils/fileTree':load('utils/fileTree.ts'),'../utils/fileListPerformance':load('utils/fileListPerformance.ts'),'../utils/format':{formatBytes:String,formatDate:String},
  '../constants/colors':{},'../components/NameInputSheet':{NameInputSheet:'NameInputSheet'},'../services/repoStore':{resolveWorkdir:()=>'/work'},
  '../services/localImportExecution':load('services/localImportExecution.ts'),'../services/localFileImport':{},'../services/localImportBatchSummary':load('services/localImportBatchSummary.ts'),'../services/gitService':{},
@@ -54,14 +56,14 @@ async function main(){
   if(tab===0){
    const fileNode=all(content.tree).find(n=>n.type===FilesTab),fileHost=mount(fileNode.type,fileNode.props,{effectUpdates:true})
    await tick();fileHost.render();assert.equal(fileHost.tree.type,'Section')
-   const nodes=all(expand(fileHost.tree)),folder=nodes.find(n=>n.type==='DisclosureGroup'),file=nodes.find(n=>n.type==='Button'&&n.props.contextMenu)
+   const nodes=all(expand(fileHost.tree)),folder=nodes.find(n=>isFolderRow(n)),file=nodes.find(n=>n.type==='Button'&&!isFolderRow(n)&&n.props.contextMenu)
    assert.equal(folder.props.onDrop,undefined);assert.equal(file.props.onDrag,undefined);assert.ok(all(file.props.contextMenu.menuItems).some(n=>n.props.title==='移动到…'),'file long-press menu has move-to')
-   assert.equal(folder.props.label.props.background,undefined);assert.equal(folder.props.padding,undefined)
+   assert.equal(folder.props.background,undefined);assert.equal(folder.props.padding,undefined)
    assert.equal(folder.props.trailingSwipeActions.allowsFullSwipe,false)
    assert.equal(file.props.trailingSwipeActions.allowsFullSwipe,false)
    assert.ok(nodes.every(n=>!n.props?.gesture&&!n.props?.simultaneousGesture&&!n.props?.highPriorityGesture&&!n.props?.defersSystemGestures))
    assert.ok(nodes.every(n=>n.props?.frame?.maxHeight!=='infinity'))
-   folder.props.onChanged(true);fileHost.render();assert.ok(all(expand(fileHost.tree)).some(n=>n.type==='Text'&&n.children.includes('keep')))
+   folder.props.action();fileHost.render();assert.ok(all(expand(fileHost.tree)).some(n=>n.type==='Text'&&n.children.includes('keep')))
    fileHost.unmount();assert.equal(fileHost.lateWrites,0)
   }else assert.ok(all(content.tree).some(n=>n.type===(tab===1?'StashTab':'HistoryTab')))
   content.unmount()

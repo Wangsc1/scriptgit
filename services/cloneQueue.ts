@@ -54,7 +54,7 @@ export async function runCloneQueue(requests: CloneRequest[], destination: Clone
           } catch (_e) { return repo.workdir ? key(repo.workdir) === targetKey : false }
         })
         const names = await FileManager.readDirectory(root)
-        const collision = names.some(name => key(name) === key(request.name))
+        const collision = names.some((name: string) => key(name) === key(request.name))
         const diskExists = seen.has(targetKey) || registered || collision ? false : await FileManager.exists(path)
         if (seen.has(targetKey) || registered || collision || diskExists) {
           let message = "磁盘上已有同名项，但没有对应的已注册仓库，未覆盖"
@@ -97,7 +97,7 @@ export async function runCloneQueue(requests: CloneRequest[], destination: Clone
           options.cancelToken.throwIfCancelled()
           // 再检查一次，防止下载期间目标被其它操作创建；绝不删除/清理目标路径。
           const latest = await FileManager.readDirectory(root)
-          if (latest.some(name => key(name) === key(request.name)) || await FileManager.exists(path)) throw new Error("克隆期间目标已出现，未覆盖；请重试")
+          if (latest.some((name: string) => key(name) === key(request.name)) || await FileManager.exists(path)) throw new Error("克隆期间目标已出现，未覆盖；请重试")
           await FileManager.rename(stage, path)
           published = true
           const repo = await registerRepoByPath(path, request.name, request.url, repoId,

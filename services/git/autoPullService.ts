@@ -10,7 +10,7 @@ import { checkRemoteCancelled, createGitOnProgress, type RemoteOpOptions } from 
 export type AutoPullOptions = RemoteOpOptions & { includeAllSources?: boolean }
 export type AutoPullOutcome = { status: "updated" | "unchanged" | "skipped"; reason: string }
 class SkipAutoPull extends Error {}
-const skip = (reason: string): never => { throw new SkipAutoPull(reason) }
+function skip(reason: string): never { throw new SkipAutoPull(reason) }
 type Baseline = { branch: string; oid: string; remote: string; remoteBranch: string; url: string }
 
 async function inspect(ctx: GitContext): Promise<Baseline> {
@@ -34,10 +34,12 @@ async function inspect(ctx: GitContext): Promise<Baseline> {
   const remotes = await git.listRemotes({ fs, dir, gitdir })
   const url = remotes.find((item: { remote: string; url: string }) => item.remote === upstream!.remote)?.url
   if (!url || !/^https?:\/\//i.test(url)) skip("upstream 远端缺失或协议不支持自动拉取")
+  const remoteBranch = upstreamMergeBranch(upstream!.merge)
+  if (!remoteBranch) skip("当前分支 upstream 合并配置无效")
   // 不复用状态缓存；ignored=true 也保护可能被新远端文件覆盖的忽略/未跟踪文件。
   const matrix = await git.statusMatrix({ fs, dir, gitdir, ignored: true, filter: (path: string) => path !== ".git" && !path.startsWith(".git/") })
   if (matrix.some((row: [string, number, number, number]) => row[1] !== row[2] || row[2] !== row[3])) skip("存在未提交、暂存或未跟踪文件，保留本地内容")
-  return { branch, oid, remote: upstream!.remote, remoteBranch: upstreamMergeBranch(upstream!.merge), url }
+  return { branch, oid, remote: upstream!.remote, remoteBranch, url }
 }
 function same(a: Baseline, b: Baseline): boolean {
   return a.branch === b.branch && a.oid === b.oid && a.remote === b.remote && a.remoteBranch === b.remoteBranch && a.url === b.url

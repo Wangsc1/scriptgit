@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict')
 const {load,mount,ui,all,tick,deferred}=require('./remoteFiles.test.cjs')
 const inline=load('utils/inlineDiff.ts')
-const service=load('services/diffService.ts',{'./gitCore':{},'./repoStore':{},'../utils/inlineDiff':inline,'../utils/imageDiff':{}})
+const service=load('services/diffService.ts',{'./git/runtime':{},'../utils/inlineDiff':inline,'../utils/imageDiff':{}})
 const {editorDiff}=load('utils/editorDiff.ts',{'../services/diffService':service})
 let controllers=[],writes=[],closed=0,fail=false,versionCalls=0,diffCalls=0,wait=null
 const versions={filepath:'test.json',original:'{\n"value": 1\n}\n',current:'{\n"value": 2\n}\n',added:false,deleted:false,binary:false}

@@ -15,7 +15,7 @@ global.FileManager={
  remove:async p=>files.delete(p),
 }
 global.UIImage={fromFile:p=>{decodes.push(p);if(fail==='throw')throw Error('native decode failed');if(fail==='decode')return null;return {preparingThumbnail:size=>{thumbs.push(size);if(fail==='thumb')return null;if(fail==='change')changed=true;return {native:true,width:size.width,height:size.height,toPNGBase64String:()=>'PNG',toJPEGBase64String:q=>'JPG'+q}}}}}
-const service=load('services/git/localFileService.ts',{'../repoStore':{resolveWorkdir:()=>root},'../localImportExecution':execution})
+const service=load('services/git/localFileService.ts',{'../repoStore':{resolveWorkdir:()=>root},'../localImportExecution':execution,'../../utils/imageDiff':load('utils/imageDiff.ts',{'./format':load('utils/format.ts')})})
 let opened=[],readFailure=false,gate=null
 const page=load('components/LocalImagePreview.tsx',{'./ImageViewer':{ImageViewer:'ImageViewer',LOCAL_IMAGE_BACKGROUND:{light:'#F7F9FA',dark:'#1C1C1E'}},'../utils/localImageDisplay':load('utils/localImageDisplay.ts'),scripting:ui,'../services/localImportExecution':execution,'../services/gitService':{openLocalWorktreeFile:async(_,path)=>{opened.push(path);if(gate)await gate.promise;if(readFailure)throw Error('reopen failed');return service.readLocalFileForOpenInternal('repo',path)}}}).LocalImagePreview
 async function main(){

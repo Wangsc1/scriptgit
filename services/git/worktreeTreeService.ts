@@ -62,16 +62,16 @@ export async function readWorktreeEntries(bookmarkName: string): Promise<Worktre
         if (await FileManager.isLink(absolute)) throw new Error("工作区目录已变为符号链接，未继续枚举")
         const entries = await FileManager.readDirectory(absolute)
         // Direct-child names or absolute direct-child paths are both accepted.
-        return entries.map(item => {
+        return entries.map((item: string) => {
           const name = (item.startsWith(absolute + "/") ? item.slice(absolute.length + 1) : item).replace(/\/$/, "")
           if (!name || name === "." || name === ".." || /[\\/\x00-\x1f\x7f]/.test(name)) throw new Error("工作区目录条目格式异常，未完整加载")
           return name
         })
       })
       // A nested repository is not part of this repository's editable worktree.
-      if (relative && names.some(name => name.toLowerCase() === ".git")) return { ok: false, files: [], directories: [], untracked: [] }
+      if (relative && names.some((name: string) => name.toLowerCase() === ".git")) return { ok: false, files: [], directories: [], untracked: [] }
       for (const _name of names) if (++count > 50000) throw new Error("工作区条目超过安全上限，未完整加载")
-      const entries: Promise<Entry>[] = names.map(async (name): Promise<Entry> => {
+      const entries: Promise<Entry>[] = names.map(async (name: string): Promise<Entry> => {
         if (name.toLowerCase() === ".git") return { kind: "skip" }
         const path = relative ? relative + "/" + name : name, full = root + "/" + path
         if (full === metadata || full.startsWith(metadata + "/")) return { kind: "skip" }

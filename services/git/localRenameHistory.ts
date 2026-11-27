@@ -13,7 +13,7 @@ function read(root: string): History | undefined {
   if (typeof Storage === "undefined") return undefined
   const records = Storage.get<Record<string, History>>(KEY)
   const value = records?.[root]
-  if (!value || value.root !== root || !Array.isArray(value.events) || !value.events.every(e => safe(e.from) && safe(e.to) && typeof e.directory === "boolean")) return undefined
+  if (!value || value.root !== root || !Array.isArray(value.events) || !value.events.every((e: LocalRename) => safe(e.from) && safe(e.to) && typeof e.directory === "boolean")) return undefined
   memory.set(root, value)
   return value
 }

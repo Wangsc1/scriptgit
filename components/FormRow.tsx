@@ -54,19 +54,18 @@ export function FormRow(props: FormRowProps) {
     labelWidth = 72,
   } = props
 
-  const observable = props.observable
-  const text = observable ? observable.value : props.value
+  const text = props.observable !== undefined ? props.observable.value : props.value
   const clear = () => {
-    if (observable) observable.setValue("")
+    if (props.observable !== undefined) props.observable.setValue("")
     else props.onChanged("")
   }
 
   // observable 模式下把 Observable 直接交给输入框，不传 onChanged
   const field = secure ? (
-    observable ? (
+    props.observable ? (
       <SecureField
         label={<Text>{label}</Text>}
-        value={observable}
+        value={props.observable}
         prompt={prompt}
       />
     ) : (
@@ -77,10 +76,10 @@ export function FormRow(props: FormRowProps) {
         onChanged={props.onChanged}
       />
     )
-  ) : observable ? (
+  ) : props.observable ? (
     <TextField
       label={<Text>{label}</Text>}
-      value={observable}
+      value={props.observable}
       prompt={prompt}
       axis={multiline ? "vertical" : undefined}
     />

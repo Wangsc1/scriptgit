@@ -8,7 +8,7 @@ import { localImportStep } from "../services/localImportExecution"
 export function useLocalEntryCreation({ bookmarkName, unavailable, onChanged, onError }: {
   bookmarkName: string
   unavailable: boolean
-  onChanged: () => void | Promise<void>
+  onChanged: () => unknown | Promise<unknown>
   onError: (message: string) => void
 }) {
   const [busy, setBusy] = useState(false)

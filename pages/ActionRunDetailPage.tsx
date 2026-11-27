@@ -34,7 +34,7 @@ import { AvatarView } from "../components/AvatarView"
 import { ActionLogViewer } from "../components/ActionLogViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
-import { relativeTime } from "../utils/format"
+import { formatByteSize, relativeTime } from "../utils/format"
 import { formatStepDuration } from "../utils/actionsLog"
 import { rerunAvailability, rerunModeLabel, type RerunMode } from "../utils/actionsRerun"
 import {
@@ -254,13 +254,6 @@ export function ActionRunDetailPage({
     }
   }
 
-  /** 格式化文件大小 */
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  }
-
   async function handleDownload(artifact: ActionArtifact) {
     if (downloadingId != null) return
     setDownloadingId(artifact.id)
@@ -277,7 +270,7 @@ export function ActionRunDetailPage({
         destination: filepath,
         headers,
       })
-      task.onProgress = (details) => {
+      task.onProgress = (details: { totalBytesExpectedToWrite: number; totalBytesWritten: number; progress: number }) => {
         if (details.totalBytesExpectedToWrite > 0) {
           setDownloadProgress(details.totalBytesWritten / details.totalBytesExpectedToWrite)
         } else {
@@ -285,7 +278,7 @@ export function ActionRunDetailPage({
         }
       }
       await new Promise<void>((resolve, reject) => {
-        task.onFinishDownload = (error, _details) => {
+        task.onFinishDownload = (error: unknown, _details: unknown) => {
           if (error) reject(error)
           else resolve()
         }
@@ -573,7 +566,7 @@ export function ActionRunDetailPage({
                         {artifact.name}
                       </Text>
                       <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                        {formatBytes(artifact.sizeInBytes)}
+                        {formatByteSize(artifact.sizeInBytes)}
                         {artifact.expired ? " · 已过期" : " · 有效"}
                         · 创建于 {relativeTime(artifact.createdAt)}
                       </Text>

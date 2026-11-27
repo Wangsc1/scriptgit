@@ -41,33 +41,70 @@ export const STORAGE_KEYS = {
 } as const
 
 // private 域（widget 与主脚本同属一个脚本，共享同一 private 域）
+// 高频读取的仓库列表与快照使用进程内写穿缓存，避免列表刷新/状态扫描反复反序列化；
+// 绑定当前 Storage 对象引用，若宿主或测试替换了全局 Storage 实例则自动失效。
+let cachedStorageRef: unknown = null
+let cachedRepos: RepoMeta[] | null = null
+let cachedSnapshots: Record<string, RepoSnapshot> | null = null
+
+function syncStorageRef(): void {
+  const current = typeof Storage !== "undefined" ? Storage : null
+  if (current !== cachedStorageRef) {
+    cachedStorageRef = current
+    cachedRepos = null
+    cachedSnapshots = null
+  }
+}
+
+/** 显式清空内存读缓存（测试或外部直接修改 Storage 后使用） */
+export function clearStorageCache(): void {
+  cachedRepos = null
+  cachedSnapshots = null
+}
 
 // === 仓库列表 ===
 
 /** 读取仓库列表（无数据返回空数组） */
 export function readRepos(): RepoMeta[] {
-  return Storage.get<RepoMeta[]>(STORAGE_KEYS.repos) ?? []
+  syncStorageRef()
+  if (cachedRepos === null) {
+    const loaded: RepoMeta[] = Storage.get<RepoMeta[]>(STORAGE_KEYS.repos) ?? []
+    cachedRepos = loaded
+    return loaded.map((repo) => ({ ...repo }))
+  }
+  return cachedRepos.map((repo) => ({ ...repo }))
 }
 
 /** 写入整个仓库列表 */
 export function writeRepos(repos: RepoMeta[]): void {
+  syncStorageRef()
   if (!Storage.set(STORAGE_KEYS.repos, repos)) {
     throw new Error("仓库路径保存失败")
   }
+  cachedRepos = repos.map((repo) => ({ ...repo }))
 }
 
 // === 快照 ===
 
 /** 读取全部仓库的同步快照 */
 export function readSnapshots(): Record<string, RepoSnapshot> {
-  return Storage.get<Record<string, RepoSnapshot>>(STORAGE_KEYS.snapshots) ?? {}
+  syncStorageRef()
+  if (cachedSnapshots === null) {
+    const loaded: Record<string, RepoSnapshot> =
+      Storage.get<Record<string, RepoSnapshot>>(STORAGE_KEYS.snapshots) ?? {}
+    cachedSnapshots = loaded
+    return { ...loaded }
+  }
+  return { ...cachedSnapshots }
 }
 
 /** 写入全部快照 */
 export function writeSnapshots(snaps: Record<string, RepoSnapshot>): void {
+  syncStorageRef()
   if (!Storage.set(STORAGE_KEYS.snapshots, snaps)) {
     throw new Error("仓库快照保存失败")
   }
+  cachedSnapshots = { ...snaps }
 }
 
 // === Git 身份 ===

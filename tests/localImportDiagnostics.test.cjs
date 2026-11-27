@@ -23,7 +23,7 @@ global.Photos={pick:async()=>{
 global.ImageIO={readMetadata:async()=>{initiation.push(['ImageIO.readMetadata',main]);return {pixelWidth:1}}}
 const created=new Set()
 global.FileManager={stat:async()=>({size:3,creationDate:1,modificationDate:1}),isLink:async()=>false,isFile:async()=>true,isDirectory:async p=>p==='/work',readDirectory:async()=>[],exists:async p=>p==='/work'||created.has(p),copyFile:async(s,d)=>{initiation.push(['copyFile',main]);created.add(d)},remove:async()=>{if(mode==='cleanup')throw Error(timerText)}}
-const batchInternal=load('services/git/localFileService.ts',{'../repoStore':{resolveWorkdir:()=>'/work'},'../localImportExecution':execution})
+const batchInternal=load('services/git/localFileService.ts',{'../repoStore':{resolveWorkdir:()=>'/work'},'../localImportExecution':execution,'../../utils/imageDiff':load('utils/imageDiff.ts',{'./format':load('utils/format.ts')})})
 const picker=load('services/localFileImport.ts',{'./localImportExecution':execution})
 const FilesTab=load('pages/FilesTab.tsx',{
  '../services/localImportBatchSummary':load('services/localImportBatchSummary.ts'),

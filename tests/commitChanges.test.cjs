@@ -19,10 +19,10 @@ const engine=new Proxy(git,{get:(t,key)=>key!=='readBlob'?t[key]:async options=>
   return await t.readBlob(options)
  }finally{stats.activeFiles.delete(file)}
 }})
-const fmt=load('utils/format.ts'),colors=load('constants/colors.ts'),inline=load('utils/inlineDiff.ts'),imageDiff=load('utils/imageDiff.ts'),fileTree=load('utils/fileTree.ts')
+const fmt=load('utils/format.ts'),colors=load('constants/colors.ts'),inline=load('utils/inlineDiff.ts'),imageDiff=load('utils/imageDiff.ts',{'./format':fmt}),fileTree=load('utils/fileTree.ts')
 const runtime={getCtx:async()=>({git:engine,fs,dir,gitdir})}
 const commitService=load('services/git/commitService.ts',{'../../utils/performance':{measureOperation:(_,fn)=>fn()},'./runtime':runtime})
-const diffService=load('services/diffService.ts',{'./gitCore':{loadGitEngine:async()=>({git:engine}),createFS:()=>fs},'./repoStore':{resolveWorkdir:()=>dir,findRepo:()=>({}),getGitdirPath:()=>gitdir},'../utils/inlineDiff':inline,'../utils/imageDiff':imageDiff})
+const diffService=load('services/diffService.ts',{'./git/runtime':runtime,'../utils/inlineDiff':inline,'../utils/imageDiff':imageDiff})
 const changes=load('utils/commitChanges.ts',{})
 const treeNode=load('components/CommitFileTree.tsx',{scripting:ui,'../pages/CommitDiffPage':{CommitDiffPage:'CommitDiffPage'},'../constants/colors':colors}).CommitFileTreeNode
 const view=load("components/CommitChangesView.tsx",{scripting:ui,'./DiffViewer':{DiffViewer:'DiffViewer'},'../pages/CommitDiffPage':{CommitDiffPage:'CommitDiffPage'},'../utils/format':fmt,'../utils/commitChanges':changes,'../constants/colors':colors})

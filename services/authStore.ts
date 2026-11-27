@@ -85,6 +85,13 @@ export function getAuth(): { username: string; password: string } | null {
   return { username, password: token }
 }
 
+/** 读取当前认证凭据；未配置时抛出统一提示 */
+export function requireAuth(): { username: string; password: string } {
+  const auth = getAuth()
+  if (!auth) throw new Error("未配置 GitHub Token，请在设置页添加")
+  return auth
+}
+
 // === Git 提交作者：自动使用当前 Token 对应账号 ===
 
 /** 显式 override 供内部操作保留作者；不再读取旧的手工身份设置。 */

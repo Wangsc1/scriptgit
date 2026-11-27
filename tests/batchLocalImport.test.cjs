@@ -21,7 +21,7 @@ global.PHPickerFilter={images:()=> 'images'}
 global.ImageIO={readMetadata:async()=>({pixelWidth:100})}
 const execution=load('services/localImportExecution.ts')
 const picker=load('services/localFileImport.ts',{'./localImportExecution':execution})
-const internal=load('services/git/localFileService.ts',{'../repoStore':{resolveWorkdir:()=>root},'../localImportExecution':execution})
+const internal=load('services/git/localFileService.ts',{'../repoStore':{resolveWorkdir:()=>root},'../localImportExecution':execution,'../../utils/imageDiff':load('utils/imageDiff.ts',{'./format':load('utils/format.ts')})})
 const {localImportBatchSummary:summary}=load('services/localImportBatchSummary.ts')
 const {StatusCoordinator}=load('utils/statusCoordinator.ts'),coordinator=new StatusCoordinator()
 const guard=()=>{if(!writeAllowed)throw Error('state changed')}

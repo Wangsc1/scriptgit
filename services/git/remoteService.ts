@@ -1,5 +1,5 @@
 import { createHttpTransport, createFS, loadGitEngine } from "../gitCore"
-import { getAuth } from "../authStore"
+import { getAuth, requireAuth } from "../authStore"
 import { DEFAULT_BRANCH } from "../../constants/git"
 import { desiredOriginAfterFailedPush } from "../../utils/gitSync"
 import {
@@ -19,12 +19,6 @@ import {
 
 export interface CloneOptions extends RemoteOpOptions {
   upstream?: { url: string }
-}
-
-function requireAuth(): { username: string; password: string } {
-  const auth = getAuth()
-  if (!auth) throw new Error("未配置 GitHub Token，请在设置页添加")
-  return auth
 }
 
 /**

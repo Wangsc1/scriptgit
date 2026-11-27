@@ -167,7 +167,7 @@ async function main(){
 
   function page(e,api={},queue=e.queue){
     const useToast=load('hooks/useToast.ts',{scripting:ui}).useToast
-    return load('pages/ClonePage.tsx',{'../utils/displayPaths':load('utils/displayPaths.ts'),'../services/cloneDiagnostics':{runDirectoryCheck:async()=>''},
+    return load('pages/ClonePage.tsx',{'../utils/displayPaths':load('utils/displayPaths.ts'),
       scripting:ui,'../components/AvatarView':{AvatarView:'AvatarView'},'../hooks/useGitHubUserSearch':load('hooks/useGitHubUserSearch.ts',{scripting:ui,'../api/githubApi':{searchGitHubUsers:async()=>({items:[],total:0,hasMore:false,limited:false,incomplete:false})}}),'../components/FormRow':{FormRow:'FormRow'},'../components/BusyOverlay':{BusyOverlay:'BusyOverlay'},'../components/Toast':{toastContent:message=>global.__jsx('Text',{},message)},'../hooks/useToast':{useToast},
       '../utils/clonedGithubRepos':load('utils/clonedGithubRepos.ts',{'./github':load('utils/github.ts')}),'../services/repoStore':{listRepos:e.store.listRepos,pickDirectory:async()=>({path:'/external',accessBookmarkName:null})},'../services/gitService':{RemoteCancelToken},'../services/cloneWorkspace':e.workspace,'../services/cloneQueue':queue,
       '../services/authStore':{hasToken:()=>true},'../services/notifyService':{notifySync:async()=>{},notifyError:async()=>{}},

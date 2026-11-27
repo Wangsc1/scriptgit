@@ -18,17 +18,17 @@ export function FileChangeSwitcher({ selection, content, changes, disabled, stat
     setFailed(false)
     ImageRenderer.toUIImage(<Text font={{ name: "Menlo", size: 13 }} fontWeight="semibold"
       foregroundStyle={COLOR_ORANGE} padding={{ horizontal: 2, vertical: 3 }}>{label}</Text>)
-      .then(image => {
+      .then((image: UIImage) => {
         // Native tab bars can template UIImage even when Image asks for original.
         // Bake the shared status orange into the native image itself.
         const original = image.withTintColor(COLOR_ORANGE, "alwaysOriginal")
         if (!original) throw new Error("无法生成原色改动数量")
         if (alive) setRendered({ stamp, image: original })
       })
-      .catch(e => { console.warn("改动数量标签渲染失败: " + String(e)); if (alive) setFailed(true) })
+      .catch((e: unknown) => { console.warn("改动数量标签渲染失败: " + String(e)); if (alive) setFailed(true) })
     return () => { alive = false }
   }, [stamp])
-  return <TabView tabIndex={selection.value} onTabIndexChanged={value => selection.setValue(value)} disabled={disabled}
+  return <TabView tabIndex={selection.value} onTabIndexChanged={(value: number) => selection.setValue(value)} disabled={disabled}
     background={{ light: "white", dark: "#242424" }}
     ignoresSafeArea={{ regions: "container", edges: "bottom" }}
     toolbarBackgroundVisibility={{ visibility: "hidden", bars: ["tabBar"] }}>

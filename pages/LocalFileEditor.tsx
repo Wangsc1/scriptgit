@@ -163,7 +163,7 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
         content={<LocalCodeEditor controller={controller} onBack={back} />}
         changes={viewKind === 1 ? <ScrollView frame={{ maxWidth: Infinity, maxHeight: Infinity }}
           background={{ light: "white", dark: "#242424" }} ignoresSafeArea={{ regions: "container", edges: "bottom" }}
-          simultaneousGesture={DragGesture({ minDistance: 20, coordinateSpace: "local" }).onEnded(details => {
+          simultaneousGesture={DragGesture({ minDistance: 20, coordinateSpace: "local" }).onEnded((details: { startLocation: { x: number }; translation: { width: number; height: number } }) => {
             if (details.startLocation.x <= 24 && details.translation.width >= 80 && details.translation.width > Math.abs(details.translation.height) * 1.5) void back()
           })}>
           <VStack spacing={0} padding={{ horizontal: 5, top: 10, bottom: 110 }}>

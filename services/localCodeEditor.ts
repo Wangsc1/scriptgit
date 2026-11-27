@@ -100,9 +100,9 @@ export function createLocalCodeEditorController(options: {content: string; ext: 
   }
   async function evaluate<T>(source: string): Promise<T> {
     if (!alive()) throw new Error("本地编辑器已关闭或尚未初始化")
-    const value = await timed(web.evaluateJavaScript<T>(source), "读取本地编辑器")
+    const value = await timed(web.evaluateJavaScript(source), "读取本地编辑器")
     if (!alive()) throw new Error("本地编辑器已关闭")
-    return value
+    return value as T
   }
   const controller: LocalCodeEditorController = {
     get content() { return draft },
@@ -146,7 +146,7 @@ export function createLocalCodeEditorController(options: {content: string; ext: 
           // WKWebView may give loadHTML documents an applewebdata: origin.
           // Rejecting that internal navigation can leave loadHTML pending forever.
           // Keep external requests blocked; CSP independently disallows resources.
-          web.shouldAllowRequest = async request => /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:)/i.test(request.url)
+          web.shouldAllowRequest = async (request: { url: string }) => /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:)/i.test(request.url)
           publish()
           await timed(web.addScriptMessageHandler("localCodeEditorChange", (value: unknown) => {
             if (!alive() || writing || !activationVerified) return

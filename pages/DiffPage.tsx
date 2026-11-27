@@ -18,19 +18,9 @@ import { DiffStatsBar } from "../components/DiffStatsBar"
 import { ImageViewer } from "../components/ImageViewer"
 import { getFileDiff } from "../services/diffService"
 import type { FileDiff } from "../services/diffService"
+import { countDiffLines } from "../utils/commitChanges"
 import { truncatePath } from "../utils/format"
 import { COLOR_SECONDARY_LABEL } from "../constants/colors"
-
-/** 统计 diff 的增删行数 */
-function countDiffLines(diff: FileDiff): { added: number; deleted: number } {
-  let added = 0
-  let deleted = 0
-  for (const line of diff.lines) {
-    if (line.type === "add") added++
-    else if (line.type === "del") deleted++
-  }
-  return { added, deleted }
-}
 
 export function DiffPage({
   bookmarkName,
@@ -74,7 +64,7 @@ export function DiffPage({
       refreshable={loadDiff}
       fullScreenCover={{
         isPresented: previewUrl != null,
-        onChanged: (isPresented) => {
+        onChanged: (isPresented: boolean) => {
           if (!isPresented) setPreviewUrl(null)
         },
         content: previewUrl ? (

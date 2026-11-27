@@ -5,6 +5,8 @@
  * 供 diffService 生成 base64 预览、WebView 全屏查看器构建 data URL。
  */
 
+import { formatByteSize } from "./format"
+
 /** 可预览的图片扩展名 → MIME 类型 */
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
   png: "image/png",
@@ -19,6 +21,7 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
   heic: "image/heic",
   heif: "image/heif",
   ico: "image/x-icon",
+  jp2: "image/jp2",
 }
 
 /** 根据路径推断图片 MIME；非图片扩展名返回 null */
@@ -40,17 +43,4 @@ export function buildImageDataUrl(mime: string, base64: string): string {
 }
 
 /** 字节大小格式化（如 "1.2 MB"） */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
-  if (bytes < 1024) return `${bytes} B`
-  const units = ["KB", "MB", "GB"]
-  let value = bytes / 1024
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit++
-  }
-  // 两位内保留一位小数，更大取整
-  const text = value >= 100 ? String(Math.round(value)) : value.toFixed(1)
-  return `${text} ${units[unit]}`
-}
+export const formatBytes = formatByteSize

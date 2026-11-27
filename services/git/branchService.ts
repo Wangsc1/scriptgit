@@ -1,5 +1,5 @@
 import { createHttpTransport } from "../gitCore"
-import { getAuth } from "../authStore"
+import { requireAuth } from "../authStore"
 import {
   planDeleteBranch,
   planDeleteRemoteBranch,
@@ -29,12 +29,6 @@ export type PushBranchOperation = (
   options?: RemoteOpOptions,
   remoteRef?: string
 ) => Promise<void>
-
-function requireAuth(): { username: string; password: string } {
-  const auth = getAuth()
-  if (!auth) throw new Error("未配置 GitHub Token，请在设置页添加")
-  return auth
-}
 
 /** 切换分支的工作区更新范围上限；超过后退回完整 checkout（避免超长路径过滤）。 */
 const MAX_SCOPED_SWITCH_PATHS = 500

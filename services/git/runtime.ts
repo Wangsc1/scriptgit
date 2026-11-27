@@ -58,7 +58,7 @@ export async function runWithBackgroundKeepAlive<T>(
 export async function isWorkdirEffectivelyEmpty(dir: string): Promise<boolean> {
   try {
     const items = await FileManager.readDirectory(dir)
-    return !items.some((item) => {
+    return !items.some((item: string) => {
       const name = String(item || "")
         .split("/")
         .filter(Boolean)

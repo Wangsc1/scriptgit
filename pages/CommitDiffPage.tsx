@@ -68,7 +68,7 @@ export function CommitDiffPage({
       listStyle="plain"
       fullScreenCover={{
         isPresented: previewUrl != null,
-        onChanged: (isPresented) => {
+        onChanged: (isPresented: boolean) => {
           if (!isPresented) setPreviewUrl(null)
         },
         content: previewUrl ? (

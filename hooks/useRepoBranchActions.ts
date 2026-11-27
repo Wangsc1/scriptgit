@@ -100,7 +100,7 @@ export function useRepoBranchActions({
       const input = await Dialog.prompt({
         title: "重命名分支",
         message: "重命名当前分支；已发布的分支会同步远端（推送新分支并删除远端旧分支）。",
-        defaultValue: from, selectAll: true, cancelLabel: "取消", confirmLabel: "重命名",
+        defaultValue: from, cancelLabel: "取消", confirmLabel: "重命名",
       })
       if (input == null) return
       let to: string

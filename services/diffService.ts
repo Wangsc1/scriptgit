@@ -10,8 +10,7 @@
  *  - 工作区版本：FileManager 直接读磁盘文件
  */
 
-import { loadGitEngine, createFS } from "./gitCore"
-import { resolveWorkdir, findRepo, getGitdirPath } from "./repoStore"
+import { getCtx } from "./git/runtime"
 import { attachInlineHighlights } from "../utils/inlineDiff"
 import type { InlineSegment } from "../utils/inlineDiff"
 import { imageMimeFromPath } from "../utils/imageDiff"
@@ -64,24 +63,6 @@ export interface FileDiff {
   lines: DiffLine[]
 }
 
-/** 操作上下文 */
-interface Ctx {
-  git: any
-  fs: any
-  dir: string
-  gitdir: string
-}
-
-async function getCtx(bookmarkName: string): Promise<Ctx> {
-  const dir = resolveWorkdir(bookmarkName)
-  const repo = findRepo(bookmarkName)
-  if (!repo) throw new Error("仓库不存在: " + bookmarkName)
-  const gitdir = getGitdirPath(repo)
-  const { git } = await loadGitEngine()
-  const fs = createFS(gitdir, dir)
-  return { git, fs, dir, gitdir }
-}
-
 /**
  * LCS 行级 diff 算法
  * 输入旧/新文本的行数组，返回 DiffLine[]
@@ -127,50 +108,44 @@ export function lineDiff(oldLines: string[], newLines: string[]): DiffLine[] {
 
 /** 只保留变更附近的少量上下文，避免大文件一次性创建和渲染全部行 */
 function trimContext(lines: DiffLine[]): DiffLine[] {
-  const changed = lines
-    .map((line, index) => (line.type === "context" ? -1 : index))
-    .filter((index) => index >= 0)
-  if (changed.length === 0) return lines
-  const keep = new Set<number>()
-  for (const index of changed) {
-    for (
-      let cursor = Math.max(0, index - MAX_CONTEXT_LINES);
-      cursor <= Math.min(lines.length - 1, index + MAX_CONTEXT_LINES);
-      cursor++
-    ) {
-      keep.add(cursor)
+  const n = lines.length
+  const ranges: Array<[number, number]> = []
+  for (let i = 0; i < n; i++) {
+    if (lines[i].type === "context") continue
+    const start = Math.max(0, i - MAX_CONTEXT_LINES)
+    const end = Math.min(n - 1, i + MAX_CONTEXT_LINES)
+    const last = ranges[ranges.length - 1]
+    if (last && start <= last[1] + 1) {
+      if (end > last[1]) last[1] = end
+    } else {
+      ranges.push([start, end])
     }
   }
+  if (ranges.length === 0) return lines
+
   const result: DiffLine[] = []
-  // previous=-1：表示「文件开头之前」；slice(previous+1, index) 即从 0 起
-  // 旧值 -2 会让 slice(-1, …) 从数组末尾取，首行空 skip 且点击无内容
-  let previous = -1
-  const sorted = Array.from(keep).sort((a, b) => a - b)
-  for (const index of sorted) {
-    if (index > previous + 1) {
-      const hiddenLines = lines.slice(previous + 1, index)
-      // 无实际隐藏行则不插入 skip（文件开头紧挨保留区时不应出现）
-      if (hiddenLines.length > 0) {
-        result.push({
-          type: "skip",
-          content: `省略 ${hiddenLines.length} 行未改动代码`,
-          hiddenLines,
-        })
-      }
-    }
-    result.push(lines[index])
-    previous = index
-  }
-  // 末尾可能还有剩余 context
-  if (previous < lines.length - 1) {
-    const hiddenLines = lines.slice(previous + 1)
-    if (hiddenLines.length > 0) {
+  let cursor = 0
+  for (const [start, end] of ranges) {
+    if (start > cursor) {
+      const hiddenLines = lines.slice(cursor, start)
       result.push({
         type: "skip",
         content: `省略 ${hiddenLines.length} 行未改动代码`,
         hiddenLines,
       })
     }
+    for (let i = start; i <= end; i++) {
+      result.push(lines[i])
+    }
+    cursor = end + 1
+  }
+  if (cursor < n) {
+    const hiddenLines = lines.slice(cursor)
+    result.push({
+      type: "skip",
+      content: `省略 ${hiddenLines.length} 行未改动代码`,
+      hiddenLines,
+    })
   }
   return result
 }
@@ -183,6 +158,20 @@ function lineDiffMiddle(
 ): DiffLine[] {
   const m = oldLines.length
   const n = newLines.length
+  if (m === 0) {
+    return newLines.map((content, idx) => ({
+      type: "add" as DiffLineType,
+      content,
+      newLineNo: newOffset + idx + 1,
+    }))
+  }
+  if (n === 0) {
+    return oldLines.map((content, idx) => ({
+      type: "del" as DiffLineType,
+      content,
+      oldLineNo: oldOffset + idx + 1,
+    }))
+  }
 
   // 大文件先用唯一行建立低内存锚点，再对锚点之间的小区间做精确 LCS
   if (m * n > MAX_LCS_CELLS) {
@@ -196,25 +185,27 @@ function lineDiffMiddle(
     return lineDiffGreedy(oldLines, newLines, oldOffset, newOffset)
   }
 
-  // dp[i][j] = oldLines[0..i) 与 newLines[0..j) 的 LCS 长度
-  const dp: number[][] = Array.from({ length: m + 1 }, () =>
-    new Array(n + 1).fill(0)
-  )
+  // 扁平 Int32Array 存 dp[i * cols + j] = oldLines[0..i) 与 newLines[0..j) 的 LCS 长度，减少堆对象与 GC 压力
+  const cols = n + 1
+  const dp = new Int32Array((m + 1) * cols)
   for (let i = 1; i <= m; i++) {
+    const rowOffset = i * cols
+    const prevRowOffset = rowOffset - cols
+    const oldLine = oldLines[i - 1]
     for (let j = 1; j <= n; j++) {
-      if (oldLines[i - 1] === newLines[j - 1]) {
-        dp[i][j] = dp[i - 1][j - 1] + 1
+      if (oldLine === newLines[j - 1]) {
+        dp[rowOffset + j] = dp[prevRowOffset + j - 1] + 1
       } else {
-        dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1])
+        const up = dp[prevRowOffset + j]
+        const left = dp[rowOffset + j - 1]
+        dp[rowOffset + j] = up >= left ? up : left
       }
     }
   }
 
-  // 回溯生成 diff
-  const result: DiffLine[] = []
+  // 回溯生成 diff（从后往前收集后就地反转）
   let i = m
   let j = n
-  // 临时栈（回溯顺序是从后往前，最后反转）
   const stack: DiffLine[] = []
   while (i > 0 || j > 0) {
     if (i > 0 && j > 0 && oldLines[i - 1] === newLines[j - 1]) {
@@ -226,7 +217,7 @@ function lineDiffMiddle(
       })
       i--
       j--
-    } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+    } else if (j > 0 && (i === 0 || dp[i * cols + j - 1] >= dp[(i - 1) * cols + j])) {
       stack.push({
         type: "add",
         content: newLines[j - 1],
@@ -242,11 +233,39 @@ function lineDiffMiddle(
       i--
     }
   }
-  // 反转得到正确顺序
-  for (let k = stack.length - 1; k >= 0; k--) {
-    result.push(stack[k])
+  stack.reverse()
+  return stack
+}
+
+/** 按 newIndex 求 Patience 最长严格递增子序列（O(k log k)），防止首部代码块移动导致后续锚点全部丢失 */
+function longestIncreasingAnchors(
+  candidates: Array<[number, number]>
+): Array<[number, number]> {
+  const k = candidates.length
+  if (k <= 1) return candidates
+  const tails: number[] = []
+  const prev = new Int32Array(k)
+  prev.fill(-1)
+
+  for (let i = 0; i < k; i++) {
+    const newIndex = candidates[i][1]
+    let lo = 0
+    let hi = tails.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (candidates[tails[mid]][1] < newIndex) lo = mid + 1
+      else hi = mid
+    }
+    if (lo > 0) prev[i] = tails[lo - 1]
+    tails[lo] = i
   }
-  return result
+
+  const anchors: Array<[number, number]> = []
+  for (let idx = tails[tails.length - 1]; idx >= 0; idx = prev[idx]) {
+    anchors.push(candidates[idx])
+  }
+  anchors.reverse()
+  return anchors
 }
 
 function lineDiffByUniqueAnchors(
@@ -263,24 +282,18 @@ function lineDiffByUniqueAnchors(
   for (let i = 0; i < newLines.length; i++) {
     newPositions.set(newLines[i], newPositions.has(newLines[i]) ? -1 : i)
   }
+  // Map 按首次插入顺序遍历，所有 oldIndex >= 0 的唯一行天然按 oldIndex 严格升序
   const candidates: Array<[number, number]> = []
   for (const [line, oldIndex] of oldPositions) {
+    if (oldIndex < 0) continue
     const newIndex = newPositions.get(line)
-    if (oldIndex !== undefined && oldIndex >= 0 && newIndex !== undefined && newIndex >= 0) {
+    if (newIndex !== undefined && newIndex >= 0) {
       candidates.push([oldIndex, newIndex])
     }
   }
-  candidates.sort((a, b) => a[0] - b[0])
   if (candidates.length === 0) return null
 
-  const anchors: Array<[number, number]> = []
-  let lastNew = -1
-  for (const candidate of candidates) {
-    if (candidate[1] > lastNew) {
-      anchors.push(candidate)
-      lastNew = candidate[1]
-    }
-  }
+  const anchors = longestIncreasingAnchors(candidates)
   if (anchors.length === 0) return null
 
   const result: DiffLine[] = []

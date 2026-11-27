@@ -76,7 +76,7 @@ export function GitHubItemDetailPage({
       refreshable={load}
       fullScreenCover={{
         isPresented: previewUrl != null,
-        onChanged: (isPresented) => {
+        onChanged: (isPresented: boolean) => {
           if (!isPresented) {
             setPreviewUrl(null)
           }

@@ -1,5 +1,6 @@
 import { resolveWorkdir } from "../repoStore"
 import { localImportStep } from "../localImportExecution"
+import { isImagePath } from "../../utils/imageDiff"
 import type { LocalImportSource, PickedLocalFile } from "../localFileImport"
 
 export const LOCAL_TEXT_LIMIT = 512 * 1024
@@ -32,7 +33,7 @@ async function safeFile(bookmarkName: string, path: string, directory = false): 
     if (current !== absolute && !(await FileManager.isDirectory(current))) throw new Error("父路径不是目录")
     if (await FileManager.isDirectory(current)) {
       const entries = await FileManager.readDirectory(current)
-      if (entries.some(name => name.toLowerCase() === ".git")) throw new Error("嵌套 Git 仓库不允许操作")
+      if (entries.some((name: string) => name.toLowerCase() === ".git")) throw new Error("嵌套 Git 仓库不允许操作")
     }
   }
   if (directory) {
@@ -43,9 +44,6 @@ async function safeFile(bookmarkName: string, path: string, directory = false): 
   if (!(await FileManager.isFile(absolute))) throw new Error("不是普通文件")
   return { root, absolute }
 }
-
-const imageExtensions = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "heic", "heif", "tif", "tiff", "avif", "jp2"])
-function isImagePath(path: string): boolean { return imageExtensions.has(path.split(".").pop()?.toLowerCase() || "") }
 
 export async function readLocalFileInternal(bookmarkName: string, path: string): Promise<LocalWorktreeFile> {
   const { root, absolute } = await safeFile(bookmarkName, path)
@@ -137,7 +135,7 @@ async function newTarget(bookmarkName: string, file: LocalWorktreeFile, name: st
   // 一律拒绝大小写/Unicode规范等价重名，包括仅改大小写；不做临时改名以免失败毁原件。
   const folded = (value: string) => value.normalize("NFC").toLowerCase()
   const names = await FileManager.readDirectory(parent)
-  if (names.some(entry => folded(entry.split("/").pop() || entry) === folded(name))) throw new Error("同目录已有同名文件（含大小写重名）；不覆盖，仅改大小写不支持")
+  if (names.some((entry: string) => folded(entry.split("/").pop() || entry) === folded(name))) throw new Error("同目录已有同名文件（含大小写重名）；不覆盖，仅改大小写不支持")
   const target = parent + "/" + name
   if (await FileManager.isLink(target) || await FileManager.exists(target)) throw new Error("目标已存在，未覆盖")
   // readDirectory/确认期间仍须再次校验源文件及父目录。
@@ -170,7 +168,7 @@ export async function moveLocalFileInternal(bookmarkName: string, path: string, 
   const folded = (value: string) => value.normalize("NFC").toLowerCase()
   async function checkTarget() {
     const names = await FileManager.readDirectory(parent.absolute)
-    if (names.some(entry => folded(entry.split("/").pop() || entry) === folded(name))) throw new Error("目标目录已有同名文件（含大小写或 Unicode 等价名称），未覆盖")
+    if (names.some((entry: string) => folded(entry.split("/").pop() || entry) === folded(name))) throw new Error("目标目录已有同名文件（含大小写或 Unicode 等价名称），未覆盖")
     if (await FileManager.isLink(target) || await FileManager.exists(target)) throw new Error("目标已存在，未覆盖")
   }
   await checkTarget()
@@ -229,7 +227,7 @@ async function changeDirectory(bookmarkName: string, path: string, name: string,
     const folded = (value: string) => value.normalize("NFC").toLowerCase()
     const base = absolute.slice(absolute.lastIndexOf("/") + 1)
     const parent = absolute.slice(0, absolute.lastIndexOf("/"))
-    if ((await FileManager.readDirectory(parent)).some(entry => folded(entry) === folded(base)) || await FileManager.isLink(absolute) || await FileManager.exists(absolute)) throw new Error("同目录已有同名目标（含大小写重名），未覆盖")
+    if ((await FileManager.readDirectory(parent)).some((entry: string) => folded(entry) === folded(base)) || await FileManager.isLink(absolute) || await FileManager.exists(absolute)) throw new Error("同目录已有同名目标（含大小写重名），未覆盖")
   }
   await vacant(target)
   const latest = await scanDirectory(bookmarkName, path, snapshot.root)
@@ -309,7 +307,7 @@ async function additionTarget(bookmarkName: string, name: string, expectedRoot?:
     await additionRoot(bookmarkName, identity.root, identity.creationDate)
     const fold = (value: string) => value.normalize("NFC").toLowerCase()
     const names = await FileManager.readDirectory(identity.root)
-    const matched = names.find(entry => fold(entry.split("/").pop() || entry) === fold(name))
+    const matched = names.find((entry: string) => fold(entry.split("/").pop() || entry) === fold(name))
     const target = identity.root + "/" + name
     const sourceNote = sourcePath === target ? "；所选源目录就是目标目录" : ""
     if (matched !== undefined) {
@@ -522,7 +520,7 @@ export async function importLocalDirectoryInternal(bookmarkName: string, sourceP
           const checked = await safeFile(bookmarkName, path, true)
           if ((await FileManager.stat(checked.absolute)).creationDate !== created) throw new Error("导入目标父目录身份已变化")
         }
-        if ((await FileManager.readDirectory(destination.root + "/" + parent)).some(value => value.normalize("NFC").toLowerCase() === targetPath.split("/").pop()!.normalize("NFC").toLowerCase()) || await FileManager.isLink(target) || await FileManager.exists(target)) throw new Error("导入目标已存在，未覆盖")
+        if ((await FileManager.readDirectory(destination.root + "/" + parent)).some((value: string) => value.normalize("NFC").toLowerCase() === targetPath.split("/").pop()!.normalize("NFC").toLowerCase()) || await FileManager.isLink(target) || await FileManager.exists(target)) throw new Error("导入目标已存在，未覆盖")
       }
       await additionRoot(bookmarkName, destination.root, destination.creationDate)
       started = true

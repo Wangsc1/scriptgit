@@ -554,7 +554,11 @@ export function resolveRepoPathsReadOnly(bookmarkName: string): {
   const bookmarkChecks: string[] = []
   const local = resolveDocumentsWorkdir(repo)
   if (local) return { workdir: local, storedWorkdir: repo.workdir || null, gitdir: getGitdirPath(repo), source: "appDocuments", bookmarkChecks }
-  for (const [label, name] of [["accessBookmark", repo.accessBookmarkName], ["legacyBookmark", repo.bookmarkName]]) {
+  const bookmarkCandidates: readonly [string, string | undefined][] = [
+    ["accessBookmark", repo.accessBookmarkName],
+    ["legacyBookmark", repo.bookmarkName],
+  ]
+  for (const [label, name] of bookmarkCandidates) {
     if (!name) { bookmarkChecks.push(label + ": 未保存"); continue }
     try {
       if (!FileManager.bookmarkExists(name)) { bookmarkChecks.push(label + ": 不存在"); continue }

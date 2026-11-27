@@ -30,7 +30,7 @@ export interface LocalImportSource {
 }
 export async function pickLocalDocuments(): Promise<LocalImportSource[]> {
   const paths = await localImportStep("DocumentPicker.pickFiles(多选)", () => DocumentPicker.pickFiles({ allowsMultipleSelection: true, shouldShowFileExtensions: true }))
-  return (paths || []).map(sourcePath => ({ name: sourcePath.split("/").pop() || "", async acquire() {
+  return (paths || []).map((sourcePath: string) => ({ name: sourcePath.split("/").pop() || "", async acquire() {
     return { sourcePath, name: sourcePath.split("/").pop() || "", release: async () => {} }
   } }))
 }
@@ -40,7 +40,7 @@ export const LOCAL_PHOTO_SELECTION_LIMIT = 50
 export async function pickLocalPhotos(): Promise<LocalImportSource[]> {
   const filter = await localImportStep("PHPickerFilter.images", () => PHPickerFilter.images())
   const results = await localImportStep("Photos.pick(多选)", () => Photos.pick({ filter, limit: LOCAL_PHOTO_SELECTION_LIMIT }))
-  return (results || []).map((result, index) => ({ name: `图片${index + 1}`, acquire: () => resolveLocalPhoto(result) }))
+  return (results || []).map((result: PHPickerResult, index: number) => ({ name: `图片${index + 1}`, acquire: () => resolveLocalPhoto(result) }))
 }
 
 /** Explicit UTI filter: Scripting PickFilesOption.types + Apple's UTType.folder
