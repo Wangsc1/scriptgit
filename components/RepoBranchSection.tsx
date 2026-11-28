@@ -4,13 +4,24 @@ import {
   Image,
   Menu,
   Picker,
+  RoundedRectangle,
   Section,
   Spacer,
   Text,
+  ZStack,
 } from "scripting"
 import { COLOR_ACCENT, COLOR_RED, COLOR_SECONDARY_LABEL } from "../constants/colors"
 import { DEFAULT_BRANCH } from "../constants/git"
 import type { BranchInfo } from "../types/git"
+
+const BRANCH_ICON_BG = {
+  light: "rgba(0, 122, 255, 0.11)",
+  dark: "rgba(10, 132, 255, 0.20)",
+} as const
+const BRANCH_ERR_BG = {
+  light: "rgba(255, 59, 48, 0.11)",
+  dark: "rgba(255, 69, 58, 0.20)",
+} as const
 
 export function RepoBranchSection({
   branchInfo,
@@ -133,24 +144,70 @@ export function RepoBranchSection({
         </Text>
       }
     >
-      {branchError ? <Text foregroundStyle="systemRed">分支读取失败：{branchError}</Text> : null}
-      {branchInfo.branches.length > 0 ? (
-        <Picker
-          title="更改分支"
-          disabled={branchUnavailable || mutating || mergeInProgress}
-          value={branchInfo.current ?? ""}
-          onChanged={(value: string) => onSwitch(value)}
+      {branchError ? (
+        <ZStack
+          alignment="leading"
+          frame={{ maxWidth: Infinity, alignment: "leading" }}
+          background={<RoundedRectangle cornerRadius={10} fill={BRANCH_ERR_BG} />}
         >
-          {branchInfo.branches.map((branch) => (
-            <Text key={branch} tag={branch}>
-              {remoteOnlyBranches.includes(branch) ? `${branch} · 远端` : `${branch} · 本地`}
-            </Text>
-          ))}
-        </Picker>
+          <HStack
+            alignment="center"
+            spacing={6}
+            padding={{ horizontal: 10, vertical: 7 }}
+            frame={{ maxWidth: Infinity, alignment: "leading" }}
+          >
+            <Image systemName="exclamationmark.triangle.fill" font={12} foregroundStyle={COLOR_RED} />
+            <Text font={13} foregroundStyle={COLOR_RED}>分支读取失败：{branchError}</Text>
+          </HStack>
+        </ZStack>
+      ) : null}
+      {branchInfo.branches.length > 0 ? (
+        <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+          <ZStack
+            alignment="center"
+            frame={{ width: 28, height: 28 }}
+            background={<RoundedRectangle cornerRadius={7} fill={BRANCH_ICON_BG} />}
+            fixedSize
+          >
+            <Image
+              systemName="arrow.triangle.branch"
+              font={13}
+              fontWeight="semibold"
+              foregroundStyle={COLOR_ACCENT}
+            />
+          </ZStack>
+          <Picker
+            title="更改分支"
+            disabled={branchUnavailable || mutating || mergeInProgress}
+            value={branchInfo.current ?? ""}
+            onChanged={(value: string) => onSwitch(value)}
+          >
+            {branchInfo.branches.map((branch) => (
+              <Text key={branch} tag={branch}>
+                {remoteOnlyBranches.includes(branch) ? `${branch} · 远端` : `${branch} · 本地`}
+              </Text>
+            ))}
+          </Picker>
+        </HStack>
       ) : (
-        <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
-          {branchUnavailable ? branchError ? "分支信息读取失败，请下拉重试" : "正在读取分支信息…" : hasCommits ? "HEAD 未指向本地分支，暂无可选分支" : `默认 ${DEFAULT_BRANCH}（尚未初始化）`}
-        </Text>
+        <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+          <ZStack
+            alignment="center"
+            frame={{ width: 28, height: 28 }}
+            background={<RoundedRectangle cornerRadius={7} fill={BRANCH_ICON_BG} />}
+            fixedSize
+          >
+            <Image
+              systemName="arrow.triangle.branch"
+              font={13}
+              fontWeight="semibold"
+              foregroundStyle={COLOR_SECONDARY_LABEL}
+            />
+          </ZStack>
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
+            {branchUnavailable ? branchError ? "分支信息读取失败，请下拉重试" : "正在读取分支信息…" : hasCommits ? "HEAD 未指向本地分支，暂无可选分支" : `默认 ${DEFAULT_BRANCH}（尚未初始化）`}
+          </Text>
+        </HStack>
       )}
     </Section>
   )

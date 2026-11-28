@@ -10,8 +10,10 @@ import {
   Text,
   HStack,
   Button,
+  Capsule,
   Image,
   VStack,
+  ZStack,
   Spacer,
   useEffect,
   useState,
@@ -41,6 +43,37 @@ import {
   COLOR_GREEN,
   COLOR_RED,
 } from "../constants/colors"
+
+const HISTORY_PILL_BG = {
+  blue: { light: "rgba(0, 122, 255, 0.12)", dark: "rgba(10, 132, 255, 0.22)" },
+  orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
+  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
+  gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
+} as const
+
+function HistoryPill({
+  text,
+  fgColor,
+  bgColor,
+}: {
+  text: string
+  fgColor: string
+  bgColor: { light: string; dark: string }
+}) {
+  return (
+    <ZStack
+      alignment="center"
+      background={<Capsule fill={bgColor} />}
+      fixedSize
+    >
+      <HStack alignment="center" padding={{ horizontal: 7, vertical: 2 }}>
+        <Text font={10} fontWeight="semibold" foregroundStyle={fgColor as any} lineLimit={1}>
+          {text}
+        </Text>
+      </HStack>
+    </ZStack>
+  )
+}
 
 /** 提交检查状态对应的图标与颜色（与 ActionsPage 运行状态语义对齐） */
 function commitCheckVisual(
@@ -119,13 +152,13 @@ function HistoryRow({
     )
   }
 
-  let badge: { text: string; color: string } | null = null
+  let badge: { text: string; color: string; bg: { light: string; dark: string } } | null = null
   if (entry.syncStatus === "unpushed") {
-    badge = { text: "待推送", color: COLOR_ORANGE }
+    badge = { text: "待推送", color: COLOR_ORANGE, bg: HISTORY_PILL_BG.orange }
   } else if (entry.syncStatus === "remote") {
-    badge = { text: "远端", color: COLOR_GREEN }
+    badge = { text: "远端", color: COLOR_GREEN, bg: HISTORY_PILL_BG.green }
   } else if (entry.syncStatus === "local") {
-    badge = { text: "本地", color: COLOR_SECONDARY_LABEL }
+    badge = { text: "本地", color: COLOR_SECONDARY_LABEL, bg: HISTORY_PILL_BG.gray }
   }
 
   const checkVisual = checkState ? commitCheckVisual(checkState) : null
@@ -133,6 +166,7 @@ function HistoryRow({
   return (
     <HStack
       alignment="center"
+      padding={{ vertical: 2 }}
       trailingSwipeActions={
         swipeActions.length > 0
           ? {
@@ -142,47 +176,32 @@ function HistoryRow({
           : undefined
       }
     >
-      <VStack alignment="leading" spacing={4}>
+      <VStack alignment="leading" spacing={5}>
         <Button buttonStyle="plain" action={() => onSelectOid(oid)}>
-          <VStack alignment="leading" spacing={6}>
-            {/* 标题行：工作流状态 · 标题 · HEAD，右侧同步徽标 */}
+          <VStack alignment="leading" spacing={5}>
+            {/* 标题行：工作流状态 · 标题 · HEAD，右侧同步胶囊 */}
             {/* 外层 top 对齐让徽标贴标题顶部（标题可折两行，center 会把徽标拉到行中）；内层基线对齐让状态图标与标题首行齐平 */}
             <HStack alignment="top" spacing={6}>
               <HStack alignment="firstTextBaseline" spacing={6}>
                 {checkState ? (
                   <Image
                     systemName={checkVisual!.icon}
-                    font={17}
+                    font={15}
                     imageScale="small"
                     foregroundStyle={checkVisual!.color}
                     fixedSize
                   />
                 ) : null}
-                <Text font={17} foregroundStyle={COLOR_LABEL} lineLimit={2}>
+                <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={2}>
                   {commitTitle(entry.message) || "(无提交信息)"}
                 </Text>
                 {entry.isHead ? (
-                  <Text
-                    font={11}
-                    foregroundStyle={COLOR_ACCENT}
-                    lineLimit={1}
-                    fixedSize
-                  >
-                    HEAD
-                  </Text>
+                  <HistoryPill text="HEAD" fgColor={COLOR_ACCENT} bgColor={HISTORY_PILL_BG.blue} />
                 ) : null}
               </HStack>
-              <Spacer minLength={0} />
+              <Spacer minLength={4} />
               {badge ? (
-                <Text
-                  font={11}
-                  foregroundStyle={badge.color as any}
-                  lineLimit={1}
-                  fixedSize
-                  padding={{ trailing: 6 }}
-                >
-                  {badge.text}
-                </Text>
+                <HistoryPill text={badge.text} fgColor={badge.color} bgColor={badge.bg} />
               ) : null}
             </HStack>
             {body ? (
@@ -199,15 +218,15 @@ function HistoryRow({
         {/* 元信息行：作者 · 时间 · 提交 ID；复制与打开详情并列，避免嵌套 Button 点击失效 */}
         <HStack alignment="center" spacing={4}>
           <Button buttonStyle="plain" action={() => onSelectOid(oid)}>
-            <HStack alignment="center" spacing={4}>
+            <HStack alignment="center" spacing={5}>
               <AvatarView
                 url={resolvedGitAuthorAvatarUrl(
                   entry.author.email,
                   githubAvatarUrl
                 )}
-                size={14}
+                size={15}
               />
-              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>
+              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
                 {entry.author.name || "unknown"} · {relativeTime(entry.date)} ·{" "}
                 {shortOid(oid)}
               </Text>
@@ -219,7 +238,7 @@ function HistoryRow({
       </VStack>
       <Image
         systemName="chevron.right"
-        font={12}
+        font={11}
         foregroundStyle={COLOR_SECONDARY_LABEL}
       />
     </HStack>

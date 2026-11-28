@@ -1,6 +1,7 @@
-import { Button, HStack, Image, Section, Spacer, Text } from "scripting"
+import { Button, HStack, Image, RoundedRectangle, Section, Spacer, Text, ZStack } from "scripting"
 import {
   COLOR_ACCENT,
+  COLOR_GREEN,
   COLOR_ORANGE,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
@@ -8,6 +9,12 @@ import { DEFAULT_BRANCH } from "../constants/git"
 import type { BranchInfo } from "../types/git"
 import type { UpstreamConfig } from "../utils/remote"
 import { pullActionFooterHint } from "../utils/branchMerge"
+
+const SYNC_BG = {
+  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.20)" },
+  blue: { light: "rgba(0, 122, 255, 0.12)", dark: "rgba(10, 132, 255, 0.20)" },
+  disabled: { light: "rgba(142, 142, 147, 0.10)", dark: "rgba(142, 142, 147, 0.18)" },
+} as const
 
 export function RepoRemoteSections({
   branchInfo,
@@ -91,19 +98,72 @@ export function RepoRemoteSections({
           </HStack>
         }
       >
-        <HStack alignment="center">
-          <Button buttonStyle="plain" action={onPush} disabled={branchUnavailable || mutating || mergeInProgress}>
-            <HStack alignment="center" spacing={6}>
-              <Image systemName="arrow.up.circle" foregroundStyle={COLOR_ACCENT} />
-              <Text foregroundStyle={COLOR_ACCENT}>推送 Push</Text>
-            </HStack>
+        <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+          <Button
+            buttonStyle="plain"
+            frame={{ maxWidth: Infinity }}
+            action={onPush}
+            disabled={branchUnavailable || mutating || mergeInProgress}
+          >
+            <ZStack
+              alignment="center"
+              frame={{ maxWidth: Infinity }}
+              background={
+                <RoundedRectangle
+                  cornerRadius={11}
+                  fill={branchUnavailable || mutating || mergeInProgress ? SYNC_BG.disabled : SYNC_BG.green}
+                />
+              }
+            >
+              <HStack alignment="center" spacing={6} padding={{ vertical: 10, horizontal: 10 }}>
+                <Image
+                  systemName="arrow.up.circle.fill"
+                  font={15}
+                  foregroundStyle={branchUnavailable || mutating || mergeInProgress ? COLOR_SECONDARY_LABEL : COLOR_GREEN}
+                />
+                <Text
+                  font={15}
+                  fontWeight="semibold"
+                  foregroundStyle={branchUnavailable || mutating || mergeInProgress ? COLOR_SECONDARY_LABEL : COLOR_GREEN}
+                  lineLimit={1}
+                >
+                  推送 Push
+                </Text>
+              </HStack>
+            </ZStack>
           </Button>
-          <Spacer />
-          <Button buttonStyle="plain" action={onPull} disabled={branchUnavailable || mutating || mergeInProgress}>
-            <HStack alignment="center" spacing={6}>
-              <Image systemName="arrow.down.circle" foregroundStyle={COLOR_ACCENT} />
-              <Text foregroundStyle={COLOR_ACCENT}>拉取 Pull</Text>
-            </HStack>
+          <Button
+            buttonStyle="plain"
+            frame={{ maxWidth: Infinity }}
+            action={onPull}
+            disabled={branchUnavailable || mutating || mergeInProgress}
+          >
+            <ZStack
+              alignment="center"
+              frame={{ maxWidth: Infinity }}
+              background={
+                <RoundedRectangle
+                  cornerRadius={11}
+                  fill={branchUnavailable || mutating || mergeInProgress ? SYNC_BG.disabled : SYNC_BG.blue}
+                />
+              }
+            >
+              <HStack alignment="center" spacing={6} padding={{ vertical: 10, horizontal: 10 }}>
+                <Image
+                  systemName="arrow.down.circle.fill"
+                  font={15}
+                  foregroundStyle={branchUnavailable || mutating || mergeInProgress ? COLOR_SECONDARY_LABEL : COLOR_ACCENT}
+                />
+                <Text
+                  font={15}
+                  fontWeight="semibold"
+                  foregroundStyle={branchUnavailable || mutating || mergeInProgress ? COLOR_SECONDARY_LABEL : COLOR_ACCENT}
+                  lineLimit={1}
+                >
+                  拉取 Pull
+                </Text>
+              </HStack>
+            </ZStack>
           </Button>
         </HStack>
       </Section>

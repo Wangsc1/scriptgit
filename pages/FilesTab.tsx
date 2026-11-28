@@ -1,5 +1,5 @@
 import { StandardFolderRow, visibleTreeRows, treeRowIndent } from "../components/StandardFolderRow"
-import { Button, Menu, Spacer, Section, Text, HStack, VStack, Image, useRef, useState, useEffect, useMemo } from "scripting"
+import { Button, Capsule, Menu, Spacer, Section, Text, HStack, VStack, ZStack, Image, useRef, useState, useEffect, useMemo } from "scripting"
 import { NameInputSheet } from "../components/NameInputSheet"
 import { buildFileTree, type FileTreeNode } from "../utils/fileTree"
 import { countNewDirectories, changedDirectoryPaths, expandedFilePaths, readMetadataBatched } from "../utils/fileListPerformance"
@@ -12,16 +12,48 @@ import { pickLocalDirectory, pickLocalDocuments, pickLocalPhotos, type PickedLoc
 import { localImportBatchSummary } from "../services/localImportBatchSummary"
 import type { FileChange } from "../types/git"
 
-function statusBadge(status: FileChange["status"], unstaged?: boolean): { text: string; color: string } | null {
+const FILE_PILL_BG = {
+  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
+  orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
+  red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
+} as const
+
+type BadgeSpec = { text: string; color: string; bg: { light: string; dark: string } }
+
+function FileStatusPill({
+  text,
+  fgColor,
+  bgColor,
+}: {
+  text: string
+  fgColor: string
+  bgColor: { light: string; dark: string }
+}) {
+  return (
+    <ZStack
+      alignment="center"
+      background={<Capsule fill={bgColor} />}
+      fixedSize
+    >
+      <HStack alignment="center" padding={{ horizontal: 7, vertical: 2 }}>
+        <Text font={10} fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
+          {text}
+        </Text>
+      </HStack>
+    </ZStack>
+  )
+}
+
+function statusBadge(status: FileChange["status"], unstaged?: boolean): BadgeSpec | null {
   switch (status) {
     case "added":
-    case "*added": return { text: "新增", color: "systemGreen" }
+    case "*added": return { text: "新增", color: "systemGreen", bg: FILE_PILL_BG.green }
     case "modified":
-    case "*modified": return { text: "已修改", color: COLOR_ORANGE }
+    case "*modified": return { text: "已修改", color: COLOR_ORANGE, bg: FILE_PILL_BG.orange }
     case "deleted":
-    case "*deleted": return { text: "已删除", color: "systemRed" }
+    case "*deleted": return { text: "已删除", color: "systemRed", bg: FILE_PILL_BG.red }
     default:
-      if (unstaged) return { text: "已修改", color: COLOR_ORANGE }
+      if (unstaged) return { text: "已修改", color: COLOR_ORANGE, bg: FILE_PILL_BG.orange }
       return null
   }
 }
@@ -33,7 +65,13 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
     const deleted = removed.has(node.path)
     const change = changesByPath.get(node.path)
     const displayChange = displayChanges.get(node.path)
-    const badge = deleted ? { text: "已删除", color: "systemRed" } : renameHints.has(node.path) ? { text: "已重命名", color: COLOR_ORANGE } : addedHints.has(node.path) ? { text: "新增", color: "systemGreen" } : displayChange ? statusBadge(displayChange.status, displayChange.unstaged) : null
+    const badge: BadgeSpec | null = deleted
+      ? { text: "已删除", color: "systemRed", bg: FILE_PILL_BG.red }
+      : renameHints.has(node.path)
+        ? { text: "已重命名", color: COLOR_ORANGE, bg: FILE_PILL_BG.orange }
+        : addedHints.has(node.path)
+          ? { text: "新增", color: "systemGreen", bg: FILE_PILL_BG.green }
+          : displayChange ? statusBadge(displayChange.status, displayChange.unstaged) : null
     const meta = metadata.get(node.path)
     const metaParts: string[] = []
     if (meta && meta.size != null) metaParts.push(formatBytes(meta.size))
@@ -64,6 +102,7 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
       />)
     }
     swipeActions.push(<Button key="delete" title="删除" tint="systemRed" disabled={busy || deleted} action={() => remove(node.path)} />)
+    const isImageFile = /\.(png|jpe?g|gif|webp|bmp|ico|hei[cf]|tiff?|avif|jp2)$/i.test(node.path)
     return (
       <Button action={() => open(node.path)} disabled={busy || deleted} frame={{ maxWidth: Infinity, alignment: "leading" }} contextMenu={{ menuItems: <>
         <Button title="重命名" disabled={busy || deleted} action={() => manage(node.path, "rename")} />
@@ -71,11 +110,12 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
         <Button title="复制链接" disabled={busy || deleted || !copyLink} action={() => copyLink?.(node.path)} />
         <Button title="移动到…" disabled={busy || deleted} action={() => moveTo(node.path)} />
       </> }} trailingSwipeActions={{ allowsFullSwipe: false, actions: swipeActions }}>
-        <VStack padding={{ leading: treeRowIndent(depth) }} alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
-          <HStack alignment="center" spacing={10} frame={{ maxWidth: Infinity, alignment: "leading" }}>
-            <Image systemName={/\.(png|jpe?g|gif|webp|bmp|ico|hei[cf]|tiff?|avif|jp2)$/i.test(node.path) ? "photo" : "doc.text"} foregroundStyle={badge ? badge.color as any : COLOR_SECONDARY_LABEL} />
-            <Text font="body" foregroundStyle={deleted ? COLOR_SECONDARY_LABEL : COLOR_LABEL} lineLimit={1}>{node.name}</Text>
-            {badge ? <Text font="caption2" foregroundStyle={badge.color as any}>{badge.text}</Text> : null}
+        <VStack padding={{ leading: treeRowIndent(depth), vertical: 1 }} alignment="leading" spacing={3} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+          <HStack alignment="center" spacing={9} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+            <Image systemName={isImageFile ? "photo" : "doc.text"} font={15} foregroundStyle={badge ? badge.color as any : COLOR_SECONDARY_LABEL} />
+            <Text font={15} fontWeight={badge ? "medium" : "regular"} foregroundStyle={deleted ? COLOR_SECONDARY_LABEL : COLOR_LABEL} lineLimit={1}>{node.name}</Text>
+            <Spacer minLength={4} />
+            {badge ? <FileStatusPill text={badge.text} fgColor={badge.color} bgColor={badge.bg} /> : null}
           </HStack>
           {/* Reserve the subtitle line before async metadata arrives; otherwise expansion
               is followed by a second row-height change. Single line also avoids wrapping. */}
@@ -87,10 +127,10 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
   // 文件夹「暂存」：将其下所有改动路径保存到 Stash。
   const changesUnder = (directory: string) => [...changesByPath.keys()].filter(path => path.startsWith(directory + "/"))
   const hasChanges = [...changesByPath.keys()].some(path => path.startsWith(node.path + "/"))
-  const folderBadge = renameHints.has(node.path) ? { text: "已重命名", color: COLOR_ORANGE }
-    : deletedDirectories.has(node.path) ? { text: "已删除", color: "systemRed" }
-    : addedDirectories.has(node.path) ? { text: "新增", color: "systemGreen" }
-    : changedDirectories.has(node.path) ? { text: "已修改", color: COLOR_ORANGE } : null
+  const folderBadge: BadgeSpec | null = renameHints.has(node.path) ? { text: "已重命名", color: COLOR_ORANGE, bg: FILE_PILL_BG.orange }
+    : deletedDirectories.has(node.path) ? { text: "已删除", color: "systemRed", bg: FILE_PILL_BG.red }
+    : addedDirectories.has(node.path) ? { text: "新增", color: "systemGreen", bg: FILE_PILL_BG.green }
+    : changedDirectories.has(node.path) ? { text: "已修改", color: COLOR_ORANGE, bg: FILE_PILL_BG.orange } : null
   const folderActions: any[] = []
   const hasNewDirectories = directoryRestorePaths.has(node.path)
   const folderDeleted = deletedDirectories.has(node.path)
@@ -106,10 +146,12 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
       <Button title="重命名" disabled={busy} action={() => manage(node.path, "rename", true)} />
       <Button title="复制文件夹" disabled={busy} action={() => manage(node.path, "copy", true)} />
     </> }} trailingSwipeActions={{ allowsFullSwipe: false, actions: folderActions }}
-    label={<HStack alignment="center" spacing={10}>
-      <Image systemName="folder" foregroundStyle={folderBadge ? folderBadge.color as any : COLOR_SECONDARY_LABEL} /><Text font="body" foregroundStyle={COLOR_LABEL}>{node.name}</Text>
-      {folderBadge ? <Text font="caption2" foregroundStyle={folderBadge.color as any}>{folderBadge.text}</Text>
-        : directoryRestorePaths.has(node.path) ? <Text font="caption2" foregroundStyle={COLOR_ORANGE}>含新增目录</Text> : null}
+    label={<HStack alignment="center" spacing={9}>
+      <Image systemName="folder.fill" font={15} foregroundStyle={folderBadge ? folderBadge.color as any : COLOR_SECONDARY_LABEL} />
+      <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>{node.name}</Text>
+      <Spacer minLength={4} />
+      {folderBadge ? <FileStatusPill text={folderBadge.text} fgColor={folderBadge.color} bgColor={folderBadge.bg} />
+        : directoryRestorePaths.has(node.path) ? <FileStatusPill text="含新增目录" fgColor={COLOR_ORANGE} bgColor={FILE_PILL_BG.orange} /> : null}
     </HStack>} />
 }
 

@@ -1,11 +1,16 @@
 import { FilledSegmentedControl } from "./FilledSegmentedControl"
-import { Button, Section, Text } from "scripting"
+import { Button, HStack, Image, RoundedRectangle, Section, Spacer, Text, ZStack } from "scripting"
 import type { LocalWorktreeFile } from "../services/gitService"
 import type { CommitEntry, FileChange, StashEntry } from "../types/git"
-import { COLOR_SECONDARY_LABEL } from "../constants/colors"
+import { COLOR_RED, COLOR_SECONDARY_LABEL } from "../constants/colors"
 import { FilesTab } from "../pages/FilesTab"
 import { HistoryTab } from "../pages/HistoryTab"
 import { StashTab } from "../pages/StashTab"
+
+const CONFLICT_BG = {
+  light: "rgba(255, 59, 48, 0.12)",
+  dark: "rgba(255, 69, 58, 0.22)",
+} as const
 
 export type RepoDetailTab = 0 | 1 | 2
 
@@ -18,6 +23,7 @@ export function MergeConflictSection({
   mutating: boolean
   onOpen: () => void
 }) {
+  const red = COLOR_RED || "systemRed"
   return (
     <Section
       header={<Text>合并冲突</Text>}
@@ -30,15 +36,37 @@ export function MergeConflictSection({
       }
     >
       <Button
-        title={
-          conflictCount > 0
-            ? `处理冲突（${conflictCount}）`
-            : "完成或中止合并"
-        }
-        systemImage="exclamationmark.triangle"
+        buttonStyle="plain"
         action={onOpen}
         disabled={mutating}
-      />
+        frame={{ maxWidth: Infinity }}
+      >
+        <ZStack
+          alignment="leading"
+          frame={{ maxWidth: Infinity, alignment: "leading" }}
+          background={<RoundedRectangle cornerRadius={10} fill={CONFLICT_BG} />}
+        >
+          <HStack
+            alignment="center"
+            spacing={10}
+            padding={{ horizontal: 12, vertical: 10 }}
+            frame={{ maxWidth: Infinity, alignment: "leading" }}
+          >
+            <Image
+              systemName="exclamationmark.triangle.fill"
+              font={15}
+              foregroundStyle={red}
+            />
+            <Text font={15} fontWeight="semibold" foregroundStyle={red}>
+              {conflictCount > 0
+                ? `处理冲突（${conflictCount}）`
+                : "完成或中止合并"}
+            </Text>
+            <Spacer />
+            <Image systemName="chevron.right" font={12} foregroundStyle={red} />
+          </HStack>
+        </ZStack>
+      </Button>
     </Section>
   )
 }
