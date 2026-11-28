@@ -913,22 +913,22 @@ function EmptyReposCard({
   )
 }
 
-/** 行尾圆角状态胶囊：用原生 Capsule 矢量背景包裹带内边距的内容，彻底避免直角边缘 */
+/** 行尾圆角状态胶囊：避免 prop 名与 Scripting 的 background 视图修饰符冲突 */
 function StatusPill({
   text,
   icon,
-  color,
-  background,
+  fgColor,
+  bgColor,
 }: {
   text: string
   icon?: string
-  color: string
-  background: { light: string; dark: string }
+  fgColor: string
+  bgColor: { light: string; dark: string }
 }) {
   return (
     <ZStack
       alignment="center"
-      background={<Capsule fill={background} />}
+      background={<Capsule fill={bgColor} />}
       fixedSize
     >
       <HStack
@@ -938,9 +938,9 @@ function StatusPill({
         frame={{ minHeight: 24 }}
       >
         {icon ? (
-          <Image systemName={icon} font={10} foregroundStyle={color as any} />
+          <Image systemName={icon} font={10} foregroundStyle={fgColor as any} />
         ) : null}
-        <Text font={11} fontWeight="medium" foregroundStyle={color as any} lineLimit={1}>
+        <Text font={11} fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
           {text}
         </Text>
       </HStack>
@@ -1181,16 +1181,16 @@ function RepoRow({
         <StatusPill
           text={pills[0].text}
           icon={pills[0].icon}
-          color={pills[0].color}
-          background={pills[0].background}
+          fgColor={pills[0].color}
+          bgColor={pills[0].background}
         />
       ) : pills.length > 1 ? (
         <VStack alignment="trailing" spacing={4} fixedSize>
           <StatusPill
             text={pills[0].text}
             icon={pills[0].icon}
-            color={pills[0].color}
-            background={pills[0].background}
+            fgColor={pills[0].color}
+            bgColor={pills[0].background}
           />
           <HStack alignment="center" spacing={4}>
             {pills.slice(1).map((pill) => (
@@ -1198,8 +1198,8 @@ function RepoRow({
                 key={pill.key}
                 text={pill.text}
                 icon={pill.icon}
-                color={pill.color}
-                background={pill.background}
+                fgColor={pill.color}
+                bgColor={pill.background}
               />
             ))}
           </HStack>
