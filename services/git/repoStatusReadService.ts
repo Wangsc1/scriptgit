@@ -48,16 +48,18 @@ export function getRepoListStatus(
     const revision = statusRevision(bookmarkName)
     const repoName = findRepo(bookmarkName)?.name || bookmarkName
     const source = options.source || "状态查询"
+    let scannedTracked: Set<string> | undefined
     const status = await measureOperation(
       "读取仓库完整状态",
       () => getRepoListStatusInternal(
         bookmarkName, getMergeConflictState,
-        validatedChangesCount(bookmarkName, knownUncommitted), source
+        validatedChangesCount(bookmarkName, knownUncommitted), source,
+        (tracked) => { scannedTracked = tracked }
       ),
       `${repoName} · ${source}`
     )
     if (status.workdirOk && !status.error) {
-      try { status.newDirectories = await readNewDirectoryCount(bookmarkName, options.reuseWorktreeEntries === true) }
+      try { status.newDirectories = await readNewDirectoryCount(bookmarkName, options.reuseWorktreeEntries === true, scannedTracked) }
       catch (error: any) {
         status.workdirOk = false
         status.error = "目录状态读取失败：" + String(error?.message || error)

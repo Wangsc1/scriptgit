@@ -397,19 +397,22 @@ export function createFS(
         return this.stat(filepath)
       }
       const resolved = resolvePath(filepath)
-      let link = false
-      try {
-        link = await fileManager.isLink(resolved)
-      } catch (_e) {
-        link = false
-      }
+      const [link, stResult, isDir] = await Promise.all([
+        Promise.resolve()
+          .then(() => fileManager.isLink(resolved))
+          .catch(() => false),
+        Promise.resolve()
+          .then(() => fileManager.stat(resolved))
+          .then(
+            (value: any) => ({ ok: true as const, value }),
+            (error: any) => ({ ok: false as const, error })
+          ),
+        Promise.resolve()
+          .then(() => fileManager.isDirectory(resolved))
+          .catch(() => false),
+      ])
       if (link) {
-        let st: any = null
-        try {
-          st = await fileManager.stat(resolved)
-        } catch (_e) {
-          st = null
-        }
+        const st = stResult.ok ? stResult.value : null
         return {
           type: "symlink",
           mode: 0o120000,
@@ -425,7 +428,27 @@ export function createFS(
           isSymbolicLink: () => true,
         }
       }
-      return this.stat(filepath)
+      if (!stResult.ok) {
+        rethrowFsError(stResult.error, "stat", filepath)
+      }
+      const st = stResult.value
+      const kind = String(st?.type || "").toLowerCase()
+      const isLink = !isDir && (kind === "link" || kind === "symlink")
+      const isFile = !isDir && !isLink
+      return {
+        type: isDir ? "dir" : isLink ? "symlink" : "file",
+        mode: isDir ? 0o40000 : isLink ? 0o120000 : 0o100644,
+        size: st.size || 0,
+        ino: 0,
+        dev: 0,
+        uid: 0,
+        gid: 0,
+        mtimeMs: dateToMillis(st.modificationDate),
+        ctimeMs: dateToMillis(st.creationDate),
+        isFile: () => isFile,
+        isDirectory: () => isDir,
+        isSymbolicLink: () => isLink,
+      }
     },
 
     async readlink(filepath: string): Promise<string> {

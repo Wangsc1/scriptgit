@@ -87,7 +87,8 @@ export async function getRepoListStatusInternal(
   bookmarkName: string,
   readMergeState: (bookmarkName: string) => Promise<MergeConflictState | null>,
   knownUncommitted?: number,
-  source = "状态查询"
+  source = "状态查询",
+  onTrackedPaths?: (tracked: Set<string>) => void
 ): Promise<RepoListStatus> {
   try {
     const dir = resolveWorkdir(bookmarkName)
@@ -131,10 +132,13 @@ export async function getRepoListStatusInternal(
     )
     if (knownUncommitted == null) {
       const matrix = await scanStatusMatrix(bookmarkName, ctx, source)
-      for (const [, head, work, stage] of matrix) {
+      const tracked = onTrackedPaths ? new Set<string>() : null
+      for (const [filepath, head, work, stage] of matrix) {
+        if (tracked && (head !== 0 || stage !== 0)) tracked.add(filepath)
         if (head === 1 && work === 1 && stage === 1) continue
         if (matrixToStatus(head, work, stage) !== "unmodified") uncommitted++
       }
+      if (tracked) onTrackedPaths!(tracked)
     }
 
     let current: string | null = null

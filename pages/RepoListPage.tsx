@@ -9,8 +9,10 @@
  */
 
 import {
+  Capsule,
   List,
   ProgressView,
+  RoundedRectangle,
   Section,
   Text,
   TextField,
@@ -759,54 +761,62 @@ function WorkspaceOverviewCard({
     <VStack alignment="leading" spacing={10} padding={{ vertical: 4 }}>
       <HStack alignment="center" spacing={8} frame={{ maxWidth: Infinity }}>
         {tiles.map((item) => (
-          <VStack
+          <ZStack
             key={item.key}
             alignment="center"
-            spacing={4}
-            padding={{ vertical: 10, horizontal: 4 }}
             frame={{ maxWidth: Infinity }}
-            background={item.bg}
-            clipShape={{ type: "rect", cornerRadius: 12, style: "continuous" }}
+            background={<RoundedRectangle cornerRadius={12} fill={item.bg} />}
           >
-            <HStack alignment="center" spacing={4}>
-              <Image
-                systemName={item.icon}
-                font={11}
-                foregroundStyle={item.iconColor as any}
-              />
-              <Text
-                font={18}
-                fontWeight="semibold"
-                foregroundStyle={item.fg as any}
-                lineLimit={1}
-              >
-                {String(item.value)}
+            <VStack
+              alignment="center"
+              spacing={4}
+              padding={{ vertical: 10, horizontal: 4 }}
+              frame={{ maxWidth: Infinity }}
+            >
+              <HStack alignment="center" spacing={4}>
+                <Image
+                  systemName={item.icon}
+                  font={11}
+                  foregroundStyle={item.iconColor as any}
+                />
+                <Text
+                  font={18}
+                  fontWeight="semibold"
+                  foregroundStyle={item.fg as any}
+                  lineLimit={1}
+                >
+                  {String(item.value)}
+                </Text>
+              </HStack>
+              <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
+                {item.title}
               </Text>
-            </HStack>
-            <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
-              {item.title}
-            </Text>
-          </VStack>
+            </VStack>
+          </ZStack>
         ))}
       </HStack>
       {conflictRepos > 0 ? (
-        <HStack
-          alignment="center"
-          spacing={6}
-          padding={{ horizontal: 10, vertical: 7 }}
+        <ZStack
+          alignment="leading"
           frame={{ maxWidth: Infinity, alignment: "leading" }}
-          background={SOFT_BG.red}
-          clipShape={{ type: "rect", cornerRadius: 10, style: "continuous" }}
+          background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.red} />}
         >
-          <Image
-            systemName="exclamationmark.triangle.fill"
-            font={12}
-            foregroundStyle={red as any}
-          />
-          <Text font={12} fontWeight="medium" foregroundStyle={red as any}>
-            {conflictRepos} 个仓库存在未完成的合并冲突，请进入处理
-          </Text>
-        </HStack>
+          <HStack
+            alignment="center"
+            spacing={6}
+            padding={{ horizontal: 10, vertical: 7 }}
+            frame={{ maxWidth: Infinity, alignment: "leading" }}
+          >
+            <Image
+              systemName="exclamationmark.triangle.fill"
+              font={12}
+              foregroundStyle={red as any}
+            />
+            <Text font={12} fontWeight="medium" foregroundStyle={red as any}>
+              {conflictRepos} 个仓库存在未完成的合并冲突，请进入处理
+            </Text>
+          </HStack>
+        </ZStack>
       ) : null}
     </VStack>
   )
@@ -857,47 +867,53 @@ function EmptyReposCard({
       </VStack>
       <HStack alignment="center" spacing={10} padding={{ top: 4 }}>
         <Button buttonStyle="plain" action={onClone}>
-          <HStack
+          <ZStack
             alignment="center"
-            spacing={6}
-            padding={{ horizontal: 16, vertical: 10 }}
-            background={accent as any}
-            clipShape={{ type: "rect", cornerRadius: 10, style: "continuous" }}
+            background={<RoundedRectangle cornerRadius={10} fill={accent as any} />}
           >
-            <Image
-              systemName="square.and.arrow.down"
-              font={13}
-              foregroundStyle="white"
-            />
-            <Text font={14} fontWeight="semibold" foregroundStyle="white">
-              克隆仓库
-            </Text>
-          </HStack>
+            <HStack
+              alignment="center"
+              spacing={6}
+              padding={{ horizontal: 16, vertical: 10 }}
+            >
+              <Image
+                systemName="square.and.arrow.down"
+                font={13}
+                foregroundStyle="white"
+              />
+              <Text font={14} fontWeight="semibold" foregroundStyle="white">
+                克隆仓库
+              </Text>
+            </HStack>
+          </ZStack>
         </Button>
         <Button buttonStyle="plain" action={onAddLocal}>
-          <HStack
+          <ZStack
             alignment="center"
-            spacing={6}
-            padding={{ horizontal: 16, vertical: 10 }}
-            background={SOFT_BG.gray}
-            clipShape={{ type: "rect", cornerRadius: 10, style: "continuous" }}
+            background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.gray} />}
           >
-            <Image
-              systemName="folder.badge.plus"
-              font={13}
-              foregroundStyle={label as any}
-            />
-            <Text font={14} fontWeight="medium" foregroundStyle={label as any}>
-              本地仓库
-            </Text>
-          </HStack>
+            <HStack
+              alignment="center"
+              spacing={6}
+              padding={{ horizontal: 16, vertical: 10 }}
+            >
+              <Image
+                systemName="folder.badge.plus"
+                font={13}
+                foregroundStyle={label as any}
+              />
+              <Text font={14} fontWeight="medium" foregroundStyle={label as any}>
+                本地仓库
+              </Text>
+            </HStack>
+          </ZStack>
         </Button>
       </HStack>
     </VStack>
   )
 }
 
-/** 行尾圆角状态胶囊 */
+/** 行尾圆角状态胶囊：用原生 Capsule 矢量背景包裹带内边距的内容，彻底避免直角边缘 */
 function StatusPill({
   text,
   icon,
@@ -909,24 +925,26 @@ function StatusPill({
   color: string
   background: { light: string; dark: string }
 }) {
-  const pillShape = { type: "rect" as const, cornerRadius: 12 }
   return (
-    <HStack
+    <ZStack
       alignment="center"
-      spacing={4}
-      padding={{ horizontal: 9, vertical: 4 }}
-      frame={{ minHeight: 24 }}
-      background={{ style: background, shape: pillShape }}
-      clipShape={pillShape}
+      background={<Capsule fill={background} />}
       fixedSize
     >
-      {icon ? (
-        <Image systemName={icon} font={10} foregroundStyle={color as any} />
-      ) : null}
-      <Text font={11} fontWeight="medium" foregroundStyle={color as any} lineLimit={1}>
-        {text}
-      </Text>
-    </HStack>
+      <HStack
+        alignment="center"
+        spacing={4}
+        padding={{ horizontal: 10, vertical: 4 }}
+        frame={{ minHeight: 24 }}
+      >
+        {icon ? (
+          <Image systemName={icon} font={10} foregroundStyle={color as any} />
+        ) : null}
+        <Text font={11} fontWeight="medium" foregroundStyle={color as any} lineLimit={1}>
+          {text}
+        </Text>
+      </HStack>
+    </ZStack>
   )
 }
 

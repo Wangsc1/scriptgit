@@ -28,7 +28,7 @@ function scanMatrix(key: string, ctx: GitContext, source: string, name: string):
       const matrix = await measureOperation<StatusMatrix>(
         "扫描仓库工作区矩阵",
         () => ctx.git.statusMatrix({
-          fs: diagnostic.wrapFS(ctx.fs), dir: ctx.dir, gitdir: ctx.gitdir,
+          fs: diagnostic.wrapFS(ctx.fs), dir: ctx.dir, gitdir: ctx.gitdir, cache: {},
         }),
         `${name} · ${scanId}`
       )
