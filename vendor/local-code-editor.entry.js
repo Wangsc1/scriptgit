@@ -85,6 +85,7 @@ const view = new EditorView({
 })
 view.contentDOM.addEventListener('compositionend', () => { if (changed) scheduleChange() })
 function syncKeyboardInset() {
+  if (window.scrollY || window.scrollX) window.scrollTo(0, 0)
   const vv = window.visualViewport
   const kb = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0
   view.contentDOM.style.paddingBottom = (90 + kb) + 'px'

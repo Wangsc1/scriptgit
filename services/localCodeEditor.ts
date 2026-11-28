@@ -32,6 +32,7 @@ export function localCodeEditorHTML(options: {content: string; ext: string; read
   const bundle = localCodeEditorBundle.replace(/<\/script/gi, "<\\/script")
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'"><style>
 html,body,#editor{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#ffffff;color-scheme:light dark}
+#editor{position:fixed;inset:0}
 @media(prefers-color-scheme:dark){html,body,#editor{background:#242424}}
 #editor-status{padding:12px;font:14px system-ui;white-space:pre-wrap}#editor-fallback{box-sizing:border-box;width:100%;height:85%;background:inherit;color:inherit;font:14px monospace;white-space:pre-wrap}
 .cm-editor{height:100%}.cm-scroller{overscroll-behavior:contain}
