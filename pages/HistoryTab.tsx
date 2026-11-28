@@ -16,6 +16,7 @@ import {
   ZStack,
   Spacer,
   useEffect,
+  useMemo,
   useState,
   type ShapeStyle,
 } from "scripting"
@@ -95,24 +96,28 @@ function commitCheckVisual(
   }
 }
 
-/** 单行独立组件：props 固定本行数据，降低 List 复用时闭包串行风险 */
+/** 单行独立组件：单按钮扁平结构 + 仅高优先级状态用胶囊，显著降低滚动时 SwiftUI 桥接节点数 */
 function HistoryRow({
   entry,
+  titleText,
+  bodyText,
+  metaText,
   githubAvatarUrl,
   checkState,
   mergeInProgress,
-  onCopy,
   onSelectOid,
   onRevert,
   onSoftReset,
   onAmend,
 }: {
   entry: CommitEntry
+  titleText: string
+  bodyText: string
+  metaText: string
   githubAvatarUrl?: string
   checkState?: CommitCheckState
   /** 合并进行中：改写历史会让合并状态引用的 oid 失效，重编/回退/撤销全部禁用 */
   mergeInProgress: boolean
-  onCopy: (entry: CommitEntry) => void
   /** 只回传 oid，避免 action 闭包持有错误 entry 引用 */
   onSelectOid: (oid: string) => void
   onRevert: (entry: CommitEntry) => void
@@ -120,7 +125,6 @@ function HistoryRow({
   onAmend: (entry: CommitEntry) => void
 }) {
   const oid = entry.oid
-  const body = commitBody(entry.message)
   const canRewrite =
     !!entry.isHead &&
     (entry.syncStatus === "unpushed" || entry.syncStatus === "local")
@@ -156,21 +160,24 @@ function HistoryRow({
     )
   }
 
-  let badge: { text: string; color: string; bg: { light: string; dark: string } } | null = null
-  if (entry.syncStatus === "unpushed") {
-    badge = { text: "待推送", color: COLOR_ORANGE, bg: HISTORY_PILL_BG.orange }
-  } else if (entry.syncStatus === "remote") {
-    badge = { text: "远端", color: COLOR_GREEN, bg: HISTORY_PILL_BG.green }
-  } else if (entry.syncStatus === "local") {
-    badge = { text: "本地", color: COLOR_SECONDARY_LABEL, bg: HISTORY_PILL_BG.gray }
-  }
+  const isUnpushed = entry.syncStatus === "unpushed"
+  const syncLabel =
+    isUnpushed ? "待推送"
+      : entry.syncStatus === "remote" ? "远端"
+        : entry.syncStatus === "local" ? "本地"
+          : null
+  const syncColor =
+    isUnpushed ? COLOR_ORANGE
+      : entry.syncStatus === "remote" ? COLOR_GREEN
+        : COLOR_SECONDARY_LABEL
 
   const checkVisual = checkState ? commitCheckVisual(checkState) : null
 
   return (
-    <HStack
-      alignment="center"
-      padding={{ vertical: 2 }}
+    <Button
+      buttonStyle="plain"
+      action={() => onSelectOid(oid)}
+      frame={{ maxWidth: Infinity, alignment: "leading" }}
       trailingSwipeActions={
         swipeActions.length > 0
           ? {
@@ -180,72 +187,58 @@ function HistoryRow({
           : undefined
       }
     >
-      <VStack alignment="leading" spacing={5}>
-        <Button buttonStyle="plain" action={() => onSelectOid(oid)}>
-          <VStack alignment="leading" spacing={5}>
-            {/* 标题行：工作流状态 · 标题 · HEAD，右侧同步胶囊 */}
-            {/* 外层 top 对齐让徽标贴标题顶部（标题可折两行，center 会把徽标拉到行中）；内层基线对齐让状态图标与标题首行齐平 */}
-            <HStack alignment="top" spacing={6}>
-              <HStack alignment="firstTextBaseline" spacing={6}>
-                {checkState ? (
-                  <Image
-                    systemName={checkVisual!.icon}
-                    font={15}
-                    imageScale="small"
-                    foregroundStyle={checkVisual!.color}
-                    fixedSize
-                  />
-                ) : null}
-                <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={2}>
-                  {commitTitle(entry.message) || "(无提交信息)"}
-                </Text>
-                {entry.isHead ? (
-                  <HistoryPill text="HEAD" fgColor={COLOR_ACCENT} bgColor={HISTORY_PILL_BG.blue} />
-                ) : null}
-              </HStack>
-              <Spacer minLength={4} />
-              {badge ? (
-                <HistoryPill text={badge.text} fgColor={badge.color} bgColor={badge.bg} />
-              ) : null}
-            </HStack>
-            {body ? (
-              <Text
-                font={12}
-                foregroundStyle={COLOR_SECONDARY_LABEL}
-                lineLimit={2}
-              >
-                {body}
+      <HStack alignment="center" spacing={8} padding={{ vertical: 2 }} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+        <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+          <HStack alignment="firstTextBaseline" spacing={6} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+            {checkVisual ? (
+              <Image
+                systemName={checkVisual.icon}
+                font={14}
+                imageScale="small"
+                foregroundStyle={checkVisual.color}
+                fixedSize
+              />
+            ) : null}
+            <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={2}>
+              {titleText}
+            </Text>
+            {entry.isHead ? (
+              <HistoryPill text="HEAD" fgColor={COLOR_ACCENT} bgColor={HISTORY_PILL_BG.blue} />
+            ) : null}
+            <Spacer minLength={4} />
+            {isUnpushed ? (
+              <HistoryPill text="待推送" fgColor={COLOR_ORANGE} bgColor={HISTORY_PILL_BG.orange} />
+            ) : syncLabel ? (
+              <Text font={11} fontWeight="medium" foregroundStyle={syncColor as any} lineLimit={1} fixedSize>
+                {syncLabel}
               </Text>
             ) : null}
-          </VStack>
-        </Button>
-        {/* 元信息行：作者 · 时间 · 提交 ID；复制与打开详情并列，避免嵌套 Button 点击失效 */}
-        <HStack alignment="center" spacing={4}>
-          <Button buttonStyle="plain" action={() => onSelectOid(oid)}>
-            <HStack alignment="center" spacing={5}>
-              <AvatarView
-                url={resolvedGitAuthorAvatarUrl(
-                  entry.author.email,
-                  githubAvatarUrl
-                )}
-                size={15}
-              />
-              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                {entry.author.name || "unknown"} · {relativeTime(entry.date)} ·{" "}
-                {shortOid(oid)}
-              </Text>
-            </HStack>
-          </Button>
-          {/* 常驻 Spacer 撑满行宽，使右侧箭头仍贴行尾 */}
-          <Spacer />
-        </HStack>
-      </VStack>
-      <Image
-        systemName="chevron.right"
-        font={11}
-        foregroundStyle={COLOR_SECONDARY_LABEL}
-      />
-    </HStack>
+          </HStack>
+          {bodyText ? (
+            <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={2}>
+              {bodyText}
+            </Text>
+          ) : null}
+          <HStack alignment="center" spacing={5}>
+            <AvatarView
+              url={resolvedGitAuthorAvatarUrl(
+                entry.author.email,
+                githubAvatarUrl
+              )}
+              size={15}
+            />
+            <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+              {metaText}
+            </Text>
+          </HStack>
+        </VStack>
+        <Image
+          systemName="chevron.right"
+          font={11}
+          foregroundStyle={COLOR_SECONDARY_LABEL}
+        />
+      </HStack>
+    </Button>
   )
 }
 
@@ -287,42 +280,46 @@ export function HistoryTab({
   const [githubAvatars, setGithubAvatars] = useState<GitHubCommitAvatarMap>({})
   const [commitChecks, setCommitChecks] = useState<CommitCheckStatusMap>({})
 
-  // 头像与检查状态共用同一签名作为依赖，以便加载更多 / 推送后同步刷新两者
-  const pageSignature = log
-    .map((entry) => `${entry.oid}:${entry.syncStatus || ""}`)
-    .join(",")
+  // 头像与检查状态共用同一签名并合并为单次并发提交，避免两次整表重绘
+  const pageSignature = useMemo(
+    () => log.map((entry) => `${entry.oid}:${entry.syncStatus || ""}`).join(","),
+    [log]
+  )
+
+  const rowModels = useMemo(
+    () =>
+      log.map((entry) => ({
+        entry,
+        titleText: commitTitle(entry.message) || "(无提交信息)",
+        bodyText: commitBody(entry.message),
+        metaText: `${entry.author.name || "unknown"} · ${relativeTime(entry.date)} · ${shortOid(entry.oid)}`,
+        lowerOid: entry.oid.toLowerCase(),
+      })),
+    [log]
+  )
 
   useEffect(() => {
     if (!githubFullName || log.length === 0) {
-      setGithubAvatars({})
+      setGithubAvatars(prev => (Object.keys(prev).length === 0 ? prev : {}))
+      setCommitChecks(prev => (Object.keys(prev).length === 0 ? prev : {}))
       return
     }
     let cancelled = false
-    getCommitAvatarUrls(githubFullName, log.map((entry) => entry.oid))
-      .then((avatars) => {
-        if (!cancelled) setGithubAvatars(avatars)
-      })
-      .catch(() => {
-        if (!cancelled) setGithubAvatars({})
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [githubFullName, pageSignature])
-
-  useEffect(() => {
-    if (!githubFullName || log.length === 0) {
-      setCommitChecks({})
-      return
-    }
-    let cancelled = false
-    getCommitCheckStatuses(githubFullName, log.map((entry) => entry.oid))
-      .then((checks) => {
-        if (!cancelled) setCommitChecks(checks)
-      })
-      .catch(() => {
-        // 检查状态查询失败不阻断页面，保留已有缓存
-      })
+    const oids = log.map((entry) => entry.oid)
+    void Promise.allSettled([
+      typeof getCommitAvatarUrls === "function" ? getCommitAvatarUrls(githubFullName, oids) : Promise.resolve({}),
+      typeof getCommitCheckStatuses === "function" ? getCommitCheckStatuses(githubFullName, oids) : Promise.resolve({}),
+    ]).then(([avatarsRes, checksRes]) => {
+      if (cancelled) return
+      if (avatarsRes.status === "fulfilled") {
+        setGithubAvatars(avatarsRes.value || {})
+      } else {
+        setGithubAvatars({})
+      }
+      if (checksRes.status === "fulfilled" && checksRes.value) {
+        setCommitChecks(checksRes.value)
+      }
+    })
     return () => {
       cancelled = true
     }
@@ -392,14 +389,16 @@ export function HistoryTab({
                 : "还没有提交记录"}
         </Text>
       ) : (
-        log.map((entry) => (
+        rowModels.map((item) => (
           <HistoryRow
-            key={entry.oid}
-            entry={entry}
-            githubAvatarUrl={githubAvatars[entry.oid.toLowerCase()]}
-            checkState={commitChecks[entry.oid.toLowerCase()]}
+            key={item.entry.oid}
+            entry={item.entry}
+            titleText={item.titleText}
+            bodyText={item.bodyText}
+            metaText={item.metaText}
+            githubAvatarUrl={githubAvatars[item.lowerOid]}
+            checkState={commitChecks[item.lowerOid]}
             mergeInProgress={mergeInProgress}
-            onCopy={onCopy}
             onSelectOid={handleSelectOid}
             onRevert={onRevert}
             onSoftReset={onSoftReset}

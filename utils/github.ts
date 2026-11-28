@@ -1,3 +1,5 @@
+const avatarUrlCache = new Map<string, string>()
+
 /**
  * 由提交作者邮箱推导头像 URL。
  * GitHub noreply 邮箱（12345+login@ / login@users.noreply.github.com）含登录名，直接取 GitHub 头像；
@@ -6,18 +8,30 @@
 export function avatarUrlForGitAuthor(email: string): string {
   const normalized = email.trim().toLowerCase()
   if (!normalized) return ""
+  const cached = avatarUrlCache.get(normalized)
+  if (cached !== undefined) return cached
+  let result: string
   const noreply = normalized.match(
     /^(?:\d+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/
   )
-  if (noreply) return `https://github.com/${noreply[1]}.png`
-  const data = Data.fromString(normalized)
-  if (!data) return ""
-  const hash = Crypto.md5(data).toHexString()
-  // d 参数传 GitHub 默认头像：有 Gravatar 账号显示本人，无账号回 GitHub 同款灰头像
-  const fallback = encodeURIComponent(
-    "https://github.githubassets.com/images/gravatars/gravatar-user-420.png"
-  )
-  return `https://www.gravatar.com/avatar/${hash}?s=64&d=${fallback}`
+  if (noreply) {
+    result = `https://github.com/${noreply[1]}.png`
+  } else {
+    const data = Data.fromString(normalized)
+    if (!data) return ""
+    const hash = Crypto.md5(data).toHexString()
+    // d 参数传 GitHub 默认头像：有 Gravatar 账号显示本人，无账号回 GitHub 同款灰头像
+    const fallback = encodeURIComponent(
+      "https://github.githubassets.com/images/gravatars/gravatar-user-420.png"
+    )
+    result = `https://www.gravatar.com/avatar/${hash}?s=64&d=${fallback}`
+  }
+  if (avatarUrlCache.size >= 500) {
+    const oldest = avatarUrlCache.keys().next().value
+    if (oldest !== undefined) avatarUrlCache.delete(oldest)
+  }
+  avatarUrlCache.set(normalized, result)
+  return result
 }
 
 /** GitHub 已关联账号时优先使用真实头像，否则按作者邮箱回退。 */

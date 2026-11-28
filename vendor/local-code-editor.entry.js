@@ -45,6 +45,18 @@ function send(name, value) {
     if (result?.catch) result.catch(() => {})
   } catch (_) { /* Detached bridges must not interrupt editing. */ }
 }
+let changeTimer = 0, lastPost = 0
+function postChange() {
+  if (changeTimer) { clearTimeout(changeTimer); changeTimer = 0 }
+  if (view.compositionStarted) return
+  lastPost = Date.now()
+  send('localCodeEditorChange', snapshot())
+}
+function scheduleChange() {
+  if (view.compositionStarted) return
+  if (Date.now() - lastPost >= 250) { postChange(); return }
+  if (!changeTimer) changeTimer = setTimeout(postChange, 250)
+}
 const media = window.matchMedia('(prefers-color-scheme: dark)')
 const view = new EditorView({
   parent: document.getElementById('editor'),
@@ -60,17 +72,18 @@ const view = new EditorView({
       language(config.ext), EditorView.lineWrapping, theme.of(media.matches ? dark : light),
       EditorView.theme({
         '&': {height: '100%', fontSize: '14px'},
-        '.cm-scroller': {overflow: 'auto', fontFamily: 'ui-monospace, Menlo, monospace', WebkitOverflowScrolling: 'touch'},
+        '.cm-scroller': {overflow: 'auto', fontFamily: 'ui-monospace, Menlo, monospace', WebkitOverflowScrolling: 'touch', contain: 'layout style'},
         '.cm-content': {minHeight: '100%', paddingBottom: '90px'},
         '&.cm-focused': {outline: 'none'},
       }),
       EditorView.contentAttributes.of({autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': '本地代码编辑器'}),
       EditorView.updateListener.of(update => {
-        if (update.docChanged) {changed = true; revision++; send('localCodeEditorChange', snapshot())}
+        if (update.docChanged) {changed = true; revision++; scheduleChange()}
       }),
     ],
   }),
 })
+view.contentDOM.addEventListener('compositionend', () => { if (changed) scheduleChange() })
 function setTheme(isDark) {
   document.documentElement.style.backgroundColor = isDark ? '#242424' : '#ffffff'
   document.body.style.backgroundColor = isDark ? '#242424' : '#ffffff'

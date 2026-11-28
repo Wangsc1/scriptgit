@@ -8,6 +8,19 @@
 import { Image } from "scripting"
 import { COLOR_GRAY } from "../constants/colors"
 
+/** 将 GitHub 全尺寸头像 URL 规范为适配小头像的 3x 缩略图，大幅降低列表滚动解码内存与卡顿 */
+function thumbnailAvatarUrl(url: string, size: number): string {
+  const px = Math.min(128, Math.max(48, Math.ceil(size * 3)))
+  if (/^https:\/\/avatars\.githubusercontent\.com\//i.test(url)) {
+    if (/[?&](?:s|size)=\d+/i.test(url)) return url
+    return url + (url.includes("?") ? "&" : "?") + `s=${px}`
+  }
+  if (/^https:\/\/github\.com\/[^/?#]+\.png$/i.test(url)) {
+    return `${url}?size=${px}`
+  }
+  return url
+}
+
 export function AvatarView({
   url,
   size = 20,
@@ -25,9 +38,8 @@ export function AvatarView({
   if (!url) return fallback
   return (
     <Image
-      imageUrl={url}
+      imageUrl={thumbnailAvatarUrl(url, size)}
       resizable={true}
-      aspectRatio={{ value: null, contentMode: "fill" }}
       frame={{ width: size, height: size }}
       clipShape="circle"
       placeholder={fallback}

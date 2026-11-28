@@ -33,7 +33,9 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
   const versionRef = useRef<FileVersions | null>(null)
   const [diff, setDiff] = useState<FileDiff | null>(null)
   const [hasChanges, setHasChanges] = useState(initialHasChanges)
+  const hasChangesRef = useRef(initialHasChanges)
   const everChanged = useRef(initialHasChanges)
+  const diffRef = useRef<FileDiff | null>(null)
   const [versionsError, setVersionsError] = useState("")
   const [diffRevision, setDiffRevision] = useState(0)
   const [diffBusy, setDiffBusy] = useState(false)
@@ -43,7 +45,7 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
   async function loadDiff(background = false) {
     if (!controller || file.readOnlyReason || loadingVersions.current || (!background && selection.value !== 1)) return
     loadingVersions.current = true
-    setDiffBusy(true); setVersionsError("")
+    if (!background) { setDiffBusy(true); setVersionsError("") }
     try {
       const v = versionRef.current ?? await getFileVersions(bookmarkName, file.path)
       if (!alive.current) return
@@ -53,13 +55,15 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
       // 后台计数使用桥接草稿，不能触发退出前读取，否则会打断中文候选输入。
       const draft = background ? controller.content : await controller.getContent()
       if (!alive.current) return
-      setDiff(editorDiff(v, draft))
-      setDiffRevision(n => n + 1)
+      const nextDiff = editorDiff(v, draft)
+      diffRef.current = nextDiff
+      setDiff(nextDiff)
+      if (!background) setDiffRevision(n => n + 1)
     } catch (e: any) {
-      if (alive.current) setVersionsError("读取改动失败：" + String(e?.message || e))
+      if (alive.current && !background) setVersionsError("读取改动失败：" + String(e?.message || e))
     } finally {
       loadingVersions.current = false
-      if (alive.current) setDiffBusy(false)
+      if (alive.current && !background) setDiffBusy(false)
     }
   }
   useEffect(() => {
@@ -82,8 +86,14 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
       const currentlyDirty = initialHasChanges || controller.content !== baseline.current.text
       if (currentlyDirty) everChanged.current = true
       const showSwitcher = everChanged.current
-      setHasChanges(showSwitcher)
-      setDiff(null)
+      if (hasChangesRef.current !== showSwitcher) {
+        hasChangesRef.current = showSwitcher
+        setHasChanges(showSwitcher)
+      }
+      if (diffRef.current !== null) {
+        diffRef.current = null
+        setDiff(null)
+      }
       if (statsTimer.current) clearTimeout(statsTimer.current)
       if (showSwitcher) statsTimer.current = setTimeout(() => void loadDiff(true), 500)
     }
@@ -147,8 +157,15 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
     try { await onChanged(file.path, false) }
     catch (e: any) { console.warn("本地文件保存后状态刷新失败: " + String(e?.message || e)); if (alive.current) setStatus("已保存，但状态刷新失败；请返回文件列表刷新核对") }
   }
-  const added = diff?.lines.filter(line => line.type === "add").length ?? 0
-  const deleted = diff?.lines.filter(line => line.type === "del").length ?? 0
+  const { added, deleted } = useMemo(() => {
+    if (!diff) return { added: 0, deleted: 0 }
+    let a = 0, d = 0
+    for (const line of diff.lines) {
+      if (line.type === "add") a++
+      else if (line.type === "del") d++
+    }
+    return { added: a, deleted: d }
+  }, [diff])
 
   // Inherit the repository's NavigationStack: one bar, native push/pop motion.
   // Hiding default back prevents an unguarded pop from bypassing draft saving.

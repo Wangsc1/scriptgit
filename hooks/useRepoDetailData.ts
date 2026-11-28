@@ -40,7 +40,7 @@ import type { UpstreamConfig } from "../utils/remote"
 import type { ToastType } from "./useToast"
 import { isRepoStatusFresh } from "../utils/statusFreshness"
 
-const HISTORY_PAGE_SIZE = 50
+const HISTORY_PAGE_SIZE = 25
 
 /** 0 文件 / 1 Stash / 2 历史 */
 export type RepoDetailTabIndex = 0 | 1 | 2
