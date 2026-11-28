@@ -676,9 +676,12 @@ const SOFT_BG = {
   gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
   orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
   green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
+  mutedGreen: { light: "rgba(52, 199, 89, 0.08)", dark: "rgba(48, 209, 88, 0.12)" },
   red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
   tile: { light: "rgba(118, 118, 128, 0.08)", dark: "rgba(118, 118, 128, 0.18)" },
 } as const
+
+const SOFT_FG_MUTED_GREEN = { light: "#5D8A6B", dark: "#76A885" } as const
 
 function safeRelativeUpdated(iso?: string): string {
   if (!iso) return ""
@@ -922,7 +925,7 @@ function StatusPill({
 }: {
   text: string
   icon?: string
-  fgColor: string
+  fgColor: string | { light: string; dark: string }
   bgColor: { light: string; dark: string }
 }) {
   return (
@@ -1015,7 +1018,7 @@ function RepoRow({
     key: string
     text: string
     icon?: string
-    color: string
+    color: string | { light: string; dark: string }
     background: { light: string; dark: string }
   }> = []
 
@@ -1067,36 +1070,50 @@ function RepoRow({
       })
     }
   } else {
-    if (snapshot && (hasLocalWork || ahead > 0 || behind > 0)) {
-      if (hasLocalWork) {
-        const snapParts: string[] = []
-        if (uncommitted > 0) snapParts.push(`${uncommitted} 改动`)
-        if (newDirectories > 0) snapParts.push(`${newDirectories} 新增目录`)
+    const isUnconfirmed = Boolean(
+      refresh && ["slow", "error", "deferred"].includes(refresh.phase)
+    )
+    if (snapshot) {
+      if (hasLocalWork || ahead > 0 || behind > 0) {
+        if (hasLocalWork) {
+          const snapParts: string[] = []
+          if (uncommitted > 0) snapParts.push(`${uncommitted} 改动`)
+          if (newDirectories > 0) snapParts.push(`${newDirectories} 新增目录`)
+          pills.push({
+            key: "snap-local",
+            text: snapParts.join(" · "),
+            color: orange,
+            background: SOFT_BG.orange,
+          })
+        }
+        if (ahead > 0) {
+          pills.push({
+            key: "snap-ahead",
+            text: `↑${ahead}`,
+            color: green,
+            background: SOFT_BG.green,
+          })
+        }
+        if (behind > 0) {
+          pills.push({
+            key: "snap-behind",
+            text: `↓${behind}`,
+            color: red,
+            background: SOFT_BG.red,
+          })
+        }
+      } else if (!isUnconfirmed) {
+        // 仅有干净磁盘快照时显示更淡的灰绿色「已同步」，与本次实时确认的亮绿区分
         pills.push({
-          key: "snap-local",
-          text: snapParts.join(" · "),
-          color: orange,
-          background: SOFT_BG.orange,
-        })
-      }
-      if (ahead > 0) {
-        pills.push({
-          key: "snap-ahead",
-          text: `↑${ahead}`,
-          color: green,
-          background: SOFT_BG.green,
-        })
-      }
-      if (behind > 0) {
-        pills.push({
-          key: "snap-behind",
-          text: `↓${behind}`,
-          color: red,
-          background: SOFT_BG.red,
+          key: "snap-clean",
+          text: "已同步",
+          icon: "checkmark.circle",
+          color: SOFT_FG_MUTED_GREEN,
+          background: SOFT_BG.mutedGreen,
         })
       }
     }
-    if (refresh && ["slow", "error", "deferred"].includes(refresh.phase)) {
+    if (isUnconfirmed && refresh) {
       pills.push({
         key: "unconfirmed",
         text: "状态未确认",
