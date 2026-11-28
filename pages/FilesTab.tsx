@@ -36,7 +36,7 @@ function FileStatusPill({
       fixedSize
     >
       <HStack alignment="center" padding={{ horizontal: 7, vertical: 2 }}>
-        <Text font={10} fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
+        <Text font="caption2" fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
           {text}
         </Text>
       </HStack>
@@ -147,7 +147,7 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
       <Button title="复制文件夹" disabled={busy} action={() => manage(node.path, "copy", true)} />
     </> }} trailingSwipeActions={{ allowsFullSwipe: false, actions: folderActions }}
     label={<HStack alignment="center" spacing={9}>
-      <Image systemName="folder.fill" font={15} foregroundStyle={folderBadge ? folderBadge.color as any : COLOR_SECONDARY_LABEL} />
+      <Image systemName="folder" font={15} foregroundStyle={folderBadge ? folderBadge.color as any : COLOR_SECONDARY_LABEL} />
       <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>{node.name}</Text>
       <Spacer minLength={4} />
       {folderBadge ? <FileStatusPill text={folderBadge.text} fgColor={folderBadge.color} bgColor={folderBadge.bg} />
