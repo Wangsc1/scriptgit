@@ -16,6 +16,7 @@ import {
   TextField,
   HStack,
   VStack,
+  ZStack,
   Spacer,
   Image,
   Navigation,
@@ -44,12 +45,15 @@ import {
 import { getChanges, prepareRestoreScope, restoreWorktreeScope, type RestoreScopePlan, createStash, getRepoListStatus, initRepo, removeRepo, removeClonedRepository, autoPullFastForward } from "../services/gitService"
 import { planCloneRemoval, cloneRemovalAlert, identityOf, type CloneRemovalPlan, type RemovalIdentity } from "../services/cloneRemoval"
 import { BusyOverlay } from "../components/BusyOverlay"
-import { buildCommitMessage, suggestPushTitle } from "../utils/format"
+import { buildCommitMessage, relativeTime, suggestPushTitle } from "../utils/format"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { ClonePage } from "./ClonePage"
 import {
+  COLOR_ACCENT,
+  COLOR_GREEN,
   COLOR_LABEL,
   COLOR_SECONDARY_LABEL,
+  COLOR_TERTIARY_LABEL,
   COLOR_ORANGE,
   COLOR_RED,
 } from "../constants/colors"
@@ -434,6 +438,27 @@ export function RepoListPage() {
   const showRemovingOverlay = removingName != null
   // 仅影响展示顺序，持久化的仓库数组仍保持添加顺序
   const sortedRepos = useMemo(() => sortReposByGithubUpdated(repos), [repos])
+  // 顶部工作区概览：仅汇总当前内存状态与快照，不触发任何磁盘扫描
+  const overview = useMemo(() => {
+    let dirtyRepos = 0
+    let totalAhead = 0
+    let totalBehind = 0
+    let conflictRepos = 0
+    for (const repo of sortedRepos) {
+      const live = statusMap[repo.bookmarkName]
+      const snap = snapshotMap[repo.bookmarkName]
+      const uncommitted = live?.uncommitted ?? snap?.uncommitted ?? 0
+      const newDirs = live?.newDirectories ?? snap?.newDirectories ?? 0
+      const ahead = live?.ahead ?? snap?.ahead ?? 0
+      const behind = live?.behind ?? snap?.behind ?? 0
+      const hasConflict = Boolean(live && ((live.conflictCount ?? 0) > 0 || live.mergeInProgress))
+      if (uncommitted > 0 || newDirs > 0 || hasConflict) dirtyRepos++
+      if (hasConflict) conflictRepos++
+      totalAhead += ahead
+      totalBehind += behind
+    }
+    return { total: sortedRepos.length, dirtyRepos, totalAhead, totalBehind, conflictRepos }
+  }, [sortedRepos, statusMap, snapshotMap])
   // GitHub 仓库行显示公开/私有标识（本地无 GitHub 远端的仓库不显示）
   const visibilityTargets = useMemo(() => sortedRepos.map((repo) => ({
     key: repo.bookmarkName,
@@ -551,6 +576,17 @@ export function RepoListPage() {
         <ProgressView value={batchProgress.completed} total={batchProgress.total} progressViewStyle="linear"
           label={<Text font="caption">{batchProgress.current}</Text>} />
       </Section> : null}
+      {repos.length > 0 ? (
+        <Section>
+          <WorkspaceOverviewCard
+            total={overview.total}
+            dirtyRepos={overview.dirtyRepos}
+            totalAhead={overview.totalAhead}
+            totalBehind={overview.totalBehind}
+            conflictRepos={overview.conflictRepos}
+          />
+        </Section>
+      ) : null}
       {repos.length > 0 && (
         Object.values(repoRefreshMap).some(item => ["slow", "error", "deferred"].includes(item.phase)) ||
         githubUpdatedProgress.failed > 0
@@ -560,12 +596,23 @@ export function RepoListPage() {
       </Section> : null}
       {repos.length === 0 ? (
         <Section>
-          <Text font="callout" foregroundStyle={COLOR_SECONDARY_LABEL}>
-            还没有仓库，点击右上角「+」添加本地目录或克隆远端。
-          </Text>
+          <EmptyReposCard
+            onClone={() => setShowClone(true)}
+            onAddLocal={handleAddLocal}
+          />
         </Section>
       ) : (
-        <Section>
+        <Section
+          header={
+            <HStack alignment="center">
+              <Text>仓库（{sortedRepos.length}）</Text>
+              <Spacer />
+              <Text font="caption" foregroundStyle={COLOR_TERTIARY_LABEL || "tertiaryLabel"}>
+                下拉拉取同步
+              </Text>
+            </HStack>
+          }
+        >
           {sortedRepos.map((repo) => (
             <HStack
               key={repo.bookmarkName}
@@ -622,7 +669,266 @@ export function RepoListPage() {
   )
 }
 
-/** 单行：左侧名称/来源，右侧（> 左边）加载图标或改动标识上下居中 */
+const SOFT_BG = {
+  blue: { light: "rgba(0, 122, 255, 0.11)", dark: "rgba(10, 132, 255, 0.20)" },
+  gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
+  orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
+  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
+  red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
+  tile: { light: "rgba(118, 118, 128, 0.08)", dark: "rgba(118, 118, 128, 0.18)" },
+} as const
+
+function safeRelativeUpdated(iso?: string): string {
+  if (!iso) return ""
+  if (typeof relativeTime === "function") return relativeTime(iso)
+  const d = new Date(iso)
+  const ts = d.getTime()
+  if (!Number.isFinite(ts)) return ""
+  const sec = Math.floor(Math.max(0, Date.now() - ts) / 1000)
+  if (sec < 60) return "刚刚"
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟前`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr} 小时前`
+  const day = Math.floor(hr / 24)
+  if (day < 30) return `${day} 天前`
+  return `${d.getMonth() + 1}/${d.getDate()}`
+}
+
+/** 顶部紧凑工作区概览卡（与桌面小组件视觉统一，纯内存汇总） */
+function WorkspaceOverviewCard({
+  total,
+  dirtyRepos,
+  totalAhead,
+  totalBehind,
+  conflictRepos,
+}: {
+  total: number
+  dirtyRepos: number
+  totalAhead: number
+  totalBehind: number
+  conflictRepos: number
+}) {
+  const accent = COLOR_ACCENT || "systemBlue"
+  const green = COLOR_GREEN || "systemGreen"
+  const orange = COLOR_ORANGE || "systemOrange"
+  const red = COLOR_RED || "systemRed"
+  const label = COLOR_LABEL || "label"
+  const secondary = COLOR_SECONDARY_LABEL || "secondaryLabel"
+
+  const tiles = [
+    {
+      key: "total",
+      icon: "folder.fill",
+      value: total,
+      title: "全部仓库",
+      fg: label,
+      iconColor: accent,
+      bg: SOFT_BG.tile,
+    },
+    {
+      key: "dirty",
+      icon: "pencil.and.list.clipboard",
+      value: dirtyRepos,
+      title: "有改动",
+      fg: dirtyRepos > 0 ? orange : secondary,
+      iconColor: dirtyRepos > 0 ? orange : secondary,
+      bg: dirtyRepos > 0 ? SOFT_BG.orange : SOFT_BG.tile,
+    },
+    {
+      key: "ahead",
+      icon: "arrow.up.circle.fill",
+      value: totalAhead,
+      title: "待推送",
+      fg: totalAhead > 0 ? green : secondary,
+      iconColor: totalAhead > 0 ? green : secondary,
+      bg: totalAhead > 0 ? SOFT_BG.green : SOFT_BG.tile,
+    },
+    {
+      key: "behind",
+      icon: "arrow.down.circle.fill",
+      value: totalBehind,
+      title: "待拉取",
+      fg: totalBehind > 0 ? red : secondary,
+      iconColor: totalBehind > 0 ? red : secondary,
+      bg: totalBehind > 0 ? SOFT_BG.red : SOFT_BG.tile,
+    },
+  ]
+
+  return (
+    <VStack alignment="leading" spacing={10} padding={{ vertical: 4 }}>
+      <HStack alignment="center" spacing={8} frame={{ maxWidth: Infinity }}>
+        {tiles.map((item) => (
+          <VStack
+            key={item.key}
+            alignment="center"
+            spacing={4}
+            padding={{ vertical: 10, horizontal: 4 }}
+            frame={{ maxWidth: Infinity }}
+            background={item.bg}
+            clipShape={{ type: "rect", cornerRadius: 12, style: "continuous" }}
+          >
+            <HStack alignment="center" spacing={4}>
+              <Image
+                systemName={item.icon}
+                font={11}
+                foregroundStyle={item.iconColor as any}
+              />
+              <Text
+                font={18}
+                fontWeight="semibold"
+                foregroundStyle={item.fg as any}
+                lineLimit={1}
+              >
+                {String(item.value)}
+              </Text>
+            </HStack>
+            <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
+              {item.title}
+            </Text>
+          </VStack>
+        ))}
+      </HStack>
+      {conflictRepos > 0 ? (
+        <HStack
+          alignment="center"
+          spacing={6}
+          padding={{ horizontal: 10, vertical: 7 }}
+          frame={{ maxWidth: Infinity, alignment: "leading" }}
+          background={SOFT_BG.red}
+          clipShape={{ type: "rect", cornerRadius: 10, style: "continuous" }}
+        >
+          <Image
+            systemName="exclamationmark.triangle.fill"
+            font={12}
+            foregroundStyle={red as any}
+          />
+          <Text font={12} fontWeight="medium" foregroundStyle={red as any}>
+            {conflictRepos} 个仓库存在未完成的合并冲突，请进入处理
+          </Text>
+        </HStack>
+      ) : null}
+    </VStack>
+  )
+}
+
+/** 无仓库时的空态引导卡片 */
+function EmptyReposCard({
+  onClone,
+  onAddLocal,
+}: {
+  onClone: () => void
+  onAddLocal: () => void
+}) {
+  const accent = COLOR_ACCENT || "systemBlue"
+  const label = COLOR_LABEL || "label"
+  const secondary = COLOR_SECONDARY_LABEL || "secondaryLabel"
+  return (
+    <VStack
+      alignment="center"
+      spacing={14}
+      padding={{ vertical: 24, horizontal: 12 }}
+      frame={{ maxWidth: Infinity }}
+    >
+      <ZStack
+        alignment="center"
+        frame={{ width: 58, height: 58 }}
+        background={SOFT_BG.blue}
+        clipShape={{ type: "rect", cornerRadius: 16, style: "continuous" }}
+      >
+        <Image
+          systemName="arrow.triangle.branch"
+          font={26}
+          fontWeight="semibold"
+          foregroundStyle={accent as any}
+        />
+      </ZStack>
+      <VStack alignment="center" spacing={6}>
+        <Text font="headline" fontWeight="semibold" foregroundStyle={label as any}>
+          还没有仓库
+        </Text>
+        <Text
+          font="subheadline"
+          foregroundStyle={secondary as any}
+          multilineTextAlignment="center"
+        >
+          克隆 GitHub 远程仓库或添加本机目录，即可查看差异、暂存与提交同步。
+        </Text>
+      </VStack>
+      <HStack alignment="center" spacing={10} padding={{ top: 4 }}>
+        <Button buttonStyle="plain" action={onClone}>
+          <HStack
+            alignment="center"
+            spacing={6}
+            padding={{ horizontal: 16, vertical: 10 }}
+            background={accent as any}
+            clipShape={{ type: "rect", cornerRadius: 10, style: "continuous" }}
+          >
+            <Image
+              systemName="square.and.arrow.down"
+              font={13}
+              foregroundStyle="white"
+            />
+            <Text font={14} fontWeight="semibold" foregroundStyle="white">
+              克隆仓库
+            </Text>
+          </HStack>
+        </Button>
+        <Button buttonStyle="plain" action={onAddLocal}>
+          <HStack
+            alignment="center"
+            spacing={6}
+            padding={{ horizontal: 16, vertical: 10 }}
+            background={SOFT_BG.gray}
+            clipShape={{ type: "rect", cornerRadius: 10, style: "continuous" }}
+          >
+            <Image
+              systemName="folder.badge.plus"
+              font={13}
+              foregroundStyle={label as any}
+            />
+            <Text font={14} fontWeight="medium" foregroundStyle={label as any}>
+              本地仓库
+            </Text>
+          </HStack>
+        </Button>
+      </HStack>
+    </VStack>
+  )
+}
+
+/** 行尾圆角状态胶囊 */
+function StatusPill({
+  text,
+  icon,
+  color,
+  background,
+}: {
+  text: string
+  icon?: string
+  color: string
+  background: { light: string; dark: string }
+}) {
+  return (
+    <HStack
+      alignment="center"
+      spacing={3}
+      padding={{ horizontal: 8, vertical: 4 }}
+      background={background}
+      clipShape="capsule"
+      fixedSize
+    >
+      {icon ? (
+        <Image systemName={icon} font={10} foregroundStyle={color as any} />
+      ) : null}
+      <Text font={11} fontWeight="medium" foregroundStyle={color as any} lineLimit={1}>
+        {text}
+      </Text>
+    </HStack>
+  )
+}
+
+/** 单行：左侧圆角图标徽章 + 仓库名/分支/可见性/更新时间，右侧彩色状态胶囊 */
 function RepoRow({
   repo,
   status,
@@ -637,94 +943,247 @@ function RepoRow({
   visibility?: GitHubRepoVisibility
 }) {
   const source = sourceLabel(repo)
+  const isClone = repo.source === "clone" || Boolean(repo.remoteUrl)
   const uncommitted = status?.uncommitted ?? snapshot?.uncommitted ?? 0
   const newDirectories = status?.newDirectories ?? snapshot?.newDirectories ?? 0
   const ahead = status?.ahead ?? snapshot?.ahead ?? 0
+  const behind = status?.behind ?? snapshot?.behind ?? 0
   const branch = status?.branch ?? snapshot?.branch
+  const updatedText = safeRelativeUpdated(repo.githubUpdatedAt)
 
-  // 状态就绪后才得出摘要；未就绪时行尾显示加载图标
-  let trailing: { text: string; color: string } | null = null
+  const accent = COLOR_ACCENT || "systemBlue"
+  const green = COLOR_GREEN || "systemGreen"
+  const orange = COLOR_ORANGE || "systemOrange"
+  const red = COLOR_RED || "systemRed"
+  const label = COLOR_LABEL || "label"
+  const secondary = COLOR_SECONDARY_LABEL || "secondaryLabel"
+
+  const workdirFailed = status?.workdirOk === false
+  const mergeSummary =
+    status != null && !workdirFailed
+      ? formatRepoListMergeSummary({
+          conflictCount: status.conflictCount ?? 0,
+          mergeInProgress: status.mergeInProgress ?? false,
+        })
+      : null
+  const hasConflict = Boolean(status && (status.conflictCount ?? 0) > 0)
+  const hasLocalWork = uncommitted > 0 || newDirectories > 0
+
+  // 左侧圆角徽章配色与图标随仓库状态自然变化
+  let badgeIcon = isClone ? "chevron.left.forwardslash.chevron.right" : "folder.fill"
+  let badgeColor: string = isClone ? accent : secondary
+  let badgeBg: { light: string; dark: string } = isClone ? SOFT_BG.blue : SOFT_BG.gray
+  if (workdirFailed || hasConflict) {
+    badgeIcon = "exclamationmark.triangle.fill"
+    badgeColor = red
+    badgeBg = SOFT_BG.red
+  } else if (mergeSummary || hasLocalWork) {
+    badgeColor = orange
+    badgeBg = SOFT_BG.orange
+  } else if (ahead > 0) {
+    badgeIcon = "arrow.up.circle.fill"
+    badgeColor = green
+    badgeBg = SOFT_BG.green
+  } else if (behind > 0) {
+    badgeIcon = "arrow.down.circle.fill"
+    badgeColor = red
+    badgeBg = SOFT_BG.red
+  }
+
+  // 右侧状态胶囊列表
+  const pills: Array<{
+    key: string
+    text: string
+    icon?: string
+    color: string
+    background: { light: string; dark: string }
+  }> = []
+
   if (status != null) {
-    if (status.workdirOk === false) {
-      trailing = { text: "读取失败", color: COLOR_RED }
-    } else {
-      // 合并冲突优先于普通改动/待推送摘要
-      const mergeSummary = formatRepoListMergeSummary({
-        conflictCount: status.conflictCount ?? 0,
-        mergeInProgress: status.mergeInProgress ?? false,
+    if (workdirFailed) {
+      pills.push({ key: "err", text: "读取失败", color: red, background: SOFT_BG.red })
+    } else if (mergeSummary) {
+      pills.push({
+        key: "merge",
+        text: mergeSummary,
+        color: hasConflict ? red : orange,
+        background: hasConflict ? SOFT_BG.red : SOFT_BG.orange,
       })
-      if (mergeSummary) {
-        trailing = {
-          text: mergeSummary,
-          color: (status.conflictCount ?? 0) > 0 ? COLOR_RED : COLOR_ORANGE,
-        }
-      } else if (uncommitted > 0 || newDirectories > 0 || ahead > 0 || status.behind > 0) {
-        const parts: string[] = []
-        if (uncommitted > 0) parts.push(`${uncommitted} 改动`)
-        if (newDirectories > 0) parts.push(`${newDirectories} 新增目录`)
-        if (ahead > 0) parts.push(`${ahead}推送`)
-        if (status.behind > 0) parts.push(`${status.behind}拉取`)
-        // 本地改动与同步待处理状态均用橙色。
-        trailing = {
-          text: parts.join(" · "),
-          color: COLOR_ORANGE,
-        }
-      } else {
-        trailing = { text: "无改动", color: COLOR_SECONDARY_LABEL }
+    } else if (hasLocalWork || ahead > 0 || behind > 0) {
+      if (hasLocalWork) {
+        const localParts: string[] = []
+        if (uncommitted > 0) localParts.push(`${uncommitted} 改动`)
+        if (newDirectories > 0) localParts.push(`${newDirectories} 新增目录`)
+        pills.push({
+          key: "local",
+          text: localParts.join(" · "),
+          color: orange,
+          background: SOFT_BG.orange,
+        })
       }
+      if (ahead > 0) {
+        pills.push({
+          key: "ahead",
+          text: `↑${ahead}`,
+          color: green,
+          background: SOFT_BG.green,
+        })
+      }
+      if (behind > 0) {
+        pills.push({
+          key: "behind",
+          text: `↓${behind}`,
+          color: red,
+          background: SOFT_BG.red,
+        })
+      }
+    } else {
+      pills.push({
+        key: "clean",
+        text: "已同步",
+        icon: "checkmark.circle.fill",
+        color: green,
+        background: SOFT_BG.green,
+      })
+    }
+  } else {
+    if (snapshot && (hasLocalWork || ahead > 0 || behind > 0)) {
+      if (hasLocalWork) {
+        const snapParts: string[] = []
+        if (uncommitted > 0) snapParts.push(`${uncommitted} 改动`)
+        if (newDirectories > 0) snapParts.push(`${newDirectories} 新增目录`)
+        pills.push({
+          key: "snap-local",
+          text: snapParts.join(" · "),
+          color: orange,
+          background: SOFT_BG.orange,
+        })
+      }
+      if (ahead > 0) {
+        pills.push({
+          key: "snap-ahead",
+          text: `↑${ahead}`,
+          color: green,
+          background: SOFT_BG.green,
+        })
+      }
+      if (behind > 0) {
+        pills.push({
+          key: "snap-behind",
+          text: `↓${behind}`,
+          color: red,
+          background: SOFT_BG.red,
+        })
+      }
+    }
+    if (refresh && ["slow", "error", "deferred"].includes(refresh.phase)) {
+      pills.push({
+        key: "unconfirmed",
+        text: "状态未确认",
+        color: refresh.phase === "error" ? red : orange,
+        background: refresh.phase === "error" ? SOFT_BG.red : SOFT_BG.orange,
+      })
     }
   }
 
   return (
-    <HStack alignment="center" spacing={10}>
-      <VStack alignment="leading" spacing={2}>
-        <Text font="headline" foregroundStyle={COLOR_LABEL}>
+    <HStack alignment="center" spacing={12} padding={{ vertical: 4 }}>
+      <ZStack
+        alignment="center"
+        frame={{ width: 36, height: 36 }}
+        background={badgeBg}
+        clipShape={{ type: "rect", cornerRadius: 9, style: "continuous" }}
+        fixedSize
+      >
+        <Image
+          systemName={badgeIcon}
+          font={15}
+          fontWeight="semibold"
+          foregroundStyle={badgeColor as any}
+        />
+      </ZStack>
+
+      <VStack alignment="leading" spacing={4}>
+        <Text font={16} fontWeight="semibold" foregroundStyle={label as any} lineLimit={1}>
           {repo.name}
         </Text>
-        <HStack alignment="center" spacing={4}>
-          <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-            {source}
-            {branch ? ` · ${branch}` : ""}
-          </Text>
+        <HStack alignment="center" spacing={6}>
+          {branch ? (
+            <HStack alignment="center" spacing={3}>
+              <Image
+                systemName="arrow.triangle.branch"
+                font={10}
+                foregroundStyle={secondary as any}
+              />
+              <Text font={12} foregroundStyle={secondary as any} lineLimit={1}>
+                {branch}
+              </Text>
+            </HStack>
+          ) : source ? (
+            <Text font={12} foregroundStyle={secondary as any} lineLimit={1}>
+              {source}
+            </Text>
+          ) : null}
           {visibility ? (
             <HStack alignment="center" spacing={3}>
               <Image
                 systemName={visibility === "private" ? "lock.fill" : "globe"}
-                font={11}
+                font={10}
                 imageScale="small"
-                foregroundStyle={COLOR_SECONDARY_LABEL}
+                foregroundStyle={secondary as any}
               />
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+              <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
                 {visibility === "private" ? "私有" : "公开"}
               </Text>
             </HStack>
-          ) : null}
-        </HStack>
-        {refresh?.message && ["slow", "error", "deferred"].includes(refresh.phase) ? <Text font="caption" foregroundStyle={refresh.phase === "error" ? COLOR_RED : COLOR_ORANGE}>{refresh.message}</Text> : null}
-      </VStack>
-      <Spacer />
-      {/* 放在 NavigationLink 自带 > 的左侧，整行垂直居中 */}
-      {status == null ? (
-        <HStack spacing={8}>
-          {snapshot &&
-          (uncommitted > 0 || newDirectories > 0 || ahead > 0 || snapshot.behind > 0) ? (
-            <Text font={12} foregroundStyle={COLOR_ORANGE}>
-              {[
-                uncommitted > 0 ? `${uncommitted} 改动` : "",
-                newDirectories > 0 ? `${newDirectories} 新增目录` : "",
-                ahead > 0 ? `${ahead}推送` : "",
-                snapshot.behind > 0 ? `${snapshot.behind}拉取` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+          ) : branch && source ? (
+            <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
+              · {source}
             </Text>
           ) : null}
-          {refresh && ["slow", "error", "deferred"].includes(refresh.phase) ? <Text font="caption" foregroundStyle={COLOR_ORANGE}>状态未确认</Text> : null}
+          {updatedText ? (
+            <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
+              · {updatedText}
+            </Text>
+          ) : null}
         </HStack>
-      ) : trailing ? (
-        <Text font="caption" foregroundStyle={trailing.color as any}>
-          {trailing.text}
-        </Text>
+        {refresh?.message && ["slow", "error", "deferred"].includes(refresh.phase) ? (
+          <Text font="caption" foregroundStyle={(refresh.phase === "error" ? red : orange) as any}>
+            {refresh.message}
+          </Text>
+        ) : null}
+      </VStack>
+
+      <Spacer minLength={4} />
+
+      {/* 放在 NavigationLink 自带 > 的左侧，整行垂直居中 */}
+      {pills.length === 1 ? (
+        <StatusPill
+          text={pills[0].text}
+          icon={pills[0].icon}
+          color={pills[0].color}
+          background={pills[0].background}
+        />
+      ) : pills.length > 1 ? (
+        <VStack alignment="trailing" spacing={4} fixedSize>
+          <StatusPill
+            text={pills[0].text}
+            icon={pills[0].icon}
+            color={pills[0].color}
+            background={pills[0].background}
+          />
+          <HStack alignment="center" spacing={4}>
+            {pills.slice(1).map((pill) => (
+              <StatusPill
+                key={pill.key}
+                text={pill.text}
+                icon={pill.icon}
+                color={pill.color}
+                background={pill.background}
+              />
+            ))}
+          </HStack>
+        </VStack>
       ) : null}
     </HStack>
   )
