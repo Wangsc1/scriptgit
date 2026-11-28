@@ -54,7 +54,9 @@ export class StatusCoordinator<T> {
     let release!: () => void
     const barrier = new Promise<void>((resolve) => { release = resolve })
     this.writers.set(key, barrier)
-    this.revisions.set(key, this.revision(key) + 1)
+    const beforeRevision = this.revision(key)
+    this.revisions.set(key, beforeRevision + 1)
+    let entered = false
     try {
       // 失败的旧读取也必须收尾，但不能阻断用户的写操作。
       const reads = Promise.all(Array.from(this.readers.get(key) ?? []).map(
@@ -79,9 +81,14 @@ export class StatusCoordinator<T> {
           })
         })
       } else await reads
+      entered = true
       return await task()
     } finally {
-      this.revisions.set(key, this.revision(key) + 1)
+      if (entered) {
+        this.revisions.set(key, this.revision(key) + 1)
+      } else {
+        this.revisions.set(key, beforeRevision)
+      }
       this.writers.delete(key)
       release()
     }

@@ -57,6 +57,27 @@ export function validateBranchName(input: unknown): string {
   return name
 }
 
+/** 折叠分支名用于 APFS 等大小写不敏感文件系统的碰撞检测 */
+export function foldBranchKey(input: unknown): string {
+  return normalizeBranchName(input).normalize("NFC").toLowerCase()
+}
+
+/** 查找是否存在仅大小写或 Unicode 规范化不同的同名本地分支 */
+export function findCaseInsensitiveBranchCollision(
+  locals: readonly string[],
+  name: unknown,
+  excludeExact?: string
+): string | null {
+  const targetFold = foldBranchKey(name)
+  if (!targetFold) return null
+  for (const raw of locals) {
+    const candidate = normalizeBranchName(raw)
+    if (excludeExact && candidate === excludeExact) continue
+    if (foldBranchKey(candidate) === targetFold) return candidate
+  }
+  return null
+}
+
 /** 判断本地分支列表中是否已存在某名称 */
 export function branchExists(
   locals: readonly string[],
@@ -110,6 +131,17 @@ export function planRenameBranch(
   }
   if (branchExists(locals, toName)) {
     throw new Error(`分支「${toName}」已存在`)
+  }
+  if (foldBranchKey(fromName) === foldBranchKey(toName)) {
+    throw new Error("不能仅修改分支名称的大小写（iOS 文件系统不区分大小写，会导致分支引用丢失）")
+  }
+  const caseCollision = findCaseInsensitiveBranchCollision(
+    locals,
+    toName,
+    fromName
+  )
+  if (caseCollision) {
+    throw new Error(`已存在仅大小写不同的分支「${caseCollision}」`)
   }
   const cur = normalizeBranchName(current)
   return { from: fromName, to: toName, isCurrent: !!cur && cur === fromName }

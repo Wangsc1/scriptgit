@@ -16,12 +16,32 @@ export const LOCAL_IMAGE_BACKGROUND_LIGHT = "#F7F9FA"
 export const LOCAL_IMAGE_BACKGROUND_DARK = "#1C1C1E"
 export const LOCAL_IMAGE_BACKGROUND = { light: LOCAL_IMAGE_BACKGROUND_LIGHT, dark: LOCAL_IMAGE_BACKGROUND_DARK }
 
+export function isSafeImageViewerUrl(url: string): boolean {
+  const value = String(url || "").trim()
+  if (!value) return false
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(value)) return true
+  return /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|x-icon|vnd\.microsoft\.icon|heic|heif|tiff|avif|jp2);base64,[A-Za-z0-9+/=_-]+$/i.test(
+    value
+  )
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+}
+
 // 图片查看器页面：缩放、双击放大与惯性平移交给 WebKit 原生处理
-function buildHTML(url: string, compactImage: boolean): string {
+export function buildHTML(url: string, compactImage: boolean): string {
+  const safeSrc = isSafeImageViewerUrl(url) ? escapeHtmlAttr(url.trim()) : ""
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=6, user-scalable=yes${compactImage ? ", viewport-fit=cover" : ""}">
 <style>
 
@@ -81,7 +101,7 @@ function buildHTML(url: string, compactImage: boolean): string {
 </head>
 <body>
 <div class="stage" id="stage">
-  <img id="photo" src="${url}" alt="">
+  ${safeSrc ? `<img id="photo" src="${safeSrc}" alt="">` : '<div class="failed">不支持的图片链接</div>'}
 </div>
 <div class="spinner" id="spinner"></div>
 <script>
@@ -92,6 +112,10 @@ function buildHTML(url: string, compactImage: boolean): string {
   function hideSpinner() {
     spinner.classList.add("hidden")
   }
+  if (!photo) {
+    hideSpinner()
+    ${compactImage ? "requestAnimationFrame(function () { window.webkit.messageHandlers.imageReady.postMessage(null) })" : ""}
+  } else {
 
   ${compactImage ? `// Ready is the decoded image + styled document, not loadHTML completion.
   var readySent = false
@@ -118,6 +142,7 @@ function buildHTML(url: string, compactImage: boolean): string {
   if (photo.complete && photo.naturalWidth > 0) showPhoto()
   else photo.addEventListener("load", showPhoto)
   photo.addEventListener("error", showError)
+}
 ` : `  function showPhoto() {
     hideSpinner()
     photo.classList.add("ready")
@@ -134,6 +159,7 @@ function buildHTML(url: string, compactImage: boolean): string {
     hideSpinner()
     stage.innerHTML = '<div class="failed">图片加载失败</div>'
   })
+}
 `}
 
   // 仅在未缩放且未发生位移时把单击视为关闭
@@ -214,6 +240,10 @@ export function ImageViewer({
 
     async function setup() {
       let closing = false
+      ;(controller as any).shouldAllowRequest = async (req: { url: string }) =>
+        /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:|https?:|data:image\/)/i.test(
+          String(req?.url || "")
+        )
       await controller.addScriptMessageHandler("closeViewer", () => {
         if (disposed || closing) return
         closing = true

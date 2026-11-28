@@ -73,7 +73,7 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
       </> }} trailingSwipeActions={{ allowsFullSwipe: false, actions: swipeActions }}>
         <VStack padding={{ leading: treeRowIndent(depth) }} alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
           <HStack alignment="center" spacing={10} frame={{ maxWidth: Infinity, alignment: "leading" }}>
-            <Image systemName={/\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(node.path) ? "photo" : "doc.text"} foregroundStyle={badge ? badge.color as any : COLOR_SECONDARY_LABEL} />
+            <Image systemName={/\.(png|jpe?g|gif|webp|bmp|ico|hei[cf]|tiff?|avif|jp2)$/i.test(node.path) ? "photo" : "doc.text"} foregroundStyle={badge ? badge.color as any : COLOR_SECONDARY_LABEL} />
             <Text font="body" foregroundStyle={deleted ? COLOR_SECONDARY_LABEL : COLOR_LABEL} lineLimit={1}>{node.name}</Text>
             {badge ? <Text font="caption2" foregroundStyle={badge.color as any}>{badge.text}</Text> : null}
           </HStack>
@@ -93,10 +93,11 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
     : changedDirectories.has(node.path) ? { text: "已修改", color: COLOR_ORANGE } : null
   const folderActions: any[] = []
   const hasNewDirectories = directoryRestorePaths.has(node.path)
+  const folderDeleted = deletedDirectories.has(node.path)
   if (hasChanges) folderActions.push(<Button title="推送" tint="systemGreen" disabled={busy || mergeInProgress} action={() => onPush()} />)
   if (hasChanges || hasNewDirectories) folderActions.push(<Button title="还原" tint="systemOrange" disabled={busy || mergeInProgress} action={() => onRestore(node.path, undefined, true)} />)
   if (hasChanges) folderActions.push(<Button title="暂存" tint={COLOR_PURPLE} disabled={busy || mergeInProgress} action={() => onStage(changesUnder(node.path))} />)
-  folderActions.push(<Button title="删除" tint="systemRed" disabled={busy} action={() => remove(node.path, true)} />)
+  folderActions.push(<Button title="删除" tint="systemRed" disabled={busy || folderDeleted} action={() => remove(node.path, true)} />)
   // Each flat row owns its actions; no descendant views can inherit folder actions.
   // Official contentShape interaction/rect: /guide/View%20Modifiers/contentShape.md
   return <StandardFolderRow path={node.path} depth={depth} expanded={expanded.has(node.path)} disabled={busy}
@@ -238,13 +239,16 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
     void load().catch(error => console.error(error))
     return () => { cancelled = true }
   }, [bookmarkName, metadataPaths, changes, removed])
+  const openingRef = useRef(false)
   async function open(path: string) {
-    if (state.current.busy || removed.has(path)) return
+    if (state.current.busy || openingRef.current || removed.has(path)) return
+    openingRef.current = true
     setError("")
     try {
       const file = await openLocalWorktreeFile(bookmarkName, path)
       if (state.current.alive) onOpen(file)
     } catch (e: any) { if (state.current.alive) setError(String(e?.message || e)) }
+    finally { openingRef.current = false }
   }
   async function changed(path: string, isDeleted: boolean) {
     if (isDeleted && state.current.alive) {
@@ -349,6 +353,7 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
       const defaultValue = kind === "rename" ? name : dot > 0 ? name.slice(0, dot) + " 副本" + name.slice(dot) : name + " 副本"
       const next = await Dialog.prompt({ title: kind === "copy" ? "复制文件到当前目录" : "重命名文件", message: "只修改本地工作区，不覆盖已有文件，不会暂存、提交或推送。", defaultValue, confirmLabel: "确认", cancelLabel: "取消" })
       if (next == null || !state.current.alive || (kind === "rename" && next === name)) return
+      checkQueuedWrite()
       const target = await (kind === "copy" ? copyLocalWorktreeFile : renameLocalWorktreeFile)(bookmarkName, file, next)
       if (state.current.alive) {
         if (kind === "rename") setRenamedFiles(previous => knownLocalRenameHints(bookmarkName).map(entry => ({ ...entry,
@@ -388,11 +393,17 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
   async function moveTo(path: string) {
     if (state.current.busy || loading || mergeInProgress || creationActive || directoryForm !== null || removed.has(path)) return
     const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
-    const targets = collectDirectories(tree).filter(directory => directory !== parent && !deletedDirectories.has(directory)).sort()
+    const folderOptions = collectDirectories(tree)
+      .filter(directory => directory !== parent && !deletedDirectories.has(directory))
+      .sort()
+      .map(dirPath => ({ label: dirPath, value: dirPath }))
+    const targets = parent !== ""
+      ? [{ label: "仓库根目录（/）", value: "" }, ...folderOptions]
+      : folderOptions
     if (targets.length === 0) { setError("没有可移动到的文件夹"); return }
-    const choice = await Dialog.actionSheet({ title: "移动到…", message: path, actions: targets.map(label => ({ label })) })
+    const choice = await Dialog.actionSheet({ title: "移动到…", message: path, actions: targets.map(item => ({ label: item.label })) })
     if (choice == null || !state.current.alive) return
-    const directory = targets[choice]
+    const directory = targets[choice].value
     state.current.busy = true; setBusy(true); setError("")
     let enteredWrite = false
     try {

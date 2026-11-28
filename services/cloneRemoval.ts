@@ -105,17 +105,23 @@ async function assertNoUnfinishedWork(gitdir: string): Promise<void> {
   }
 }
 
-/** No realpath API is documented. Check EVERY lexical ancestor, including the container.
- * Deliberately reject even OS aliases (/var -> /private/var); never guess canonical paths.
+/** No realpath API is documented. Check lexical ancestors and the container/workdir;
+ * allow only top-level OS root aliases (/var -> private/var, /tmp -> private/tmp) on iOS/Darwin.
  * isLink MUST precede exists, since a dangling link reports exists=false.
  */
 async function assertUnlinkedPathChain(path: string): Promise<void> {
   if (!safeAbsolute(path)) throw new Error("无法安全验证路径链；未删除任何文件")
+  const segments = path.split("/").slice(1)
   let current = ""
-  for (const segment of path.split("/").slice(1)) {
-    current += "/" + segment
-    if (await FileManager.isLink(current)) throw new Error("工作区、容器或其祖先包含符号链接（含系统路径别名），无法安全删除；未删除任何文件")
-    if (await FileManager.exists(current) && !(await FileManager.isDirectory(current))) throw new Error("路径链包含非文件夹；未删除任何文件")
+  for (let i = 0; i < segments.length; i++) {
+    current += "/" + segments[i]
+    const isOsRootAlias = i === 0 && (current === "/var" || current === "/tmp") && segments.length >= 3
+    if (!isOsRootAlias && (await FileManager.isLink(current))) {
+      throw new Error("工作区、容器或其祖先包含符号链接（含系统路径别名），无法安全删除；未删除任何文件")
+    }
+    if (await FileManager.exists(current) && !(await FileManager.isDirectory(current))) {
+      throw new Error("路径链包含非文件夹；未删除任何文件")
+    }
   }
 }
 
@@ -136,18 +142,30 @@ function assertConfirmation(expected: RemovalIdentity): Extract<CloneRemovalPlan
 async function assertExclusiveWorkdir(expected: RemovalIdentity, path: string): Promise<void> {
   for (const other of listRepos()) {
     if (other.bookmarkName === expected.bookmarkName) continue
-    if (expected.accessBookmarkName && other.accessBookmarkName === expected.accessBookmarkName) {
-      throw new Error("访问书签被其他仓库共享，拒绝删除文件夹；未删除任何文件")
+    const sharesBookmark = Boolean(expected.accessBookmarkName && other.accessBookmarkName === expected.accessBookmarkName)
+    if (sharesBookmark) {
+      // 外部父目录批量克隆的兄弟仓库共享同一个父级书签（各自拥有独立的 workdirRelative = git/<name>）；
+      // 若对方没有明确的独立子路径则拒绝删除文件夹。
+      if (!expected.workdirRelative || !other.workdirRelative || other.workdirRelative === expected.workdirRelative) {
+        throw new Error("访问书签被其他仓库共享且子目录未隔离，拒绝删除文件夹；未删除任何文件")
+      }
     }
     let resolved: string | null
     try { resolved = resolveRepoPathsReadOnly(other.bookmarkName).workdir }
-    catch (_e) { throw new Error("无法验证其他仓库的目录范围，拒绝删除；未删除任何文件") }
-    // Refuse unresolved/linked paths rather than overlooking aliases of this workdir.
-    if (!resolved) throw new Error("其他仓库目录无法解析，拒绝删除；未删除任何文件")
+    catch (_e) {
+      if (sharesBookmark) throw new Error("无法验证共享书签下其他仓库的目录范围，拒绝删除；未删除任何文件")
+      resolved = other.workdir || null
+    }
+    if (!resolved) {
+      if (sharesBookmark) throw new Error("共享书签的其他仓库目录无法解析，拒绝删除；未删除任何文件")
+      continue
+    }
     const otherPath = trim(resolved)
-    await assertUnlinkedPathChain(otherPath)
     if (otherPath === path || otherPath.startsWith(path + "/") || path.startsWith(otherPath + "/")) {
       throw new Error("文件夹与其他仓库共享或嵌套，拒绝删除；未删除任何文件")
+    }
+    if (sharesBookmark) {
+      await assertUnlinkedPathChain(otherPath)
     }
   }
 }

@@ -45,7 +45,7 @@ function testPerformanceDiagnostics(): void {
     historyRepoLimit: 4,
     historyEntryLimit: 5000,
   })
-  assert(report.includes("# GitGit 性能诊断"), "报告标题")
+  assert(report.includes("# scriptgit 性能诊断"), "报告标题")
   assert(report.includes("内部阶段"), "报告说明嵌套阶段不是重复扫描")
   assert(report.includes("历史缓存：2 / 4 个仓库"), "报告包含缓存统计")
   assert(report.includes("操作5"), "报告包含慢操作")

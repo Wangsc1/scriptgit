@@ -45,12 +45,11 @@ export function GitHubFilesPage({ fullName: initialRepo = "" }: { fullName?: str
   async function openRepo(name: string) {
     if (busyRef.current) return
     await run(async (id) => {
-      setRepo(""); setEntries([]); setBranches([]); setBranch(""); setPath("")
       const detail = await getRepo(name.trim())
       const names = await listRepoBranches(detail.fullName)
       if (id !== request.current) return
-      setInput(detail.fullName); setRepo(detail.fullName); setBranches(names)
-      if (!names.length) { setError("仓库没有分支，可能尚未提交文件。"); return }
+      setInput(detail.fullName); setRepo(detail.fullName); setBranches(names); setPath("")
+      if (!names.length) { setBranch(""); setEntries([]); setError("仓库没有分支，可能尚未提交文件。"); return }
       const selected = names.includes(detail.defaultBranch) ? detail.defaultBranch : names[0]
       setBranch(selected)
       const items = await listRepoContents(detail.fullName, selected)
@@ -61,9 +60,12 @@ export function GitHubFilesPage({ fullName: initialRepo = "" }: { fullName?: str
   async function loadDirectory(nextPath: string, nextBranch = branch) {
     if (busyRef.current || !repo) return
     await run(async (id) => {
-      setEntries([]); setPath(nextPath); setBranch(nextBranch)
       const items = await listRepoContents(repo, nextBranch, nextPath)
-      if (id === request.current) setEntries(items)
+      if (id === request.current) {
+        setPath(nextPath)
+        setBranch(nextBranch)
+        setEntries(items)
+      }
     })
   }
 

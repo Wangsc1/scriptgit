@@ -13,9 +13,20 @@ import { countRunArtifacts } from "../api/githubApi"
 
 /** 同时查询的工件数量上限，避免一次打出整页请求 */
 const CONCURRENCY = 4
+const ARTIFACT_COUNT_CACHE_LIMIT = 500
 
 /** 运行 -> 工件数量；-1 表示查询失败，本次会话不再重试 */
 const cache = new Map<string, number>()
+
+function setCacheEntry(key: string, value: number): void {
+  if (cache.has(key)) cache.delete(key)
+  cache.set(key, value)
+  while (cache.size > ARTIFACT_COUNT_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
 
 function cacheKey(fullName: string, runId: number): string {
   return `${fullName.toLowerCase()}#${runId}`
@@ -47,12 +58,16 @@ export function useRunArtifactCounts(
         const run = targets[cursor++]
         if (!run) return
         try {
-          cache.set(cacheKey(fullName, run.id), await countRunArtifacts(fullName, run.id))
+          const count = await countRunArtifacts(fullName, run.id)
+          // 进行中的运行当前 0 工件不永久缓存，待运行完成后允许重查
+          if (run.status === "completed" || count > 0) {
+            setCacheEntry(cacheKey(fullName, run.id), count)
+          }
         } catch (_e) {
           // 无 Token、无权限、网络抖动都只影响这一行，其它行继续
-          cache.set(cacheKey(fullName, run.id), -1)
+          setCacheEntry(cacheKey(fullName, run.id), -1)
         }
-        setVersion((v) => v + 1)
+        if (!stopped) setVersion((v) => v + 1)
       }
     }
 

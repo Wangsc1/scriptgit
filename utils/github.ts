@@ -55,15 +55,34 @@ export function githubRepoFromRemoteUrl(url: unknown): string | null {
   return `${parts[0]}/${parts[1]}`
 }
 
-function resolveGitHubContentUrl(url: string, fullName: string, image: boolean): string {
+function sanitizeDisplayUrl(url: string): string {
+  return url
+    .replace(/"/g, "%22")
+    .replace(/'/g, "%27")
+    .replace(/</g, "%3C")
+    .replace(/>/g, "%3E")
+    .replace(/\)/g, "%29")
+}
+
+export function resolveGitHubContentUrl(url: string, fullName: string, image: boolean): string {
   const value = url.trim()
-  if (!value || /^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(value)) return value
-  if (value.startsWith("/")) return `https://github.com${value}`
+  if (!value) return value
+  if (value.startsWith("#")) return sanitizeDisplayUrl(value)
+  if (value.startsWith("//")) return sanitizeDisplayUrl("https:" + value)
+  const schemeMatch = value.match(/^([a-z][a-z0-9+.-]*):/i)
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase()
+    if (scheme === "https" || scheme === "http" || (!image && scheme === "mailto")) {
+      return sanitizeDisplayUrl(value)
+    }
+    return "#"
+  }
+  if (value.startsWith("/")) return sanitizeDisplayUrl(`https://github.com${value}`)
   const path = value.replace(/^\.\//, "")
   const base = image
     ? `https://raw.githubusercontent.com/${fullName}/HEAD/`
     : `https://github.com/${fullName}/blob/HEAD/`
-  return base + path
+  return sanitizeDisplayUrl(base + path)
 }
 
 function convertGitHubHtml(markdown: string): string {

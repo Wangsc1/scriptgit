@@ -47,7 +47,7 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
     refreshes: new Map<string, RepoRefreshState | undefined>(),
     active: false, epoch: 0, rerun: false, forceNext: false, forcing: false,
     pending: null as Promise<void> | null,
-    reads: new Map<string, { promise: Promise<RepoListStatus>; startedAt: number }>(),
+    reads: new Map<string, { promise: Promise<RepoListStatus>; startedAt: number; force: boolean; repo: RepoMeta; needsForceFollowUp?: boolean }>(),
     deferred: new Map<string, DeferredRead>(),
   })
   const exists = (key: string) => listRepos().some(repo => repo.bookmarkName === key)
@@ -105,29 +105,49 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
       const [key, item] = next
       state.current.deferred.delete(key)
       if (item.epoch !== state.current.epoch || !exists(key)) continue
-      void readForView(item.repo, item.force, item.source, item.epoch)
+      readForView(item.repo, item.force, item.source, item.epoch).catch(error => {
+        setRefresh(key, { phase: "error", message: String(error?.message || error) })
+      })
     }
   }
 
   function startRead(repo: RepoMeta, force: boolean, source: string) {
     const key = repo.bookmarkName
     const existing = state.current.reads.get(key)
-    if (existing) return existing
+    if (existing) {
+      if (force && !existing.force) {
+        existing.needsForceFollowUp = true
+      }
+      existing.repo = repo
+      return existing
+    }
     if (state.current.reads.size >= MAX_READS) return null
     const promise = Promise.resolve().then(() => getRepoListStatus(key, undefined, { source, force }))
-    const entry = { promise, startedAt: Date.now() }
+    const entry = { promise, startedAt: Date.now(), force, repo, needsForceFollowUp: false }
     state.current.reads.set(key, entry)
     // 真实读取迟到完成仍可回填；未完成前始终保留同仓单飞记录。
     promise.then(status => {
       if (!state.current.active || !exists(key)) return
       state.current.statuses.set(key, status)
       schedulePublish()
-      setRefresh(key, status.error ? { phase: "error", message: status.error } : undefined)
+      if (!entry.needsForceFollowUp) {
+        setRefresh(key, status.error ? { phase: "error", message: status.error } : undefined)
+      }
     }, error => {
       if (!state.current.active || !exists(key)) return
-      setRefresh(key, { phase: "error", message: String(error?.message || error) })
+      if (!entry.needsForceFollowUp) {
+        setRefresh(key, { phase: "error", message: String(error?.message || error) })
+      }
     }).finally(() => {
       if (state.current.reads.get(key) === entry) state.current.reads.delete(key)
+      if (entry.needsForceFollowUp && state.current.active && exists(key)) {
+        state.current.deferred.set(key, {
+          repo: entry.repo,
+          force: true,
+          source: "列表下拉续扫",
+          epoch: state.current.epoch,
+        })
+      }
       drainDeferred()
     })
     return entry
@@ -162,6 +182,12 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
   async function refreshRound(force: boolean) {
     const epoch = state.current.epoch
     const current = () => state.current.active && state.current.epoch === epoch
+    if (state.current.publishTimer !== null) {
+      clearTimeout(state.current.publishTimer)
+      state.current.publishTimer = null
+    }
+    state.current.statuses.clear()
+    state.current.refreshes.clear()
     state.current.deferred.clear()
     const latest = listRepos()
     setRepos(latest)
@@ -233,7 +259,17 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
     const latest = listRepos()
     setRepos(latest)
     setStatusMap(cachedStatuses(latest))
-    setRepoRefreshMap({})
+    const activeRefreshes: Record<string, RepoRefreshState> = {}
+    const now = Date.now()
+    for (const repo of latest) {
+      const inFlight = state.current.reads.get(repo.bookmarkName)
+      if (inFlight) {
+        activeRefreshes[repo.bookmarkName] = now - inFlight.startedAt >= VIEW_WAIT_MS
+          ? { phase: "slow", message: "状态读取较慢，原任务仍在后台进行；重试会复用它，不会重复扫描。尚不能判定目录失效。" }
+          : { phase: "reading" }
+      }
+    }
+    setRepoRefreshMap(activeRefreshes)
     // 打开/返回列表仅恢复已有缓存；没有缓存时等待用户手动刷新。
     readSnapshots().then(value => {
       if (state.current.active && state.current.epoch === epoch) setSnapshotMap(value)

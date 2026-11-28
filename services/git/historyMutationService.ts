@@ -1,6 +1,7 @@
 import { scanMutationMatrix } from "./matrixScanService"
 import { resolveAuthor } from "../authStore"
 import {
+  assertNoMergeState,
   checkoutWithEmptyDirCleanup,
   ensureGitConfigAuthor,
   getCtx,
@@ -28,42 +29,59 @@ async function assertHeadCanBeRewritten(
 ): Promise<string> {
   const branch = await resolveCurrentBranch(git, fs, dir, gitdir)
   if (!branch) throw new Error(`当前不在命名分支上，无法${action}`)
+  const remoteCandidates = new Set<string>(["refs/remotes/origin/" + branch])
   try {
-    const remoteOid = await git.resolveRef({
-      fs,
-      dir,
-      gitdir,
-      ref: "refs/remotes/origin/" + branch,
-    })
-    if (remoteOid === headOid) {
-      throw new Error(
-        action === "回退"
-          ? "该提交已在远端，请使用「撤销提交」生成反向提交"
-          : "该提交已推送，不能重编；请新建提交或使用撤销"
-      )
+    const upRemote = String(
+      (await git.getConfig({ fs, dir, gitdir, path: `branch.${branch}.remote` })) || ""
+    ).trim()
+    const upMerge = String(
+      (await git.getConfig({ fs, dir, gitdir, path: `branch.${branch}.merge` })) || ""
+    ).trim()
+    if (upRemote && upRemote !== "." && upMerge.startsWith("refs/heads/")) {
+      const upBranch = upMerge.slice("refs/heads/".length).trim()
+      if (upBranch) remoteCandidates.add(`refs/remotes/${upRemote}/${upBranch}`)
     }
-    let remoteIsAncestor = false
+  } catch (_e) {
+    // 读取 upstream 失败时仍检查 origin/<branch>
+  }
+  for (const candidateRef of remoteCandidates) {
     try {
-      remoteIsAncestor = await git.isDescendent({
+      const remoteOid = await git.resolveRef({
         fs,
         dir,
         gitdir,
-        oid: headOid,
-        ancestor: remoteOid,
-        depth: -1,
+        ref: candidateRef,
       })
-    } catch (_e) {
-      remoteIsAncestor = false
+      if (remoteOid === headOid) {
+        throw new Error(
+          action === "回退"
+            ? "该提交已在远端，请使用「撤销提交」生成反向提交"
+            : "该提交已推送，不能重编；请新建提交或使用撤销"
+        )
+      }
+      let remoteIsAncestor = false
+      try {
+        remoteIsAncestor = await git.isDescendent({
+          fs,
+          dir,
+          gitdir,
+          oid: headOid,
+          ancestor: remoteOid,
+          depth: -1,
+        })
+      } catch (_e) {
+        remoteIsAncestor = false
+      }
+      if (!remoteIsAncestor) {
+        throw new Error(
+          action === "回退"
+            ? "本地与远端已分叉或远端领先，为避免改写已发布历史，请使用「撤销提交」"
+            : "本地与远端已分叉或远端领先，不能重编；请新建提交"
+        )
+      }
+    } catch (error: any) {
+      if (error?.code !== "NotFoundError") throw error
     }
-    if (!remoteIsAncestor) {
-      throw new Error(
-        action === "回退"
-          ? "本地与远端已分叉或远端领先，为避免改写已发布历史，请使用「撤销提交」"
-          : "本地与远端已分叉或远端领先，不能重编；请新建提交"
-      )
-    }
-  } catch (error: any) {
-    if (error?.code !== "NotFoundError") throw error
   }
   return branch
 }
@@ -74,6 +92,9 @@ export async function revertCommitInternal(
   author?: { name: string; email: string }
 ): Promise<string> {
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
+  if (typeof assertNoMergeState === "function") {
+    await assertNoMergeState(gitdir)
+  }
   const resolvedAuthor = await resolveAuthor(author)
   await ensureGitConfigAuthor(git, fs, dir, gitdir, resolvedAuthor)
   const headOid = await resolveHeadOid(git, fs, dir, gitdir)
@@ -97,6 +118,7 @@ export async function revertCommitInternal(
     gitdir,
     ref: parentOid,
     force: true,
+    noUpdateHead: true,
   })
   await git.writeRef({
     fs,
@@ -133,6 +155,9 @@ export async function resetToCommitInternal(
   oid: string
 ): Promise<string> {
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
+  if (typeof assertNoMergeState === "function") {
+    await assertNoMergeState(gitdir)
+  }
   await git.readCommit({ fs, dir, gitdir, oid })
   const branch = await resolveCurrentBranch(git, fs, dir, gitdir)
   if (!branch) throw new Error("当前不在命名分支上，无法回滚")
@@ -147,6 +172,7 @@ export async function resetToCommitInternal(
     gitdir,
     ref: oid,
     force: true,
+    noUpdateHead: true,
   })
   await git.writeRef({
     fs,
@@ -174,6 +200,9 @@ export async function softResetHeadInternal(
   bookmarkName: string
 ): Promise<{ parentOid: string }> {
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
+  if (typeof assertNoMergeState === "function") {
+    await assertNoMergeState(gitdir)
+  }
   const headOid = await resolveHeadOid(git, fs, dir, gitdir)
   const commit = await git.readCommit({ fs, dir, gitdir, oid: headOid })
   const parentOid = (commit.commit.parent || [])[0]
@@ -204,6 +233,9 @@ export async function amendHeadCommitInternal(
   author?: { name: string; email: string }
 ): Promise<string> {
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
+  if (typeof assertNoMergeState === "function") {
+    await assertNoMergeState(gitdir)
+  }
   const resolvedAuthor = await resolveAuthor(author)
   await ensureGitConfigAuthor(git, fs, dir, gitdir, resolvedAuthor)
   const headOid = await resolveHeadOid(git, fs, dir, gitdir)

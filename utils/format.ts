@@ -11,8 +11,11 @@ export function shortOid(oid: string): string {
 
 /** ISO 时间 → 相对时间描述（如 "3 分钟前"） */
 export function relativeTime(iso: string): string {
+  if (!iso) return ""
   const d = new Date(iso)
-  const diff = Date.now() - d.getTime()
+  const ts = d.getTime()
+  if (!Number.isFinite(ts)) return ""
+  const diff = Math.max(0, Date.now() - ts)
   const sec = Math.floor(diff / 1000)
   if (sec < 60) return "刚刚"
   const min = Math.floor(sec / 60)
@@ -77,12 +80,14 @@ export function formatByteSize(bytes: number): string {
 
 /** 时间戳 → 短日期（列表用）：今天/昨天/月/日/年 */
 export function formatDate(ms?: number): string {
-  if (ms == null) return ""
+  if (ms == null || !Number.isFinite(ms)) return ""
   const date = new Date(ms)
+  if (!Number.isFinite(date.getTime())) return ""
   const now = new Date()
   const isToday = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()
   if (isToday) return "今天"
-  const isYesterday = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate() - 1
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  const isYesterday = date.getFullYear() === yesterday.getFullYear() && date.getMonth() === yesterday.getMonth() && date.getDate() === yesterday.getDate()
   if (isYesterday) return "昨天"
   if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}/${date.getDate()}`
   return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`

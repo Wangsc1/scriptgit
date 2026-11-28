@@ -186,6 +186,14 @@ export function ActionsPage({ fullName }: { fullName: string }) {
   const requestRef = useRef(0)
   // 本页是否在最前：后台自动刷新完成时页面可能已被运行详情页遮住，那时不能弹页面级提示
   const visibleRef = useRef(true)
+  const aliveRef = useRef(true)
+  const delayedTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
+
+  useEffect(() => () => {
+    aliveRef.current = false
+    for (const timer of delayedTimersRef.current) clearTimeout(timer)
+    delayedTimersRef.current.clear()
+  }, [])
 
   // 工作流筛选
   const [workflows, setWorkflows] = useState<ActionWorkflow[]>([])
@@ -256,8 +264,12 @@ export function ActionsPage({ fullName }: { fullName: string }) {
     try {
       await dispatchWorkflow(fullName, workflow.id, { ref })
       showToast("已触发 " + workflow.displayName + "（" + ref + "）", "success")
-      // 触发后延迟刷新列表
-      setTimeout(() => load(true), 2000)
+      // 触发后延迟刷新列表（仅当页面未卸载）
+      const timer = setTimeout(() => {
+        delayedTimersRef.current.delete(timer)
+        if (aliveRef.current) void load(true)
+      }, 2000)
+      delayedTimersRef.current.add(timer)
     } catch (e: any) {
       showToast("触发失败：" + String(e?.message || e), "error")
     } finally {
@@ -329,7 +341,11 @@ export function ActionsPage({ fullName }: { fullName: string }) {
         current.map((r) => (r.id === run.id ? optimisticRerunRun(r) : r))
       )
       showToast("已发起" + rerunModeLabel(mode), "success")
-      setTimeout(() => load(true), 2000)
+      const timer = setTimeout(() => {
+        delayedTimersRef.current.delete(timer)
+        if (aliveRef.current) void load(true)
+      }, 2000)
+      delayedTimersRef.current.add(timer)
     } catch (e: any) {
       showToast("重新运行失败：" + String(e?.message || e), "error")
       // 失败时回拉真实状态

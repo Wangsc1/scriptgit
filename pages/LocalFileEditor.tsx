@@ -33,6 +33,7 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
   const versionRef = useRef<FileVersions | null>(null)
   const [diff, setDiff] = useState<FileDiff | null>(null)
   const [hasChanges, setHasChanges] = useState(initialHasChanges)
+  const everChanged = useRef(initialHasChanges)
   const [versionsError, setVersionsError] = useState("")
   const [diffRevision, setDiffRevision] = useState(0)
   const [diffBusy, setDiffBusy] = useState(false)
@@ -77,12 +78,14 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
     if (initialHasChanges) statsTimer.current = setTimeout(() => void loadDiff(true), 500)
     if (controller) controller.onContentChanged = () => {
       if (!alive.current) return
-      // 输入当下只比较字符串；停顿后再更新增删统计。
-      const changed = initialHasChanges || controller.content !== baseline.current.text
-      setHasChanges(changed)
+      // 输入当下只比较字符串；一旦进入有改动视图即保持稳定容器，避免删回原文时卸载重挂 WebView。
+      const currentlyDirty = initialHasChanges || controller.content !== baseline.current.text
+      if (currentlyDirty) everChanged.current = true
+      const showSwitcher = everChanged.current
+      setHasChanges(showSwitcher)
       setDiff(null)
       if (statsTimer.current) clearTimeout(statsTimer.current)
-      if (changed) statsTimer.current = setTimeout(() => void loadDiff(true), 500)
+      if (showSwitcher) statsTimer.current = setTimeout(() => void loadDiff(true), 500)
     }
     return () => {
       alive.current = false
@@ -142,7 +145,7 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
   }
   async function notifyChanged() {
     try { await onChanged(file.path, false) }
-    catch (e: any) { console.warn("本地文件保存后状态刷新失败: " + String(e?.message || e)); if (alive.current) setStatus("已保存，但状态刷新失败；请到改动页核对") }
+    catch (e: any) { console.warn("本地文件保存后状态刷新失败: " + String(e?.message || e)); if (alive.current) setStatus("已保存，但状态刷新失败；请返回文件列表刷新核对") }
   }
   const added = diff?.lines.filter(line => line.type === "add").length ?? 0
   const deleted = diff?.lines.filter(line => line.type === "del").length ?? 0

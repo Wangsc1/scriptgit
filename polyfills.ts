@@ -23,7 +23,10 @@ if (typeof (globalThis as any).TextEncoder === "undefined") {
             0x80 | ((c >> 6) & 0x3f),
             0x80 | (c & 0x3f)
           )
-        } else {
+        } else if (
+          i + 1 < input.length &&
+          (input.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+        ) {
           i++
           c =
             0x10000 +
@@ -34,6 +37,9 @@ if (typeof (globalThis as any).TextEncoder === "undefined") {
             0x80 | ((c >> 6) & 0x3f),
             0x80 | (c & 0x3f)
           )
+        } else {
+          // 孤立代理项输出 U+FFFD，避免吞掉后一个有效字符
+          utf8.push(0xef, 0xbf, 0xbd)
         }
       }
       return new Uint8Array(utf8)
@@ -87,9 +93,15 @@ if (typeof (globalThis as any).TextDecoder === "undefined") {
  * 加载 npm buffer polyfill 的 UMD bundle
  * bundle 设置 module.exports = { Buffer, ... }，映射到 globalThis.Buffer
  */
-export async function loadBufferPolyfill(): Promise<void> {
-  const bundlePath =
-    FileManager.scriptsDirectory + "/scriptgit/vendor/buffer-bundle.js"
+export async function loadBufferPolyfill(scriptDirectory?: string): Promise<void> {
+  const dynamicDir =
+    (typeof scriptDirectory === "string" && scriptDirectory.trim()) ||
+    (typeof (globalThis as any).Script?.directory === "string" &&
+      (globalThis as any).Script.directory.trim()) ||
+    ""
+  const bundlePath = dynamicDir
+    ? dynamicDir.replace(/\/+$/, "") + "/vendor/buffer-bundle.js"
+    : FileManager.scriptsDirectory + "/scriptgit/vendor/buffer-bundle.js"
 
   if (!(await FileManager.exists(bundlePath))) {
     throw new Error("buffer-bundle.js 未找到: " + bundlePath)

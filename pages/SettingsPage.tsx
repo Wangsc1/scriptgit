@@ -21,6 +21,7 @@ import {
   ToolbarItem,
   useState,
   useEffect,
+  useRef,
 } from "scripting"
 import type { Color } from "scripting"
 import { FormRow } from "../components/FormRow"
@@ -90,10 +91,19 @@ export function SettingsPage() {
     }
   }
 
+  const tokenCheckSeq = useRef(0)
+  const aliveRef = useRef(true)
+  useEffect(() => () => {
+    aliveRef.current = false
+    tokenCheckSeq.current++
+  }, [])
+
   // 后台校验 Token 是否仍有效：无效时清已验证用户，无法校验时保留上次结果
   async function runTokenCheck() {
+    const seq = ++tokenCheckSeq.current
     setTokenCheck({ status: "checking" })
     const result = await checkTokenValidity()
+    if (!aliveRef.current || seq !== tokenCheckSeq.current) return
     if (result.status === "valid") {
       const next = {
         login: result.user.login,
@@ -110,9 +120,14 @@ export function SettingsPage() {
     } else if (result.status === "invalid") {
       // Token 确实失效：作废已验证用户，提示重新输入
       setGithubUser(null)
+      try {
+        saveVerifiedUser(null)
+      } catch {
+        // 忽略清除失败
+      }
       setTokenCheck({ status: "invalid", message: result.message })
     } else {
-      // 无法校验（网络）：保留上次结果，仅标注
+      // 无法校验（网络/限流）：保留上次结果，仅标注
       setTokenCheck({ status: "error", message: result.message })
     }
   }
@@ -130,12 +145,14 @@ export function SettingsPage() {
       showAlert("保存失败", String(e?.message || e))
       return
     }
+    const seq = ++tokenCheckSeq.current
     setTokenConfigured(true)
     setTokenState("")
     setVerifying(true)
     setTokenCheck({ status: "checking" })
     try {
       const result = await checkTokenValidity()
+      if (!aliveRef.current || seq !== tokenCheckSeq.current) return
       if (result.status === "valid") {
         const verified = {
           login: result.user.login,
@@ -153,6 +170,7 @@ export function SettingsPage() {
         showAlert("验证成功", `已认证为 @${result.user.login}`)
       } else if (result.status === "invalid") {
         setGithubUser(null)
+        try { saveVerifiedUser(null) } catch { /* ignore */ }
         setTokenCheck({ status: "invalid", message: result.message })
         showAlert("Token 无效", `${result.message}。请检查后重新输入。`)
       } else {
@@ -163,21 +181,24 @@ export function SettingsPage() {
         )
       }
     } finally {
-      setVerifying(false)
+      if (aliveRef.current && seq === tokenCheckSeq.current) setVerifying(false)
     }
   }
 
   function confirmClearToken() {
+    if (verifying) return
     setShowClearAlert(true)
   }
 
   function doClearToken() {
     setShowClearAlert(false)
+    tokenCheckSeq.current++
     try {
       clearToken()
       setTokenConfigured(false)
       setGithubUser(null)
       setTokenCheck(null)
+      setVerifying(false)
     } catch (e: any) {
       showAlert("清除失败", String(e?.message || e))
     }
@@ -185,10 +206,12 @@ export function SettingsPage() {
 
   // 手动验证有效性：区分有效 / 无效 / 无法校验
   async function handleReverify() {
+    const seq = ++tokenCheckSeq.current
     setVerifying(true)
     setTokenCheck({ status: "checking" })
     try {
       const result = await checkTokenValidity()
+      if (!aliveRef.current || seq !== tokenCheckSeq.current) return
       if (result.status === "valid") {
         const verified = {
           login: result.user.login,
@@ -205,6 +228,7 @@ export function SettingsPage() {
         showAlert("验证成功", `已认证为 @${result.user.login}`)
       } else if (result.status === "invalid") {
         setGithubUser(null)
+        try { saveVerifiedUser(null) } catch { /* ignore */ }
         setTokenCheck({ status: "invalid", message: result.message })
         showAlert("Token 无效", `${result.message}。请清除后重新输入。`)
       } else {
@@ -212,11 +236,11 @@ export function SettingsPage() {
         showAlert("无法验证", `${result.message}。请检查网络后重试。`)
       }
     } finally {
-      setVerifying(false)
+      if (aliveRef.current && seq === tokenCheckSeq.current) setVerifying(false)
     }
   }
 
-  function handleCopyDiagnostics() {
+  async function handleCopyDiagnostics() {
     const cache = getHistoryCacheStats()
     const report = buildPerformanceReport({
       historyRepoCount: cache.repoCount,
@@ -224,9 +248,13 @@ export function SettingsPage() {
       historyRepoLimit: cache.repoLimit,
       historyEntryLimit: cache.entryLimit,
     })
-    Pasteboard.setString(report)
-    setDiagnosticCount(getSlowOperations().length)
-    showAlert("已复制", "性能诊断已复制到剪贴板")
+    try {
+      await Pasteboard.setString(report)
+      setDiagnosticCount(getSlowOperations().length)
+      showAlert("已复制", "性能诊断已复制到剪贴板")
+    } catch (e: any) {
+      showAlert("复制失败", String(e?.message || e))
+    }
   }
 
   function handleClearDiagnostics() {
@@ -387,7 +415,7 @@ export function SettingsPage() {
                 <Text font="body">{verifying ? "验证中…" : "验证有效性"}</Text>
               </HStack>
             </Button>
-            <Button foregroundStyle="red" action={confirmClearToken}>
+            <Button foregroundStyle="red" action={confirmClearToken} disabled={verifying}>
               <HStack alignment="center" spacing={12}>
                 <Image systemName="trash" frame={{ width: 28 }} />
                 <Text font="body">清除 Token</Text>

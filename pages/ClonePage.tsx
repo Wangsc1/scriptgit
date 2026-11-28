@@ -153,7 +153,6 @@ export function ClonePage({ onCloned, initialUsername = "" }: { onCloned: (repo:
     locked.current = true
     const token = new RemoteCancelToken()
     cancelRef.current = token
-    setCloning(true); setCancelling(false); setProgress("检查目标目录")
     try {
       cloneRoot(destination)
       if (batch) {
@@ -161,6 +160,7 @@ export function ClonePage({ onCloned, initialUsername = "" }: { onCloned: (repo:
           message: `用户：${loadedUser}\n范围：${publicOnly ? "仅公开仓库" : "含当前 Token 已授权仓库"}\n目标：git/<repo>\n逐个下载并注册；同名/已存在项目跳过，绝不覆盖。`, confirmLabel: "开始克隆" })
         if (confirmed !== true || !alive.current || loadedUser !== usernameRef.current.trim()) return
       }
+      setCloning(true); setCancelling(false); setProgress("检查目标目录")
       setResults([])
       const completed = await runCloneQueue(requests, destination, {
         cancelToken: token,
@@ -182,6 +182,8 @@ export function ClonePage({ onCloned, initialUsername = "" }: { onCloned: (repo:
         await notifyError("clone", requests[0].name, completed[0].message)
       } else if (!batch && completed[0]?.status === "skipped") {
         showToast("已跳过：" + completed[0].message, "warning")
+      } else if (!batch && completed[0]?.status === "cancelled") {
+        showToast("克隆已取消", "warning")
       }
     } catch (e: any) {
       if (alive.current) showToast("克隆未完成：" + String(e?.message || e), "error")

@@ -156,25 +156,38 @@ async function readBlobOidAtCommit(
   }
 }
 
-async function readBlobTextAtCommit(
+function toWorktreePath(dir: string, filepath: string): string {
+  const base = dir.replace(/\/+$/, "")
+  const clean = String(filepath || "").replace(/^\.\/+/, "").replace(/^\/+/, "")
+  if (!clean || clean === ".") throw new Error("工作区文件路径无效")
+  const parts = clean.split("/")
+  if (parts.some((p) => !p || p === "." || p === ".." || /[\x00]/.test(p))) {
+    throw new Error("工作区文件路径无效: " + filepath)
+  }
+  return base + "/" + parts.join("/")
+}
+
+async function readBlobBytesAtCommit(
   git: any,
   fs: any,
   dir: string,
   gitdir: string,
   oid: string,
   filepath: string
-): Promise<string | null> {
+): Promise<Uint8Array | null> {
   try {
     const { blob } = await git.readBlob({ fs, dir, gitdir, oid, filepath })
     if (blob == null) return null
-    if (typeof blob === "string") return blob
     if (blob instanceof Uint8Array) {
-      return new TextDecoder("utf-8", { fatal: false }).decode(blob)
+      return new Uint8Array(blob.buffer, blob.byteOffset, blob.byteLength)
     }
     if (typeof Buffer !== "undefined" && Buffer.isBuffer?.(blob)) {
-      return blob.toString("utf8")
+      return new Uint8Array(blob.buffer, blob.byteOffset, blob.byteLength)
     }
-    return String(blob)
+    if (typeof blob === "string") {
+      return new TextEncoder().encode(blob)
+    }
+    return new Uint8Array(blob)
   } catch (_e) {
     return null
   }
@@ -186,13 +199,14 @@ async function writeWorktreeAndAdd(
   dir: string,
   gitdir: string,
   filepath: string,
-  content: string
+  content: Uint8Array | string
 ): Promise<void> {
+  const fullPath = toWorktreePath(dir, filepath)
   const parts = filepath.split("/").filter(Boolean)
   if (parts.length > 1) {
-    let current = ""
+    let current = dir.replace(/\/+$/, "")
     for (let index = 0; index < parts.length - 1; index++) {
-      current = current ? current + "/" + parts[index] : parts[index]
+      current = current + "/" + parts[index]
       try {
         await fs.mkdir(current)
       } catch (_e) {
@@ -200,7 +214,7 @@ async function writeWorktreeAndAdd(
       }
     }
   }
-  await fs.writeFile(filepath, content)
+  await fs.writeFile(fullPath, content)
   await git.add({ fs, dir, gitdir, filepath })
 }
 
@@ -211,8 +225,9 @@ async function removeWorktreeAndIndex(
   gitdir: string,
   filepath: string
 ): Promise<void> {
+  const fullPath = toWorktreePath(dir, filepath)
   try {
-    await fs.unlink(filepath)
+    await fs.unlink(fullPath)
   } catch (_e) {
     // 工作区已无此文件
   }
@@ -237,7 +252,7 @@ export async function resolveConflictFileInternal(
 
   if (resolution === "manual") {
     try {
-      if (await fs.exists(path)) {
+      if (await fs.exists(toWorktreePath(dir, path))) {
         await git.add({ fs, dir, gitdir, filepath: path })
       } else {
         await git.remove({ fs, dir, gitdir, filepath: path })
@@ -254,7 +269,7 @@ export async function resolveConflictFileInternal(
     if (action === "remove") {
       await removeWorktreeAndIndex(git, fs, dir, gitdir, path)
     } else {
-      const text = await readBlobTextAtCommit(
+      const bytes = await readBlobBytesAtCommit(
         git,
         fs,
         dir,
@@ -262,10 +277,10 @@ export async function resolveConflictFileInternal(
         sourceOid,
         path
       )
-      if (text == null) {
+      if (bytes == null) {
         await removeWorktreeAndIndex(git, fs, dir, gitdir, path)
       } else {
-        await writeWorktreeAndAdd(git, fs, dir, gitdir, path, text)
+        await writeWorktreeAndAdd(git, fs, dir, gitdir, path, bytes)
       }
     }
   }
@@ -307,12 +322,30 @@ export async function autoMarkResolvedConflictsInternal(
   for (const item of state.conflicts) {
     const path = item.filepath
     try {
-      if (await fs.exists(path)) {
-        const content = await fs.readFile(path)
-        const text =
-          typeof content === "string"
-            ? content
-            : new TextDecoder("utf-8", { fatal: false }).decode(content)
+      const fullPath = toWorktreePath(dir, path)
+      if (await fs.exists(fullPath)) {
+        const content = await fs.readFile(fullPath)
+        let text: string | null = null
+        if (typeof content === "string") {
+          text = content.includes("\x00") ? null : content
+        } else {
+          const bytes =
+            content instanceof Uint8Array
+              ? content
+              : new Uint8Array(content)
+          if (!bytes.includes(0)) {
+            try {
+              text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+            } catch (_decodeErr) {
+              text = null
+            }
+          }
+        }
+        // 二进制或非无损 UTF-8 文件无法用文本冲突标记判断，要求显式选择保留策略或标记已解决
+        if (text === null) {
+          failedFiles.push(path)
+          continue
+        }
         if (containsConflictMarkers(text)) {
           markerFiles.push(path)
           continue
@@ -403,13 +436,14 @@ export async function stageMergeResultPaths(
     }
     if (change.status === "deleted") {
       await git.remove({ fs, dir, gitdir, filepath }).catch(() => undefined)
-      if (await fs.exists(filepath)) {
+      const fullPath = toWorktreePath(dir, filepath)
+      if (await fs.exists(fullPath)) {
         // isomorphic-git 自动合并不删除工作区文件，仅当内容仍是 base 版本时补齐删除；
         // 用户在解决期间重建/修改过则按其版本保留
-        const content = await fs.readFile(filepath)
+        const content = await fs.readFile(fullPath)
         const hashed = await git.hashBlob({ object: content })
         if (hashed?.oid === baseFiles.get(filepath)) {
-          await fs.unlink(filepath)
+          await fs.unlink(fullPath)
         } else {
           await git.add({ fs, dir, gitdir, filepath })
         }

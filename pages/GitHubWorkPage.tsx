@@ -174,6 +174,9 @@ export function GitHubWorkPage({
   useEffect(() => {
     setItems([])
     load(true)
+    return () => {
+      requestRef.current++
+    }
   }, [fullName, filter, kind])
 
   async function handleCreate(title: string, body: string) {
@@ -184,10 +187,13 @@ export function GitHubWorkPage({
       const created = await createIssue(fullName, { title, body })
       pendingCreatedRef.current = [created, ...pendingCreatedRef.current]
       setShowCreate(false)
-      setFilter(0)
-      await load(true, 0, 0)
-      setSelectedNumber(created.number)
+      if (filter !== 0) {
+        setFilter(0)
+      } else {
+        await load(true, 0, 0)
+      }
       showToast("Issue 已创建：#" + created.number, "success")
+      setSelectedNumber(created.number)
     } catch (e: any) {
       // 表单仍开着，失败信息必须留在表单内（父页 toast 会被 sheet 遮住）
       setCreateError("创建 Issue 失败：" + String(e?.message || e))

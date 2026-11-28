@@ -377,13 +377,29 @@ export async function getFileDiff(
 ): Promise<FileDiff> {
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
 
-  // 读工作区当前版本
+  // 读工作区当前版本（预检大小，避免超大文件全量读入 JS 内存触发 OOM）
   let workBytes: Uint8Array | null = null
+  let workTooLarge = false
   const workPath = dir + "/" + filepath
   if (await FileManager.exists(workPath)) {
     const isFile = await FileManager.isFile(workPath)
     if (isFile) {
-      workBytes = await FileManager.readAsBytes(workPath)
+      const sizeLimit = imageMimeFromPath(filepath)
+        ? MAX_IMAGE_PREVIEW_BYTES
+        : MAX_TEXT_DIFF_BYTES
+      if (typeof FileManager.stat === "function") {
+        try {
+          const st = await FileManager.stat(workPath)
+          if (st && typeof st.size === "number" && st.size > sizeLimit) {
+            workTooLarge = true
+          }
+        } catch (_e) {
+          // stat 不可用时继续常规读取
+        }
+      }
+      if (!workTooLarge) {
+        workBytes = await FileManager.readAsBytes(workPath)
+      }
     }
   }
 
@@ -405,6 +421,16 @@ export async function getFileDiff(
       throw e
     }
     // HEAD 或 blob 明确不存在时，才按新增文件处理
+  }
+
+  if (workTooLarge || (oldBytes && !imageMimeFromPath(filepath) && oldBytes.length > MAX_TEXT_DIFF_BYTES) || (workBytes && !imageMimeFromPath(filepath) && workBytes.length > MAX_TEXT_DIFF_BYTES)) {
+    return {
+      filepath,
+      added: !oldBytes && (workTooLarge || !!workBytes),
+      deleted: !!oldBytes && !workTooLarge && !workBytes,
+      binary: true,
+      lines: [],
+    }
   }
 
   // 纯新增
@@ -447,11 +473,24 @@ export async function getFileVersions(
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
 
   let workBytes: Uint8Array | null = null
+  let workTooLarge = false
   const workPath = dir + "/" + filepath
   if (await FileManager.exists(workPath)) {
     const isFile = await FileManager.isFile(workPath)
     if (isFile) {
-      workBytes = await FileManager.readAsBytes(workPath)
+      if (typeof FileManager.stat === "function") {
+        try {
+          const st = await FileManager.stat(workPath)
+          if (st && typeof st.size === "number" && st.size > MAX_TEXT_DIFF_BYTES) {
+            workTooLarge = true
+          }
+        } catch (_e) {
+          // 忽略
+        }
+      }
+      if (!workTooLarge) {
+        workBytes = await FileManager.readAsBytes(workPath)
+      }
     }
   }
 
@@ -467,14 +506,21 @@ export async function getFileVersions(
     }
   }
 
-  const binary = (oldBytes != null && isBinary(oldBytes)) || (workBytes != null && isBinary(workBytes))
+  const tooLarge =
+    workTooLarge ||
+    (oldBytes != null && oldBytes.length > MAX_TEXT_DIFF_BYTES) ||
+    (workBytes != null && workBytes.length > MAX_TEXT_DIFF_BYTES)
+  const binary =
+    tooLarge ||
+    (oldBytes != null && isBinary(oldBytes)) ||
+    (workBytes != null && isBinary(workBytes))
   return {
     filepath,
-    added: !oldBytes && !!workBytes,
-    deleted: !!oldBytes && !workBytes,
+    added: !oldBytes && (workTooLarge || !!workBytes),
+    deleted: !!oldBytes && !workTooLarge && !workBytes,
     binary,
-    original: oldBytes && !isBinary(oldBytes) ? decodeUtf8(oldBytes) : null,
-    current: workBytes && !isBinary(workBytes) ? decodeUtf8(workBytes) : null,
+    original: !tooLarge && oldBytes && !isBinary(oldBytes) ? decodeUtf8(oldBytes) : null,
+    current: !tooLarge && workBytes && !isBinary(workBytes) ? decodeUtf8(workBytes) : null,
   }
 }
 
@@ -487,6 +533,8 @@ function textLines(text: string): string[] {
 
 /** 超过该字节数的图片不生成预览（base64 + 解码双份内存） */
 const MAX_IMAGE_PREVIEW_BYTES = 12 * 1024 * 1024
+/** 超过该字节数的文本不做整文件行级 Diff 解码，避免大文件 OOM */
+const MAX_TEXT_DIFF_BYTES = 2 * 1024 * 1024
 
 /** 二进制图片字节转预览版本；非图片/超限/编码失败返回 null */
 function toImagePreviewVersion(
@@ -515,6 +563,9 @@ function buildBinaryPreview(
 }
 
 function buildAdded(filepath: string, bytes: Uint8Array): FileDiff {
+  if (!imageMimeFromPath(filepath) && bytes.length > MAX_TEXT_DIFF_BYTES) {
+    return { filepath, added: true, deleted: false, binary: true, lines: [] }
+  }
   if (isBinary(bytes)) {
     return {
       filepath,
@@ -573,6 +624,12 @@ function buildModified(
   oldBytes: Uint8Array,
   newBytes: Uint8Array
 ): FileDiff {
+  if (
+    !imageMimeFromPath(filepath) &&
+    (oldBytes.length > MAX_TEXT_DIFF_BYTES || newBytes.length > MAX_TEXT_DIFF_BYTES)
+  ) {
+    return { filepath, added: false, deleted: false, binary: true, lines: [] }
+  }
   const oldBin = isBinary(oldBytes)
   const newBin = isBinary(newBytes)
   if (oldBin || newBin) {

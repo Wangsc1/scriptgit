@@ -84,6 +84,7 @@ export function RepoListPage() {
     title: string
     message: string
   } | null>(null)
+  const alertDismissGuard = useRef(false)
   const {
     statusMap, snapshotMap, repoRefreshMap, githubUpdatedProgress, refreshAll, refreshRepo, forgetRepo, appear, disappear,
   } = useRepoListStatus(setRepos)
@@ -129,6 +130,7 @@ export function RepoListPage() {
     const repo = pendingDelete
     const planned = deletePlan.current
     if (!repo || deleting.current) return
+    alertDismissGuard.current = true
     setPendingDelete(null)
     if (restoring.current || pushGate.current || pulling.current || singlePull.current || pushForm || pushTarget || stagingName) {
       showAlert("暂时无法删除", "有其他操作正在进行，请稍后再试；未删除任何内容。")
@@ -163,6 +165,36 @@ export function RepoListPage() {
     }
   }
 
+  async function doDeleteRecordOnly() {
+    const repo = pendingDelete
+    if (!repo || deleting.current) return
+    alertDismissGuard.current = true
+    setPendingDelete(null)
+    if (restoring.current || pushGate.current || pulling.current || singlePull.current || pushForm || pushTarget || stagingName) {
+      showAlert("暂时无法删除", "有其他操作正在进行，请稍后再试；未删除任何内容。")
+      return
+    }
+    deleting.current = true
+    setRemovingWorkdir(false)
+    setRemovingName(repo.name)
+    await yieldForUi()
+    try {
+      await removeRepo(repo.bookmarkName)
+      if (alive.current) {
+        setRepos((current) => current.filter((item) => item.bookmarkName !== repo.bookmarkName))
+        forgetRepo(repo.bookmarkName)
+      }
+    } catch (e: any) {
+      if (alive.current) {
+        setRepos(listRepos())
+        showAlert("移除记录失败", String(e?.message || e))
+      }
+    } finally {
+      deleting.current = false
+      if (alive.current) { setRemovingName(null); setRemovingWorkdir(false) }
+    }
+  }
+
   const pulling = useRef<Promise<void> | null>(null)
   const singlePull = useRef<Promise<void> | null>(null)
   const [pullBusy, setPullBusy] = useState(false)
@@ -177,7 +209,8 @@ export function RepoListPage() {
   const [pushDescription, setPushDescription] = useState("")
   const pushMessage = useRef<string | undefined>(undefined)
   const pushGate = useRef(false)
-  const [pushProgress, setPushProgress] = useState<{ title: string; message?: string; onCancel?: () => void } | null>(null)
+  const [pushProgress, setPushProgress] = useState<{ title: string; message?: string; onCancel?: () => void; cancelling?: boolean } | null>(null)
+  const pushCancellingRef = useRef(false)
   const sync = useRepoSyncActions({
     bookmarkName: pushTarget?.bookmarkName || "",
     displayName: pushTarget?.name || "",
@@ -190,10 +223,31 @@ export function RepoListPage() {
       if (status.mergeInProgress || status.conflictCount) throw new Error("仓库存在未完成合并，请进入仓库处理")
       return { branch: status.branch || null, hasRemote: status.hasRemote }
     },
-    beginOpBusy: async (title, message, onCancel) => { if (alive.current) setPushProgress({ title, message, onCancel }) },
-    updateOpBusy: async (title, message) => { if (alive.current) setPushProgress(previous => ({ title, message, onCancel: previous?.onCancel })) },
-    endOpBusy: () => { pushGate.current = false; if (alive.current) { setPushProgress(null); setPushTarget(null) } },
-    makeSyncCancel: token => () => token.cancel(),
+    beginOpBusy: async (title, message, onCancel) => {
+      pushCancellingRef.current = false
+      if (alive.current) setPushProgress({ title, message, onCancel, cancelling: false })
+    },
+    updateOpBusy: async (title, message) => {
+      if (alive.current) {
+        setPushProgress(previous =>
+          pushCancellingRef.current
+            ? previous
+            : { title, message, onCancel: previous?.onCancel, cancelling: false }
+        )
+      }
+    },
+    endOpBusy: () => {
+      pushGate.current = false
+      pushCancellingRef.current = false
+      if (alive.current) { setPushProgress(null); setPushTarget(null) }
+    },
+    makeSyncCancel: token => () => {
+      token.cancel()
+      pushCancellingRef.current = true
+      if (alive.current) {
+        setPushProgress(previous => previous ? { ...previous, message: "取消中…", cancelling: true } : null)
+      }
+    },
     setPulledAt: (branch, timestamp) => { if (pushTarget) updateBranchLastPulledAt(pushTarget.bookmarkName, branch, timestamp) },
     refreshSyncState: async () => { if (alive.current && pushTarget) refreshRepo(pushTarget) },
     reloadRepo: async () => { if (alive.current && pushTarget) refreshRepo(pushTarget) },
@@ -209,13 +263,19 @@ export function RepoListPage() {
       // Summary counts do not contain names. Read actual changes, without staging,
       // and guard duplicate taps/unmount before opening the editable prompt.
       pushGate.current = true
+      let startedDirectPush = false
       try {
         const changes = await getChanges(repo.bookmarkName)
         if (!alive.current || !listRepos().some(item => item.bookmarkName === repo.bookmarkName)) return
+        if (changes.length === 0) {
+          startedDirectPush = true
+          setPushTarget(repo)
+          return
+        }
         setPushTitle(suggestPushTitle(changes)); setPushDescription(""); setPushForm({ repo, error: null })
       } catch (e: any) {
         if (alive.current) showAlert("推送检查失败", String(e?.message || e))
-      } finally { pushGate.current = false }
+      } finally { if (!startedDirectPush) pushGate.current = false }
       return
     }
     pushGate.current = true
@@ -228,6 +288,7 @@ export function RepoListPage() {
     if (restoring.current || pushGate.current || pulling.current || singlePull.current) { setPushForm({ ...form, error: "有其他操作正在进行，请稍后再试" }); return }
     pushGate.current = true
     pushMessage.current = buildCommitMessage(title, description)
+    alertDismissGuard.current = true
     setPushForm(null)
     setPushTarget(form.repo)
   }
@@ -313,12 +374,16 @@ export function RepoListPage() {
   async function doRestore() {
     const request = pendingRestore
     const repo = request?.repo
+    alertDismissGuard.current = true
     setPendingRestore(null)
     if (!repo || restoring.current || pushGate.current || pulling.current || singlePull.current) return
     restoring.current = true
     setRestoringName(repo.name)
     try {
-      await restoreWorktreeScope(repo.bookmarkName, request!.plan)
+      const summary = await restoreWorktreeScope(repo.bookmarkName, request!.plan)
+      if (alive.current && typeof summary === "string" && (summary.includes("已保留") || summary.includes("未删除"))) {
+        showAlert("还原完成（部分目录已保留）", summary)
+      }
     } catch (e: any) {
       if (alive.current) showAlert("还原失败", String(e?.message || e))
     } finally {
@@ -388,7 +453,7 @@ export function RepoListPage() {
           : stagingName
           ? { alignment: "center", content: <BusyOverlay title="正在暂存改动" message={stagingName} /> }
           : pushProgress
-          ? { alignment: "center", content: <BusyOverlay title={pushProgress.title} message={pushProgress.message} onCancel={pushProgress.onCancel} /> }
+          ? { alignment: "center", content: <BusyOverlay title={pushProgress.title} message={pushProgress.message} onCancel={pushProgress.onCancel} cancelling={pushProgress.cancelling} /> }
           : showRemovingOverlay
           ? {
               alignment: "center",
@@ -422,6 +487,10 @@ export function RepoListPage() {
         isPresented: pushForm != null || activeAlert != null,
         onChanged: (presented: boolean) => {
           if (!presented) {
+            if (alertDismissGuard.current) {
+              alertDismissGuard.current = false
+              return
+            }
             setPushForm(null)
             setPendingDelete(null)
             setPendingRestore(null)
@@ -445,6 +514,9 @@ export function RepoListPage() {
               role="cancel"
               action={() => { setPendingDelete(null); setPendingRestore(null) }}
             />
+            {!pendingRestore && pendingDelete && deletePlan.current?.plan.ok ? (
+              <Button title="仅移除记录" action={doDeleteRecordOnly} />
+            ) : null}
             <Button title={pendingRestore ? "还原" : (activeAlert as any).confirm ?? "移除"} role="destructive" action={pendingRestore ? doRestore : doDelete} />
           </>
         ) : (
@@ -479,7 +551,10 @@ export function RepoListPage() {
         <ProgressView value={batchProgress.completed} total={batchProgress.total} progressViewStyle="linear"
           label={<Text font="caption">{batchProgress.current}</Text>} />
       </Section> : null}
-      {repos.length > 0 ? <Section>
+      {repos.length > 0 && (
+        Object.values(repoRefreshMap).some(item => ["slow", "error", "deferred"].includes(item.phase)) ||
+        githubUpdatedProgress.failed > 0
+      ) ? <Section>
         {Object.values(repoRefreshMap).some(item => ["slow", "error", "deferred"].includes(item.phase)) ? <Text foregroundStyle={COLOR_ORANGE}>部分状态尚未确认，已有仓库和功能入口可继续使用；详情见对应仓库行。</Text> : null}
         {githubUpdatedProgress.failed > 0 ? <Text font="caption" foregroundStyle={COLOR_ORANGE}>部分 GitHub 更新时间未刷新，保留已有时间缓存。{githubUpdatedProgress.error}</Text> : null}
       </Section> : null}

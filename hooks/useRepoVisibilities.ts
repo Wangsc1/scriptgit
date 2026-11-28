@@ -14,9 +14,25 @@ import { getToken } from "../services/authStore"
 
 /** 同时查询的仓库数量上限，避免一次打出整页请求 */
 const CONCURRENCY = 3
+const VISIBILITY_CACHE_LIMIT = 300
 
 /** owner/repo（小写）-> 已确认的可见性 */
 const cache = new Map<string, GitHubRepoVisibility>()
+let cachedVisibilityToken: string | null | undefined = undefined
+
+export function clearRepoVisibilityCache(): void {
+  cache.clear()
+}
+
+function setVisibilityEntry(key: string, value: GitHubRepoVisibility): void {
+  if (cache.has(key)) cache.delete(key)
+  cache.set(key, value)
+  while (cache.size > VISIBILITY_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
 
 export interface RepoVisibilityTarget {
   /** 列表行主键（bookmarkName） */
@@ -39,8 +55,15 @@ export function useRepoVisibilities(
     .map((target) => `${target.key}#${target.fullName ?? ""}`)
     .join("|")
 
+  const currentToken = getToken() || null
+  if (cachedVisibilityToken !== undefined && cachedVisibilityToken !== currentToken) {
+    cache.clear()
+  }
+  cachedVisibilityToken = currentToken
+
   useEffect(() => {
-    if (!getToken()) return
+    const activeToken = getToken()
+    if (!activeToken) return
     const pending: { key: string; fullName: string }[] = []
     const seen = new Set<string>()
     for (const target of targets) {
@@ -60,7 +83,9 @@ export function useRepoVisibilities(
         const target = pending[cursor++]
         if (!target) return
         try {
-          cache.set(target.fullName, await getRepoVisibility(target.fullName))
+          const vis = await getRepoVisibility(target.fullName)
+          if (getToken() !== activeToken) return
+          setVisibilityEntry(target.fullName, vis)
           if (!stopped && publishTimer === null) publishTimer = setTimeout(() => {
             publishTimer = null
             if (!stopped) setVersion(version => version + 1)
@@ -80,6 +105,7 @@ export function useRepoVisibilities(
   }, [signature])
 
   const visibilities: Record<string, GitHubRepoVisibility> = {}
+  if (!currentToken) return visibilities
   for (const target of targets) {
     const cached = target.fullName ? cache.get(target.fullName.toLowerCase()) : undefined
     if (cached) visibilities[target.key] = cached

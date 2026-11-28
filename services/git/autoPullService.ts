@@ -2,7 +2,7 @@ import { createHttpTransport } from "../gitCore"
 import { getAuth } from "../authStore"
 import { cleanupOriginAfterMissingTarget } from "./remoteService"
 import { findRepo, updateBranchLastPulledAt } from "../repoStore"
-import { getCtx, resolveGitdir, resolveCurrentBranch, type GitContext } from "./runtime"
+import { checkoutWithEmptyDirCleanup, getCtx, resolveGitdir, resolveCurrentBranch, type GitContext } from "./runtime"
 import { parseUpstreamConfig, upstreamMergeBranch } from "../../utils/remote"
 import { checkRemoteCancelled, createGitOnProgress, type RemoteOpOptions } from "../../utils/remoteProgress"
 
@@ -13,7 +13,7 @@ class SkipAutoPull extends Error {}
 function skip(reason: string): never { throw new SkipAutoPull(reason) }
 type Baseline = { branch: string; oid: string; remote: string; remoteBranch: string; url: string }
 
-async function inspect(ctx: GitContext): Promise<Baseline> {
+async function inspectMetadata(ctx: GitContext): Promise<Baseline> {
   const { git, fs, dir, gitdir } = ctx
   for (const marker of ["gitgit-merge-state.json", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "index.lock"]) {
     if (await FileManager.exists(gitdir + "/" + marker)) skip("存在未完成合并/变基或索引锁，请手动处理")
@@ -36,10 +36,25 @@ async function inspect(ctx: GitContext): Promise<Baseline> {
   if (!url || !/^https?:\/\//i.test(url)) skip("upstream 远端缺失或协议不支持自动拉取")
   const remoteBranch = upstreamMergeBranch(upstream!.merge)
   if (!remoteBranch) skip("当前分支 upstream 合并配置无效")
-  // 不复用状态缓存；ignored=true 也保护可能被新远端文件覆盖的忽略/未跟踪文件。
-  const matrix = await git.statusMatrix({ fs, dir, gitdir, ignored: true, filter: (path: string) => path !== ".git" && !path.startsWith(".git/") })
-  if (matrix.some((row: [string, number, number, number]) => row[1] !== row[2] || row[2] !== row[3])) skip("存在未提交、暂存或未跟踪文件，保留本地内容")
   return { branch, oid, remote: upstream!.remote, remoteBranch, url }
+}
+
+async function inspect(ctx: GitContext): Promise<Baseline> {
+  const baseline = await inspectMetadata(ctx)
+  const { git, fs, dir, gitdir } = ctx
+  // 不复用状态缓存；ignored=true 也保护可能被新远端文件覆盖的忽略/未跟踪文件。
+  const matrix = await git.statusMatrix({
+    fs,
+    dir,
+    gitdir,
+    ignored: true,
+    filter: (path: string) => {
+      const lower = path.toLowerCase()
+      return lower !== ".git" && !lower.startsWith(".git/")
+    },
+  })
+  if (matrix.some((row: [string, number, number, number]) => row[1] !== row[2] || row[2] !== row[3])) skip("存在未提交、暂存或未跟踪文件，保留本地内容")
+  return baseline
 }
 function same(a: Baseline, b: Baseline): boolean {
   return a.branch === b.branch && a.oid === b.oid && a.remote === b.remote && a.remoteBranch === b.remoteBranch && a.url === b.url
@@ -79,7 +94,7 @@ export async function autoPullInternal(bookmarkName: string, options?: AutoPullO
     if (!current || current.source !== registration.source || (registration.repoId && current.repoId !== registration.repoId) || current.createdAt !== registration.createdAt) skip("仓库注册状态已变化")
     const latest = await getCtx(bookmarkName)
     if (latest.dir !== dir || latest.gitdir !== gitdir) skip("工作区授权路径已变化")
-    const after = await inspect(latest)
+    const after = await inspectMetadata(latest)
     if (!same(before, after)) skip("拉取期间分支、HEAD 或 upstream 已变化")
     const theirs = await git.resolveRef({ fs, dir, gitdir, ref: `refs/remotes/${before.remote}/${before.remoteBranch}` })
     if (!fetched.fetchHead || fetched.fetchHead !== theirs) skip("远端跟踪引用未确认，未更新本地分支")
@@ -98,7 +113,11 @@ export async function autoPullInternal(bookmarkName: string, options?: AutoPullO
     // 图遍历后、写工作区前再次检查，明确不调用手动 merge/rebase/commit 或 force checkout。
     if (!same(before, await inspect(latest))) skip("更新前本地状态已变化")
     checkRemoteCancelled(options)
-    await git.checkout({ fs, dir, gitdir, ref: theirs, noUpdateHead: true, track: false, force: false })
+    if (typeof checkoutWithEmptyDirCleanup === "function") {
+      await checkoutWithEmptyDirCleanup(git, fs, { dir, gitdir, ref: theirs, noUpdateHead: true, track: false, force: false })
+    } else {
+      await git.checkout({ fs, dir, gitdir, ref: theirs, noUpdateHead: true, track: false, force: false })
+    }
     // 进入更新阶段不在工作区和分支 ref 之间响应取消，以免留下人为制造的半完成状态。
     if (await resolveCurrentBranch(git, fs, dir, gitdir) !== before.branch || await git.resolveRef({ fs, dir, gitdir, ref: "HEAD" }) !== before.oid) throw new Error("更新期间外部分支已变化，请手动核对工作区")
     await git.writeRef({ fs, dir, gitdir, ref: `refs/heads/${before.branch}`, value: theirs, force: true })

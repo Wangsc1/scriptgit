@@ -14,6 +14,7 @@ import {
   Toggle,
   useState,
   useEffect,
+  useRef,
 } from "scripting"
 import { FormRow } from "../components/FormRow"
 import { BusyOverlay } from "../components/BusyOverlay"
@@ -67,13 +68,20 @@ export function UploadGitHubPage({
   const [uploadBusyLabel, setUploadBusyLabel] = useState<string | null>(null)
   const [uploadCancelling, setUploadCancelling] = useState(false)
   const [cancelToken, setCancelToken] = useState<RemoteCancelToken | null>(null)
+  const aliveRef = useRef(true)
+  const cancellingRef = useRef(false)
+  const activeTokenRef = useRef<RemoteCancelToken | null>(null)
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
 
   useEffect(() => {
     if (hasToken()) {
       getCurrentUser()
-        .then((u) => setOwner(u.login))
-        .catch(() => setOwner(null))
+        .then((u) => { if (aliveRef.current) setOwner(u.login) })
+        .catch(() => { if (aliveRef.current) setOwner(null) })
+    }
+    return () => {
+      aliveRef.current = false
+      activeTokenRef.current?.cancel()
     }
   }, [])
 
@@ -89,6 +97,8 @@ export function UploadGitHubPage({
     }
 
     const token = new RemoteCancelToken()
+    activeTokenRef.current = token
+    cancellingRef.current = false
     setCancelToken(token)
     setUploadCancelling(false)
     setUploadBusyLabel(null)
@@ -101,7 +111,7 @@ export function UploadGitHubPage({
       // 空仓 HEAD 可能已是 main，但无提交仍不能 push
       const log = await getLog(bookmarkName, 1)
       if (log.length === 0) {
-        showToast("没有提交，请先在「改动」页完成至少一次提交", "warning")
+        showToast("没有提交，请先完成至少一次本地提交后再上传", "warning")
         return
       }
 
@@ -134,7 +144,9 @@ export function UploadGitHubPage({
       await setOriginAndPush(bookmarkName, remoteUrl, pushBranch, {
         cancelToken: token,
         onProgress: async (info) => {
-          setUploadBusyLabel(info.label)
+          if (aliveRef.current && !cancellingRef.current) {
+            setUploadBusyLabel(info.label)
+          }
           await yieldForUi()
         },
       })
@@ -147,14 +159,16 @@ export function UploadGitHubPage({
           pushBranch,
         })
       )
+      if (!aliveRef.current) return
       setPendingRemoteUrl(null)
       await notifySync("push", remoteName, remoteUrl)
       const finalRepo = updated || findRepo(bookmarkName)
-      if (finalRepo) {
+      if (finalRepo && aliveRef.current) {
         // 由父页在关闭本页后显示成功提示，避免子页正在退出导致 alert 不可见
         onUploaded(finalRepo)
       }
     } catch (e: any) {
+      if (!aliveRef.current) return
       if (isRemoteOperationCancelled(e)) {
         showToast("上传已取消，可稍后点「重试推送」继续", "warning")
       } else {
@@ -162,15 +176,20 @@ export function UploadGitHubPage({
         notifyError("push", repoName.trim() || defaultName, String(e?.message || e))
       }
     } finally {
-      setUploading(false)
-      setUploadBusyLabel(null)
-      setUploadCancelling(false)
-      setCancelToken(null)
+      activeTokenRef.current = null
+      cancellingRef.current = false
+      if (aliveRef.current) {
+        setUploading(false)
+        setUploadBusyLabel(null)
+        setUploadCancelling(false)
+        setCancelToken(null)
+      }
     }
   }
 
   // 取消上传：协作式取消，远端已创建时仍可「重试推送」
   function handleCancelUpload() {
+    cancellingRef.current = true
     cancelToken?.cancel()
     setUploadCancelling(true)
     setUploadBusyLabel("取消中…")

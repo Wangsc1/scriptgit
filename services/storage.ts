@@ -62,6 +62,27 @@ export function clearStorageCache(): void {
   cachedSnapshots = null
 }
 
+function cloneRepoMeta(repo: RepoMeta): RepoMeta {
+  return {
+    ...repo,
+    ...(repo.lastPulledAtByBranch
+      ? { lastPulledAtByBranch: { ...repo.lastPulledAtByBranch } }
+      : {}),
+  }
+}
+
+function cloneSnapshots(
+  snaps: Record<string, RepoSnapshot>
+): Record<string, RepoSnapshot> {
+  const out: Record<string, RepoSnapshot> = {}
+  for (const [key, value] of Object.entries(snaps)) {
+    if (value && typeof value === "object") {
+      out[key] = { ...value }
+    }
+  }
+  return out
+}
+
 // === 仓库列表 ===
 
 /** 读取仓库列表（无数据返回空数组） */
@@ -69,10 +90,9 @@ export function readRepos(): RepoMeta[] {
   syncStorageRef()
   if (cachedRepos === null) {
     const loaded: RepoMeta[] = Storage.get<RepoMeta[]>(STORAGE_KEYS.repos) ?? []
-    cachedRepos = loaded
-    return loaded.map((repo) => ({ ...repo }))
+    cachedRepos = loaded.map(cloneRepoMeta)
   }
-  return cachedRepos.map((repo) => ({ ...repo }))
+  return cachedRepos.map(cloneRepoMeta)
 }
 
 /** 写入整个仓库列表 */
@@ -81,7 +101,7 @@ export function writeRepos(repos: RepoMeta[]): void {
   if (!Storage.set(STORAGE_KEYS.repos, repos)) {
     throw new Error("仓库路径保存失败")
   }
-  cachedRepos = repos.map((repo) => ({ ...repo }))
+  cachedRepos = repos.map(cloneRepoMeta)
 }
 
 // === 快照 ===
@@ -92,10 +112,9 @@ export function readSnapshots(): Record<string, RepoSnapshot> {
   if (cachedSnapshots === null) {
     const loaded: Record<string, RepoSnapshot> =
       Storage.get<Record<string, RepoSnapshot>>(STORAGE_KEYS.snapshots) ?? {}
-    cachedSnapshots = loaded
-    return { ...loaded }
+    cachedSnapshots = cloneSnapshots(loaded)
   }
-  return { ...cachedSnapshots }
+  return cloneSnapshots(cachedSnapshots)
 }
 
 /** 写入全部快照 */
@@ -104,7 +123,7 @@ export function writeSnapshots(snaps: Record<string, RepoSnapshot>): void {
   if (!Storage.set(STORAGE_KEYS.snapshots, snaps)) {
     throw new Error("仓库快照保存失败")
   }
-  cachedSnapshots = { ...snaps }
+  cachedSnapshots = cloneSnapshots(snaps)
 }
 
 // === Git 身份 ===

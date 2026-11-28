@@ -276,9 +276,13 @@ export function ActionLogViewer({
             <Spacer />
             <Button
               buttonStyle="plain"
-              action={() => {
-                Pasteboard.setString(visibleLines.map((l) => l.content).join("\n"))
-                showToast("已复制日志", "success")
+              action={async () => {
+                try {
+                  await Pasteboard.setString(visibleLines.map((l) => l.content).join("\n"))
+                  showToast("已复制日志", "success")
+                } catch (e: any) {
+                  showToast("复制失败：" + String(e?.message || e), "error")
+                }
               }}
             >
               <HStack alignment="center" spacing={4}>
@@ -299,28 +303,26 @@ export function ActionLogViewer({
         {visibleLines.length === 0 ? (
           <Text foregroundStyle={COLOR_SECONDARY_LABEL}>没有匹配的日志行</Text>
         ) : (
-          <VStack alignment="leading" spacing={0} frame={{ maxWidth: "infinity" }}>
-            {visibleLines.map((line) => (
-              <HStack key={line.lineNumber} alignment="top" spacing={6} frame={{ maxWidth: "infinity" }}>
-                {/* 行号：与内容同级别着色，info 行保持最淡 */}
-                <Text
-                  font={10}
-                  foregroundStyle={line.level === "info" ? COLOR_TERTIARY_LABEL : LEVEL_COLOR[line.level]}
-                  frame={{ width: 28, alignment: "trailing" }}
-                >
-                  {line.lineNumber}
-                </Text>
-                {/* 内容 */}
-                <Text
-                  font={11}
-                  foregroundStyle={line.level === "info" ? COLOR_TERTIARY_LABEL : LEVEL_COLOR[line.level]}
-                  frame={{ maxWidth: "infinity", alignment: "leading" }}
-                >
-                  {line.content || " "}
-                </Text>
-              </HStack>
-            ))}
-          </VStack>
+          visibleLines.map((line) => (
+            <HStack key={line.lineNumber} alignment="top" spacing={6} frame={{ maxWidth: "infinity" }}>
+              {/* 行号：与内容同级别着色，info 行保持最淡 */}
+              <Text
+                font={10}
+                foregroundStyle={line.level === "info" ? COLOR_TERTIARY_LABEL : LEVEL_COLOR[line.level]}
+                frame={{ width: 28, alignment: "trailing" }}
+              >
+                {line.lineNumber}
+              </Text>
+              {/* 内容 */}
+              <Text
+                font={11}
+                foregroundStyle={line.level === "info" ? COLOR_TERTIARY_LABEL : LEVEL_COLOR[line.level]}
+                frame={{ maxWidth: "infinity", alignment: "leading" }}
+              >
+                {line.content || " "}
+              </Text>
+            </HStack>
+          ))
         )}
       </Section>
     </List>

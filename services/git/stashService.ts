@@ -10,7 +10,7 @@ import {
   repairStashReflogLines,
   stashOidsNewestFirst,
 } from "../../utils/stash"
-import { getCtx } from "./runtime"
+import { assertNoMergeState, getCtx } from "./runtime"
 import { PATH_STASH_INDEX_MESSAGE } from "./pathStashService"
 
 const STASH_REFLOG = "logs/refs/stash"
@@ -101,22 +101,28 @@ async function withStashOids(
 
 export async function listStashes(bookmarkName: string): Promise<StashEntry[]> {
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
-  await repairStashReflog(fs)
-  const entries = await git.stash({ fs, dir, gitdir, op: "list" })
-  const ghostIndices = collectGhostStashIndices(entries)
-  if (ghostIndices.length === 0) {
-    return withStashOids(fs, parseStashEntries(entries))
-  }
-
-  for (const refIdx of ghostIndices) {
+  // 纯只读解析：不在查询路径写或删 refs/stash，避免与并发写操作竞争损坏 reflog
+  const raw = await readStashReflogRaw(fs)
+  if (!raw.trim()) {
     try {
-      await safeDropStash(fs, refIdx)
-    } catch (error) {
-      console.warn("清理幽灵 Stash 失败 (index=" + refIdx + "): " + error)
+      const entries = await git.stash({ fs, dir, gitdir, op: "list" })
+      return parseStashEntries(entries)
+    } catch (_e) {
+      return []
     }
   }
-  const cleaned = await git.stash({ fs, dir, gitdir, op: "list" })
-  return withStashOids(fs, parseStashEntries(cleaned))
+  const repaired = repairStashReflogLines(raw)
+  if (repaired.lines.length === 0) return []
+  const newestFirstLines = [...repaired.lines].reverse()
+  const syntheticEntries = newestFirstLines.map((line, idx) => {
+    const tab = line.indexOf("\t")
+    const msg = tab >= 0 ? line.slice(tab + 1).trim() : ""
+    return `stash@{${idx}}: ${msg}`
+  })
+  return pairStashEntriesWithOids(
+    parseStashEntries(syntheticEntries),
+    stashOidsNewestFirst(repaired.lines)
+  )
 }
 
 export async function applyStashInternal(
@@ -125,6 +131,9 @@ export async function applyStashInternal(
 ): Promise<void> {
   if (!Number.isInteger(index) || index < 0) throw new Error("无效的 Stash 索引")
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
+  if (typeof assertNoMergeState === "function") {
+    await assertNoMergeState(gitdir)
+  }
   await repairStashReflog(fs)
   const matrix = await scanMutationMatrix({ git, fs, dir, gitdir }, "写操作应用Stash前检查")
   if (!isStatusMatrixClean(matrix)) {
@@ -149,9 +158,38 @@ export async function applyStashInternal(
         }
         await git.checkout({ fs, dir, gitdir, ref: oid, force: true, noUpdateHead: true })
         const changed = await scanMutationMatrix({ git, fs, dir, gitdir }, "恢复 Stash 索引")
-        const paths = new Set(changed.map(row => row[0]))
-        for (const path of await git.listFiles({ fs, dir, gitdir, ref: commit.parent[1] })) paths.add(path)
-        for (const filepath of paths) await git.resetIndex({ fs, dir, gitdir, filepath, ref: commit.parent[1] })
+        const paths = new Set<string>()
+        for (const row of changed) {
+          if (row[1] !== row[2] || row[2] !== row[3]) paths.add(row[0])
+        }
+        // 仅对 stash 工作区树 (oid) 与 indexCommit (commit.parent[1]) 之间有差异的路径执行 resetIndex，避免 O(N^2) 全仓重写索引
+        await git.walk({
+          fs,
+          dir,
+          gitdir,
+          trees: [git.TREE({ ref: oid }), git.TREE({ ref: commit.parent[1] })],
+          map: async (filepath: string, [workEntry, idxEntry]: any[]) => {
+            if (filepath === ".") return undefined
+            const wType = workEntry ? await workEntry.type() : null
+            const iType = idxEntry ? await idxEntry.type() : null
+            if (
+              workEntry &&
+              idxEntry &&
+              (await workEntry.oid()) === (await idxEntry.oid()) &&
+              (wType === "tree" || (await workEntry.mode()) === (await idxEntry.mode()))
+            ) {
+              return null
+            }
+            if ((wType && wType !== "tree") || (iType && iType !== "tree")) {
+              paths.add(filepath)
+            }
+            return undefined
+          },
+        })
+        const cache: Record<string, unknown> = {}
+        for (const filepath of paths) {
+          await git.resetIndex({ fs, dir, gitdir, filepath, ref: commit.parent[1], cache })
+        }
         return
       }
     }

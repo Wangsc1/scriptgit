@@ -493,11 +493,11 @@ export function buildStepOptions(
     warnings: allCounts.warnings,
   })
 
-  // 系统段落
+  // 系统段落（对原始 lines 统计，避免 s.text 剥离 ##[error] 与 ANSI 后漏计错误/警告）
   const systemSegs = segments.filter((s) => s.stepNumber === 0)
   if (systemSegs.length > 0) {
-    const systemText = systemSegs.map((s) => s.text).join("\n\n")
-    const sysCounts = countSegmentLevels(systemText)
+    const systemRaw = systemSegs.flatMap((s) => s.lines).join("\n")
+    const sysCounts = countSegmentLevels(systemRaw)
     const sysLineCount = systemSegs.reduce((sum, s) => sum + s.lines.length, 0)
     options.push({
       stepNumber: 0,
@@ -514,8 +514,8 @@ export function buildStepOptions(
   const sortedSteps = [...steps].sort((a, b) => a.number - b.number)
   for (const step of sortedSteps) {
     const segs = segments.filter((s) => s.stepNumber === step.number)
-    const text = segs.map((s) => s.text).join("\n\n")
-    const counts = countSegmentLevels(text)
+    const rawStepText = segs.flatMap((s) => s.lines).join("\n")
+    const counts = countSegmentLevels(rawStepText)
     const lineCount = segs.reduce((sum, s) => sum + s.lines.length, 0)
     const v = stepStatusIcon(step)
 
@@ -534,8 +534,8 @@ export function buildStepOptions(
   // 后置段落
   const postSegs = segments.filter((s) => s.stepNumber === -1)
   if (postSegs.length > 0) {
-    const postText = postSegs.map((s) => s.text).join("\n\n")
-    const postCounts = countSegmentLevels(postText)
+    const postRaw = postSegs.flatMap((s) => s.lines).join("\n")
+    const postCounts = countSegmentLevels(postRaw)
     const postLineCount = postSegs.reduce((sum, s) => sum + s.lines.length, 0)
     options.push({
       stepNumber: -1,

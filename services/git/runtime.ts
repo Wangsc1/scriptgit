@@ -34,23 +34,38 @@ export async function getCtx(bookmarkName: string): Promise<GitContext> {
   if (!(await FileManager.exists(dir))) {
     throw new Error("工作区无法访问，请移除后重新添加目录: " + dir)
   }
-  const { git } = await loadGitEngine()
+  const { git } = await loadGitEngine(
+    typeof (Script as any)?.directory === "string"
+      ? (Script as any).directory
+      : undefined
+  )
   const fs = createFS(gitdir, dir)
   return { git, fs, dir, gitdir }
 }
 
+let keepAliveRefCount = 0
+let keepAliveRunning = false
+
 export async function runWithBackgroundKeepAlive<T>(
   operation: () => Promise<T>
 ): Promise<T> {
-  let keepAliveStarted = false
+  let tracked = false
   try {
     if (Script.env === "index") {
-      keepAliveStarted = await BackgroundKeeper.keepAlive()
+      tracked = true
+      keepAliveRefCount++
+      if (keepAliveRefCount === 1 && !keepAliveRunning) {
+        keepAliveRunning = Boolean(await BackgroundKeeper.keepAlive())
+      }
     }
     return await operation()
   } finally {
-    if (keepAliveStarted) {
-      await BackgroundKeeper.stopKeepAlive()
+    if (tracked) {
+      keepAliveRefCount = Math.max(0, keepAliveRefCount - 1)
+      if (keepAliveRefCount === 0 && keepAliveRunning) {
+        keepAliveRunning = false
+        await BackgroundKeeper.stopKeepAlive()
+      }
     }
   }
 }
@@ -63,10 +78,10 @@ export async function isWorkdirEffectivelyEmpty(dir: string): Promise<boolean> {
         .split("/")
         .filter(Boolean)
         .pop()
-      return !!name && name !== ".DS_Store" && name !== ".git"
+      return !!name && name !== ".DS_Store" && name.toLowerCase() !== ".git"
     })
   } catch (_e) {
-    return true
+    return false
   }
 }
 
@@ -112,7 +127,28 @@ export async function ensureWorktreeMaterialized(
   })
 }
 
-/** 写空仓符号 HEAD */
+/** 检查是否存在进行中的合并状态，供不兼容合并中间态的写操作入口守卫。 */
+export async function assertNoMergeState(gitdir: string): Promise<void> {
+  if (typeof FileManager?.exists !== "function") return
+  if (
+    (await FileManager.exists(gitdir.replace(/\/+$/, "") + "/gitgit-merge-state.json")) ||
+    (await FileManager.exists(gitdir.replace(/\/+$/, "") + "/MERGE_HEAD"))
+  ) {
+    throw new Error("当前存在未完成的合并，请先在「合并冲突」页完成或中止合并")
+  }
+}
+
+/** 构造安全的工作区绝对路径，避免相对路径被 createFS 路由到 gitdir 内部同名文件/目录。 */
+export function worktreeFilePath(dir: string, filepath: string): string {
+  const base = dir.replace(/\/+$/, "")
+  const clean = String(filepath || "").replace(/^\.\/+/, "").replace(/^\/+/, "")
+  if (!clean || clean === ".") return base
+  const parts = clean.split("/")
+  if (parts.some((p) => !p || p === "." || p === ".." || /[\x00]/.test(p))) {
+    throw new Error("工作区文件路径无效: " + filepath)
+  }
+  return base + "/" + parts.join("/")
+}
 export async function writeUnbornHead(fs: any, branch: string): Promise<void> {
   try {
     await fs.writeFile("HEAD", `ref: refs/heads/${branch}\n`)
@@ -210,6 +246,50 @@ export async function assertWorktreeCleanForCheckout(
   const matrix = await scanMutationMatrix({ git, fs, dir, gitdir }, "写操作切换前检查")
   if (!isStatusMatrixClean(matrix)) {
     throw new Error("请先提交、暂存到 Stash 或丢弃当前改动，再切换分支")
+  }
+}
+
+/**
+ * 拉取/合并前确认安全（对齐原生 Git 语义）：
+ * 1. 已跟踪文件或索引存在未提交改动时拒绝（防止合并后 forceCheckoutRef 抹掉本地修改）；
+ * 2. 未跟踪文件与目标分支树存在路径（含大小写折叠）冲突时拒绝；无关未跟踪文件保留放行。
+ */
+export async function assertWorktreeSafeForMerge(
+  git: any,
+  fs: any,
+  dir: string,
+  gitdir: string,
+  targetRef?: string
+): Promise<void> {
+  const matrix = await scanMutationMatrix({ git, fs, dir, gitdir }, "写操作合并前检查")
+  const untracked: string[] = []
+  for (const row of matrix) {
+    const [filepath, head, workdir, stage] = row
+    if (head === 1 && workdir === 1 && stage === 1) continue
+    if (head === 0 && workdir === 2 && stage === 0) {
+      untracked.push(filepath)
+      continue
+    }
+    throw new Error("请先提交、暂存到 Stash 或丢弃当前改动，再拉取或合并")
+  }
+  if (untracked.length > 0 && targetRef) {
+    let targetFiles: string[] = []
+    try {
+      targetFiles = await git.listFiles({ fs, dir, gitdir, ref: targetRef })
+    } catch (_e) {
+      targetFiles = []
+    }
+    if (targetFiles.length > 0) {
+      const targetFolded = new Set(
+        targetFiles.map((p) => p.normalize("NFC").toLowerCase())
+      )
+      const hit = untracked.find((p) =>
+        targetFolded.has(p.normalize("NFC").toLowerCase())
+      )
+      if (hit) {
+        throw new Error(`拉取或合并会覆盖本地未跟踪文件：${hit}`)
+      }
+    }
   }
 }
 

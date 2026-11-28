@@ -132,7 +132,13 @@ export function useRepoBranchActions({
     }
   }
 
+  const createBusy = useRef(false)
+
   async function handleCreateBranch() {
+    if (mutating || mergeInProgress || createBusy.current) return
+    createBusy.current = true
+    let started = false
+    const expectedBookmark = bookmarkName
     try {
       const input = await Dialog.prompt({
         title: "新建分支",
@@ -147,7 +153,12 @@ export function useRepoBranchActions({
         showToast("分支名称不能为空", "warning")
         return
       }
+      if (bookmarkName !== expectedBookmark || mutating || mergeInProgress) {
+        showToast("仓库状态已变化，请稍后重试", "warning")
+        return
+      }
       const emptyBefore = !hasCommits
+      started = true
       await beginOpBusy("正在新建分支", name)
       await createBranch(bookmarkName, name)
       await reloadRepo()
@@ -162,7 +173,8 @@ export function useRepoBranchActions({
     } catch (error: any) {
       showToast(`创建失败：${String(error?.message || error)}`, "error")
     } finally {
-      endOpBusy()
+      createBusy.current = false
+      if (started) endOpBusy()
     }
   }
 

@@ -67,7 +67,10 @@ export function RemotesPage({
   // 全屏遮罩取消状态：取消后隐藏按钮，副标题冻结为「取消中…」
   const [branchCancelling, setBranchCancelling] = useState(false)
   const [branchCancelToken, setBranchCancelToken] = useState<RemoteCancelToken | null>(null)
+  const branchCancelTokenRef = useRef<RemoteCancelToken | null>(null)
+  const branchCancellingRef = useRef(false)
   const branchRequestRef = useRef(0)
+  const aliveRef = useRef(true)
 
   const [pendingDelete, setPendingDelete] = useState<RemoteInfo | null>(null)
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -75,6 +78,8 @@ export function RemotesPage({
   async function refreshRemoteBranches(remote: string): Promise<void> {
     const request = ++branchRequestRef.current
     const token = new RemoteCancelToken()
+    branchCancelTokenRef.current = token
+    branchCancellingRef.current = false
     setBranchCancelToken(token)
     setBranchCancelling(false)
     setBranchLoading(true)
@@ -84,14 +89,14 @@ export function RemotesPage({
       await fetchRemote(bookmarkName, remote, undefined, true, {
         cancelToken: token,
         onProgress: async (info) => {
-          if (request === branchRequestRef.current) {
+          if (aliveRef.current && request === branchRequestRef.current && !branchCancellingRef.current) {
             setBranchProgress(info.label)
             await yieldForUi()
           }
         },
       })
     } catch (e: any) {
-      if (request === branchRequestRef.current) {
+      if (aliveRef.current && request === branchRequestRef.current) {
         if (isRemoteOperationCancelled(e)) {
           setBranchLoadWarning("已取消获取，当前显示本地缓存")
         } else {
@@ -99,7 +104,9 @@ export function RemotesPage({
         }
       }
     } finally {
-      if (request === branchRequestRef.current) {
+      if (aliveRef.current && request === branchRequestRef.current) {
+        branchCancelTokenRef.current = null
+        branchCancellingRef.current = false
         setBranchProgress(null)
         setBranchCancelling(false)
         setBranchCancelToken(null)
@@ -107,14 +114,15 @@ export function RemotesPage({
     }
     try {
       const branches = await getRemoteBranches(bookmarkName, remote)
-      if (request === branchRequestRef.current) setRemoteBranches(branches)
+      if (aliveRef.current && request === branchRequestRef.current) setRemoteBranches(branches)
     } finally {
-      if (request === branchRequestRef.current) setBranchLoading(false)
+      if (aliveRef.current && request === branchRequestRef.current) setBranchLoading(false)
     }
   }
 
   // 取消获取远端分支：协作式取消，取消后仍回退展示本地缓存分支
   function handleCancelFetch() {
+    branchCancellingRef.current = true
     branchCancelToken?.cancel()
     setBranchCancelling(true)
     setBranchProgress("取消中…")
@@ -156,6 +164,11 @@ export function RemotesPage({
 
   useEffect(() => {
     loadAll()
+    return () => {
+      aliveRef.current = false
+      branchRequestRef.current++
+      branchCancelTokenRef.current?.cancel()
+    }
   }, [])
 
   async function handleRemoteChanged(remote: string) {
@@ -427,7 +440,7 @@ export function RemotesPage({
               title="跟踪远端"
               value={upstreamRemote}
               onChanged={handleRemoteChanged}
-              disabled={branchLoading}
+              disabled={busy || loading || branchLoading}
             >
               {remotes.map((r) => (
                 <Text key={r.remote} tag={r.remote}>
@@ -440,7 +453,7 @@ export function RemotesPage({
                 title="远端分支"
                 value={upstreamMerge}
                 onChanged={setUpstreamMerge}
-                disabled={branchLoading}
+                disabled={busy || loading || branchLoading}
               >
                 {branchOptions.map((branch) => (
                   <Text key={branch} tag={branch}>

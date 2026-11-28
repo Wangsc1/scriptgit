@@ -200,7 +200,10 @@ export function useRepoPendingActions({
         await beginOpBusy("正在还原改动", action.filepath)
         try {
           if (action.restorePlan) {
-            await restoreWorktreeScope(bookmarkName, action.restorePlan)
+            const summary = await restoreWorktreeScope(bookmarkName, action.restorePlan)
+            if (typeof summary === "string" && (summary.includes("已保留") || summary.includes("未删除"))) {
+              showToast(summary, "warning", 4)
+            }
           } else for (const filepath of action.filepaths ?? [action.filepath]) await restoreFile(bookmarkName, filepath)
         } finally {
           await reloadRepo()

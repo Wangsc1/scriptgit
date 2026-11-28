@@ -16,15 +16,15 @@ assert.ok(BrandIcon||/function BrandIcon/.test(source))
 const icon=(props)=>{ // evaluate the component source directly when not exported
   const m=source.match(/function BrandIcon[\s\S]*?\n}\n/)[0]
   const ts=require('typescript');const js=ts.transpileModule(m+'\nmodule.exports=BrandIcon',{compilerOptions:{jsx:ts.JsxEmit.React,jsxFactory:'__jsx',module:ts.ModuleKind.CommonJS}}).outputText
-  const mm={exports:{}};new Function('module','exports','__jsx','Image','COLOR_ACCENT','BRAND_ICON_PATH','FileManager',js)(mm,mm.exports,global.__jsx,ui.Image||'Image','systemBlue','/scripts/scriptgit/icon-white.png',global.FileManager)
+  const mm={exports:{}};new Function('module','exports','__jsx','Image','COLOR_ACCENT','COLOR_LABEL','BRAND_ICON_PATH','FileManager',js)(mm,mm.exports,global.__jsx,ui.Image||'Image','systemBlue','label','/scripts/scriptgit/icon-white.png',global.FileManager)
   return mm.exports(props)
 }
 iconExists=true
 let node=icon({size:18});assert.equal(node.type,'Image')
-assert.equal(node.props.filePath,'/scripts/scriptgit/icon-white.png');assert.equal(node.props.foregroundStyle,'black');assert.equal(node.props.renderingMode,'template')
+assert.equal(node.props.filePath,'/scripts/scriptgit/icon-white.png');assert.equal(node.props.foregroundStyle,'label');assert.equal(node.props.renderingMode,'template')
 assert.deepEqual(node.props.frame,{width:18,height:18});assert.equal(node.props.background,undefined);assert.equal(node.props.clipShape,undefined);assert.equal(node.props.cornerRadius,undefined)
 assert.equal(node.props.widgetAccentedRenderingMode,'fullColor')
-node=icon({size:12,tinted:true});assert.equal(node.props.widgetAccentedRenderingMode,'accented');assert.equal(node.props.foregroundStyle,'black')
+node=icon({size:12,tinted:true});assert.equal(node.props.widgetAccentedRenderingMode,'accented');assert.equal(node.props.foregroundStyle,undefined)
 iconExists=false
 node=icon({size:18});assert.equal(node.props.systemName,'point.topleft.down.to.point.bottomright.curvepath');assert.equal(node.props.filePath,undefined)
 // the packaged file is a transparent-background mark, not a square tile

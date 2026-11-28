@@ -291,7 +291,7 @@ async function testReportFields(): Promise<void> {
   handle.finish(7, true)
 
   const report = buildPerformanceReport()
-  assert(report.includes("# GitGit 性能诊断"), "报告标题")
+  assert(report.includes("# scriptgit 性能诊断"), "报告标题")
   assert(report.includes("内部阶段"), "保留原有嵌套阶段说明")
   assert(report.includes("扫描记录：1 / 30"), "报告统计扫描记录数")
   assert(report.includes("## 扫描明细"), "报告包含扫描明细")

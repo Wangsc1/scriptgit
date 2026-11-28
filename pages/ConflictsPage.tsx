@@ -19,6 +19,7 @@ import {
   NavigationLink,
   useState,
   useEffect,
+  useRef,
 } from "scripting"
 import { DiffPage } from "./DiffPage"
 import type { ConflictFile, MergeConflictState } from "../types/git"
@@ -60,21 +61,32 @@ export function ConflictsPage({
   const [pendingAbort, setPendingAbort] = useState(false)
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
 
-  async function loadState() {
-    setLoading(true)
-    try {
-      const next = await getMergeConflictState(bookmarkName)
-      setState(next)
-    } catch (e: any) {
-      showToast("加载失败：" + String(e?.message || e), "error")
-    } finally {
-      setLoading(false)
-    }
-  }
+  const aliveRef = useRef(true)
+  const loadSeqRef = useRef(0)
+  const skipFirstAppearRef = useRef(true)
 
   useEffect(() => {
     loadState()
+    return () => {
+      aliveRef.current = false
+      loadSeqRef.current++
+    }
   }, [])
+
+  async function loadState() {
+    const seq = ++loadSeqRef.current
+    setLoading(true)
+    try {
+      const next = await getMergeConflictState(bookmarkName)
+      if (aliveRef.current && seq === loadSeqRef.current) setState(next)
+    } catch (e: any) {
+      if (aliveRef.current && seq === loadSeqRef.current) {
+        showToast("加载失败：" + String(e?.message || e), "error")
+      }
+    } finally {
+      if (aliveRef.current && seq === loadSeqRef.current) setLoading(false)
+    }
+  }
 
   function notifyParent(reason: "updated" | "completed" = "updated") {
     try {
@@ -229,6 +241,10 @@ export function ConflictsPage({
           : undefined
       }
       onAppear={() => {
+        if (skipFirstAppearRef.current) {
+          skipFirstAppearRef.current = false
+          return
+        }
         loadState()
       }}
       alert={{

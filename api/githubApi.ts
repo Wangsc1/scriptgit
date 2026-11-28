@@ -32,7 +32,44 @@ import type {
 const API_BASE = "https://api.github.com"
 const GRAPHQL_URL = "https://api.github.com/graphql"
 const COMMIT_AVATAR_CACHE_LIMIT = 500
+const MAX_AUTO_PAGINATION_PAGES = 50
 const commitAvatarCache = new Map<string, string>()
+let cachedTokenSnapshot: string | null | undefined = undefined
+
+function syncTokenBoundCaches(): void {
+  const current = getToken() || null
+  if (cachedTokenSnapshot !== undefined && cachedTokenSnapshot !== current) {
+    commitAvatarCache.clear()
+    commitCheckCache.clear()
+  }
+  cachedTokenSnapshot = current
+}
+
+export function clearGitHubApiCaches(): void {
+  commitAvatarCache.clear()
+  commitCheckCache.clear()
+}
+
+function readRedirectLocation(res: any): string | null {
+  const headers = res?.headers
+  if (!headers) return null
+  if (typeof headers.get === "function") {
+    const loc = headers.get("location") || headers.get("Location")
+    return typeof loc === "string" && loc.trim() ? loc.trim() : null
+  }
+  if (typeof headers.forEach === "function") {
+    let found: string | null = null
+    headers.forEach((value: string, key: string) => {
+      if (String(key).toLowerCase() === "location" && value) found = String(value).trim()
+    })
+    return found
+  }
+  if (typeof headers === "object") {
+    const loc = (headers as any).location || (headers as any).Location
+    return typeof loc === "string" && loc.trim() ? loc.trim() : null
+  }
+  return null
+}
 
 /** 创建仓库时的表单字段（对齐 GitHub 新建仓库页） */
 export interface CreateRepoInput {
@@ -197,6 +234,7 @@ export async function getCommitAvatarUrls(
   fullName: string,
   oids: string[]
 ): Promise<GitHubCommitAvatarMap> {
+  syncTokenBoundCaches()
   const encoded = encodeRepo(fullName)
   const [owner, name] = encoded.split("/").map(decodeURIComponent)
   const uniqueOids = Array.from(
@@ -270,6 +308,7 @@ export async function getCommitCheckStatuses(
   fullName: string,
   oids: string[]
 ): Promise<CommitCheckStatusMap> {
+  syncTokenBoundCaches()
   const encoded = encodeRepo(fullName)
   const [owner, name] = encoded.split("/").map(decodeURIComponent)
   const uniqueOids = Array.from(
@@ -336,12 +375,15 @@ export async function getCommitCheckStatuses(
           state = null
       }
       if (state) {
-        setLruEntry(
-          commitCheckCache,
-          commitCheckCacheKey(fullName, oid),
-          state,
-          COMMIT_CHECK_CACHE_LIMIT
-        )
+        // 仅缓存终态（success/failure），避免运行中的 pending/queued 在本次会话永久卡住
+        if (state === "success" || state === "failure") {
+          setLruEntry(
+            commitCheckCache,
+            commitCheckCacheKey(fullName, oid),
+            state,
+            COMMIT_CHECK_CACHE_LIMIT
+          )
+        }
         result[oid] = state
       }
     })
@@ -446,6 +488,9 @@ export async function checkTokenValidity(): Promise<TokenCheckResult> {
       } catch (_e) {
         // 响应非 JSON 时保留默认文案
       }
+      if (res.status === 403 && /rate.?limit|secondary rate|abuse/i.test(msg)) {
+        return { status: "error", message: "GitHub API 限流，暂时无法校验：" + msg }
+      }
       return { status: "invalid", message: msg }
     }
     if (!res.ok) {
@@ -509,7 +554,7 @@ export async function listIssueComments(
 ): Promise<GitHubComment[]> {
   const comments: GitHubComment[] = []
   let page = 1
-  while (true) {
+  while (page <= MAX_AUTO_PAGINATION_PAGES) {
     const data = await ghFetch(
       `/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}/comments?per_page=100&page=${page}`
     )
@@ -518,6 +563,7 @@ export async function listIssueComments(
     if (batch.length < 100) return comments
     page += 1
   }
+  return comments
 }
 
 export async function createIssue(
@@ -639,7 +685,7 @@ export async function listWorkflowJobs(
   runId: number
 ): Promise<ActionJob[]> {
   const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/actions/runs/${Math.floor(runId)}/jobs`
+    `/repos/${encodeRepo(fullName)}/actions/runs/${Math.floor(runId)}/jobs?per_page=100`
   )
   return Array.isArray(data.jobs) ? data.jobs.map(mapJob) : []
 }
@@ -649,11 +695,12 @@ export async function getJobLog(
   fullName: string,
   jobId: number
 ): Promise<ActionJobLog> {
-  // 日志端点返回 text/plain 且可能 302 重定向到下载链接
+  // 日志端点返回 302 重定向到外部存储 SAS 链接；先手动拦截重定向，避免把 Bearer Token 发往跨域存储
   const token = getToken()
   if (!token) throw new Error("未配置 GitHub Token")
   const url = `${API_BASE}/repos/${encodeRepo(fullName)}/actions/jobs/${Math.floor(jobId)}/logs`
   const res = await fetch(url, {
+    redirect: "manual",
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
@@ -662,8 +709,23 @@ export async function getJobLog(
     timeout: 20,
     debugLabel: "scriptgit GitHub Actions log",
   })
+  if (res.status >= 300 && res.status < 400) {
+    const location = readRedirectLocation(res)
+    if (!location || !/^https:\/\//i.test(location)) {
+      throw new Error("日志重定向地址无效")
+    }
+    const redirected = await fetch(location, {
+      timeout: 30,
+      debugLabel: "scriptgit GitHub Actions log content",
+    })
+    if (!redirected.ok) {
+      if (redirected.status === 410) throw new Error("日志已过期或已被删除")
+      throw new Error(`获取日志失败：HTTP ${redirected.status}`)
+    }
+    return await redirected.text()
+  }
   if (!res.ok) {
-  if (res.status === 410) throw new Error("日志已过期或已被删除")
+    if (res.status === 410) throw new Error("日志已过期或已被删除")
     throw new Error(`获取日志失败：HTTP ${res.status}`)
   }
   return await res.text()
@@ -756,7 +818,7 @@ export async function listArtifacts(
   runId: number
 ): Promise<ActionArtifact[]> {
   const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/actions/runs/${Math.floor(runId)}/artifacts`
+    `/repos/${encodeRepo(fullName)}/actions/runs/${Math.floor(runId)}/artifacts?per_page=100`
   )
   return Array.isArray(data.artifacts) ? data.artifacts.map(mapArtifact) : []
 }
@@ -772,7 +834,7 @@ export async function countRunArtifacts(
   return Math.max(0, Number(data?.total_count || 0))
 }
 
-/** 获取工件下载 URL 和请求头（用于 BackgroundURLSession 下载） */
+/** 获取工件下载 URL 和请求头（兼容接口） */
 export function getArtifactDownloadInfo(
   fullName: string,
   artifactId: number
@@ -787,6 +849,37 @@ export function getArtifactDownloadInfo(
       "X-GitHub-Api-Version": "2022-11-28",
     },
   }
+}
+
+/** 先向 api.github.com 解析工件 302 签名链接，使跨域下载无需携带 Authorization 头 */
+export async function resolveArtifactDownload(
+  fullName: string,
+  artifactId: number
+): Promise<{ url: string; headers: Record<string, string> }> {
+  const info = getArtifactDownloadInfo(fullName, artifactId)
+  const res = await fetch(info.url, {
+    redirect: "manual",
+    headers: info.headers,
+    timeout: 20,
+    debugLabel: "scriptgit GitHub artifact redirect",
+  })
+  if (res.status >= 300 && res.status < 400) {
+    const location = readRedirectLocation(res)
+    if (!location || !/^https:\/\//i.test(location)) {
+      throw new Error("工件下载重定向地址无效")
+    }
+    return { url: location, headers: {} }
+  }
+  if (res.status === 410) {
+    throw new Error("工件已过期或已被删除")
+  }
+  if (!res.ok) {
+    throw new Error(`获取工件下载链接失败：HTTP ${res.status}`)
+  }
+  // 若运行时已自动完成同源或测试模拟响应，检查最终 URL；跨域不继续转发 Authorization
+  const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : info.url
+  const sameApiOrigin = /^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl)
+  return { url: finalUrl, headers: sameApiOrigin ? info.headers : {} }
 }
 
 /** 删除工作流运行 */
@@ -856,7 +949,7 @@ async function enrichLastModified(fullName: string, branch: string, entries: Git
       .join("\n")
     const query = `query($owner: String!, $name: String!, $qualifiedRef: String!) {
   repository(owner: $owner, name: $name) {
-    ref(qualifiedRef: $qualifiedRef) {
+    ref(qualifiedName: $qualifiedRef) {
       target {
         ... on Commit {
 ${fields}
@@ -870,6 +963,9 @@ ${fields}
         method: "POST",
         body: { query, variables: { owner, name, qualifiedRef: `refs/heads/${branch}` } },
       })
+      if (Array.isArray(data?.errors) && data.errors.length > 0 && !data?.data?.repository) {
+        continue
+      }
       const target = data?.data?.repository?.ref?.target
       batch.forEach((entry, idx) => {
         const nodes = target?.[`f${idx}`]?.nodes
@@ -892,12 +988,13 @@ function contentPath(path: string): string {
 
 export async function listRepoBranches(fullName: string): Promise<string[]> {
   const branches: string[] = []
-  for (let page = 1; ; page++) {
+  for (let page = 1; page <= MAX_AUTO_PAGINATION_PAGES; page++) {
     const data = await ghFetch(`/repos/${encodeRepo(fullName)}/branches?per_page=100&page=${page}`)
     if (!Array.isArray(data)) throw new Error("分支响应格式无效")
     branches.push(...data.map((item: any) => String(item.name)))
     if (data.length < 100) return branches
   }
+  return branches
 }
 
 async function readContents(fullName: string, branch: string, path: string): Promise<any> {
@@ -962,7 +1059,7 @@ export async function listOwnedRepos(username: string): Promise<GitHubRepo[]> {
   const current = authenticated ? await getCurrentUser() : null
   const owned = new Map<string, GitHubRepo>()
   async function collect(base: string) {
-    for (let page = 1; ; page++) {
+    for (let page = 1; page <= MAX_AUTO_PAGINATION_PAGES; page++) {
       const data = await ghFetch(`${base}&per_page=100&page=${page}`, { requireToken: authenticated })
       if (!Array.isArray(data)) throw new Error("仓库列表响应格式无效")
       for (const item of data) {

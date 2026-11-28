@@ -97,7 +97,7 @@ async function main(){
   assert.deepEqual(copied,['https://raw.githubusercontent.com/o/r/refs/heads/master/dir/a%20%23.txt'])
   assert.ok(e.toasts.at(-1)[0].includes('不含未推送修改'));assert.equal(e.toasts.at(-1)[1],'success')
   e.data.branchInfo.current='feature/a';e.data.githubFullName='new/repo'
-  await e.find('RepoDetailTabContent').props.onCopyFileLink('file.txt');assert.equal(copied.at(-1),'https://raw.githubusercontent.com/new/repo/refs/heads/feature%2Fa/file.txt')
+  await e.find('RepoDetailTabContent').props.onCopyFileLink('file.txt');assert.equal(copied.at(-1),'https://raw.githubusercontent.com/new/repo/refs/heads/feature/a/file.txt')
   for(const mode of ['no remote','detached','clipboard']){
    e.data.githubFullName=mode==='no remote'?null:'o/r';e.data.branchInfo.current=mode==='detached'?null:'main';fail=mode==='clipboard'
    await e.find('RepoDetailTabContent').props.onCopyFileLink('file.txt');assert.equal(copied.length,2);assert.equal(e.toasts.at(-1)[1],'error')

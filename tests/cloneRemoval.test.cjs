@@ -82,9 +82,11 @@ await t('same/parent/child workdir referenced by another record blocks deletion'
   await assert.rejects(S.removeClonedRepositoryInternal(S.identityOf(r)),/共享或嵌套/);assert.ok(fs.existsSync(r.workdir+'/dirty.txt'));assert.deepEqual(removed,[])
  }
 })
-await t('shared external bookmark refuses even sibling repositories',async()=>{
- const a=mk(ext,'shared-a',{accessBookmarkName:'bm',workdirRelative:'git/shared-a'});mk(ext,'shared-b',{accessBookmarkName:'bm',workdirRelative:'git/shared-b'})
- await assert.rejects(S.removeClonedRepositoryInternal(S.identityOf(a)),/书签被其他仓库共享/);assert.ok(fs.existsSync(a.workdir+'/dirty.txt'));assert.deepEqual(removed,[])
+await t('shared external parent bookmark allows isolated sibling clones while refusing unisolated bookmark sharing',async()=>{
+ const a=mk(ext,'shared-a',{accessBookmarkName:'bm',workdirRelative:'git/shared-a'});const b=mk(ext,'shared-b',{accessBookmarkName:'bm',workdirRelative:'git/shared-b'})
+ assert.equal(await S.removeClonedRepositoryInternal(S.identityOf(a)),'deleted');assert.ok(!fs.existsSync(a.workdir));assert.ok(fs.existsSync(b.workdir+'/dirty.txt'));assert.deepEqual(removed,['id-shared-a'])
+ repos=[];const c=mk(ext,'shared-c',{accessBookmarkName:'bm',workdirRelative:'git/shared-c'});repos.push({name:'root-share',bookmarkName:'id-root',workdir:ext,accessBookmarkName:'bm',source:'local',createdAt:1})
+ await assert.rejects(S.removeClonedRepositoryInternal(S.identityOf(c)),/书签被其他仓库共享/);assert.ok(fs.existsSync(c.workdir+'/dirty.txt'))
 })
 await t('sibling local records not sharing a bookmark remain safe to remove',async()=>{
  const a=mk(docs,'sibling-a'),b=mk(docs,'sibling-b');await S.removeClonedRepositoryInternal(S.identityOf(a));assert.ok(fs.existsSync(b.workdir+'/dirty.txt'))

@@ -8,6 +8,7 @@ import {
   Text,
   VStack,
   Widget,
+  ZStack,
 } from "scripting"
 import {
   COLOR_ACCENT,
@@ -28,7 +29,7 @@ import {
 
 const BRAND_ICON_PATH = Path.join(Script.directory, "icon-white.png")
 
-/** 品牌图标：与 App 一致的 GitHub 猫图（透明底，无方形背景，黑色）；文件缺失时退回原系统符号。 */
+/** 品牌图标：与 App 一致的 GitHub 猫图（透明底，无方形背景，随日夜语义色切换）；文件缺失时退回原系统符号。 */
 function BrandIcon({ size, tinted = false }: { size: number; tinted?: boolean }) {
   const fallbackFont = Math.round(size * 0.8)
   if (!FileManager.existsSync(BRAND_ICON_PATH)) {
@@ -41,7 +42,7 @@ function BrandIcon({ size, tinted = false }: { size: number; tinted?: boolean })
       scaleToFit
       frame={{ width: size, height: size }}
       widgetAccentedRenderingMode={tinted ? "accented" : "fullColor"}
-      foregroundStyle="black"
+      foregroundStyle={tinted ? undefined : COLOR_LABEL}
       renderingMode="template"
     />
   )
@@ -340,13 +341,15 @@ function AccessoryWidget({ summary }: { summary: WidgetSummary }) {
   // 圆形：背景 + 未提交主指标
   if (family === "accessoryCircular") {
     return (
-      <VStack alignment="center" spacing={0}>
+      <ZStack alignment="center">
         <AccessoryWidgetBackground />
-        <BrandIcon size={12} tinted />
-        <Text font={18} fontWeight="semibold">
-          {String(summary.uncommitted)}
-        </Text>
-      </VStack>
+        <VStack alignment="center" spacing={0}>
+          <BrandIcon size={12} tinted />
+          <Text font={18} fontWeight="semibold">
+            {String(summary.uncommitted)}
+          </Text>
+        </VStack>
+      </ZStack>
     )
   }
 

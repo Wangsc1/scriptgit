@@ -1,9 +1,11 @@
 import { createHttpTransport } from "../gitCore"
 import { requireAuth } from "../authStore"
 import {
+  findCaseInsensitiveBranchCollision,
   planDeleteBranch,
   planDeleteRemoteBranch,
   planRenameBranch,
+  validateBranchName,
 } from "../../utils/branch"
 import {
   checkRemoteCancelled,
@@ -13,6 +15,7 @@ import {
 } from "../../utils/remoteProgress"
 import type { RenameBranchResult } from "../../types/git"
 import {
+  assertNoMergeState,
   assertWorktreeCleanForCheckout,
   checkoutWithEmptyDirCleanup,
   forceCheckoutRef,
@@ -84,16 +87,36 @@ export async function createBranchInternal(
   name: string,
   checkout = true
 ): Promise<void> {
+  const validName = typeof validateBranchName === "function" ? validateBranchName(name) : name.trim()
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
+  if (typeof assertNoMergeState === "function") {
+    await assertNoMergeState(gitdir)
+  }
   if (!(await hasAnyCommit(git, fs, dir, gitdir))) {
-    await writeUnbornHead(fs, name)
+    await writeUnbornHead(fs, validName)
     return
+  }
+  let locals: string[] = []
+  try {
+    locals = await git.listBranches({ fs, dir, gitdir })
+  } catch (_e) {
+    locals = []
+  }
+  if (typeof findCaseInsensitiveBranchCollision === "function") {
+    const collision = findCaseInsensitiveBranchCollision(locals, validName)
+    if (collision) {
+      throw new Error(
+        collision === validName
+          ? `分支「${validName}」已存在`
+          : `已存在仅大小写不同的分支「${collision}」`
+      )
+    }
   }
   if (checkout) {
     await assertWorktreeCleanForCheckout(git, fs, dir, gitdir)
   }
-  await git.branch({ fs, dir, gitdir, ref: name, checkout: false })
-  if (checkout) await forceCheckoutRef(git, fs, dir, gitdir, name)
+  await git.branch({ fs, dir, gitdir, ref: validName, checkout: false })
+  if (checkout) await forceCheckoutRef(git, fs, dir, gitdir, validName)
 }
 
 export async function checkoutBranchInternal(
@@ -101,6 +124,9 @@ export async function checkoutBranchInternal(
   ref: string
 ): Promise<void> {
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
+  if (typeof assertNoMergeState === "function") {
+    await assertNoMergeState(gitdir)
+  }
   if (!(await hasAnyCommit(git, fs, dir, gitdir))) {
     await writeUnbornHead(fs, ref)
     return
@@ -248,6 +274,9 @@ export async function renameBranchInternal(
   options?: RemoteOpOptions
 ): Promise<RenameBranchResult> {
   const { git, fs, dir, gitdir } = await getCtx(bookmarkName)
+  if (typeof assertNoMergeState === "function") {
+    await assertNoMergeState(gitdir)
+  }
   let locals: string[] = []
   try {
     locals = await git.listBranches({ fs, dir, gitdir })
@@ -262,6 +291,7 @@ export async function renameBranchInternal(
   }
   const planned = planRenameBranch(locals, current, from, to)
   let oldRemote: string | null = null
+  let oldMerge: string | null = null
   try {
     oldRemote =
       ((await git.getConfig({
@@ -273,6 +303,23 @@ export async function renameBranchInternal(
   } catch (_e) {
     oldRemote = null
   }
+  try {
+    oldMerge =
+      ((await git.getConfig({
+        fs,
+        dir,
+        gitdir,
+        path: `branch.${planned.from}.merge`,
+      })) as string | undefined) ?? null
+  } catch (_e) {
+    oldMerge = null
+  }
+  const trimmedRemote = oldRemote?.trim() || null
+  oldRemote = trimmedRemote && trimmedRemote !== "." ? trimmedRemote : null
+  const oldRemoteBranch =
+    oldMerge && oldMerge.trim().startsWith("refs/heads/")
+      ? oldMerge.trim().slice("refs/heads/".length).trim() || planned.from
+      : planned.from
   await git.renameBranch({
     fs,
     dir,
@@ -334,13 +381,15 @@ export async function renameBranchInternal(
         `refs/heads/${planned.to}`
       )
       result.pushedNewBranch = true
-      await deleteRemoteBranchInternal(
-        bookmarkName,
-        oldRemote,
-        planned.from,
-        options
-      )
-      result.deletedOldRemoteBranch = true
+      if (oldRemoteBranch && oldRemoteBranch !== planned.to) {
+        await deleteRemoteBranchInternal(
+          bookmarkName,
+          oldRemote,
+          oldRemoteBranch,
+          options
+        )
+        result.deletedOldRemoteBranch = true
+      }
     } catch (error: any) {
       result.remoteError = String(error?.message || error)
     }

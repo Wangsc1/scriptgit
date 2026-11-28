@@ -69,8 +69,8 @@ export function getVerifiedUser(): VerifiedGithubUser | null {
   return readGithubUser()
 }
 
-/** 保存 Token 验证成功的 GitHub 用户，供设置页重进时恢复验证状态 */
-export function saveVerifiedUser(user: VerifiedGithubUser): void {
+/** 保存 Token 验证成功的 GitHub 用户（传 null 清除），供设置页重进时恢复验证状态 */
+export function saveVerifiedUser(user: VerifiedGithubUser | null): void {
   writeGithubUser(user)
 }
 

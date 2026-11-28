@@ -12,6 +12,7 @@ import {
   Button,
   Image,
   useState,
+  useEffect,
   useColorScheme,
   type Color,
   type ShapeStyle,
@@ -289,8 +290,11 @@ export function DiffViewer({
   onOpenImage?: (dataUrl: string) => void
 }) {
   const colors = useDiffColors(appearance, nativeAppearance)
-  // 用 lines state 实现展开：点击 skip 时将其 hiddenLines 插入并移除 skip
+  // 用 lines state 实现展开：点击 skip 时将其 hiddenLines 插入并移除 skip；diff 更新时同步重置
   const [lines, setLines] = useState(diff.lines)
+  useEffect(() => {
+    setLines(diff.lines)
+  }, [diff])
 
   if (diff.binary) {
     const preview = diff.binaryPreview

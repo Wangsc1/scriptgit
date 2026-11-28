@@ -1,5 +1,5 @@
 /** 官方 Editor + EditorController；全屏弹层不提供下拉/返回手势，退出统一确认。 */
-import { Button, Editor, HStack, NavigationStack, Text, TextField, VStack, useEffect, useMemo, useRef, useState } from "scripting"
+import { Button, Editor, HStack, NavigationStack, Script, Text, TextField, VStack, useEffect, useMemo, useRef, useState } from "scripting"
 import { saveRepoTextFile } from "../api/githubApi"
 import { GitHubFileSession, type RemoteTextFile } from "../services/githubFileSession"
 
@@ -38,6 +38,7 @@ export function GitHubFileEditor({ fullName, branch, file, onClose }: {
     try {
       const text = controller.content
       await session.save(text, message, (input) => saveRepoTextFile(fullName, input))
+      setMessage("")
       setStatus("已提交到 GitHub。" + (session.isDirty(controller.content) ? "仍有新的未保存修改。" : ""))
     } catch (e: any) {
       setStatus(String(e?.message || e) + "（草稿未清除）")
@@ -57,7 +58,7 @@ export function GitHubFileEditor({ fullName, branch, file, onClose }: {
         <Text font="caption">直接提交到所选远端分支，不会同步本地工作区。</Text>
       </>}
       {status ? <Text font="caption" foregroundStyle={status.startsWith("已提交") ? "green" : "red"}>{status}</Text> : null}
-      {file.text !== null ? <Editor controller={controller} scriptName="scriptgit" showAccessoryView /> : null}
+      {file.text !== null ? <Editor controller={controller} scriptName={(typeof Script !== "undefined" && (Script as any)?.name) || "scriptgit"} showAccessoryView /> : null}
     </VStack>
   </NavigationStack>
 }

@@ -6,7 +6,8 @@
 export type DirectoryIdentity = { path: string; dev: number; ino: number }
 export type EmptyDirectoryPlan = { rootDev: number; rootIno: number; directories: DirectoryIdentity[]; retained: string[] }
 export const EMPTY_DIRECTORY_PYTHON = `
-import os, json, stat
+import os, json, stat, unicodedata
+norm=lambda s: unicodedata.normalize('NFC', s)
 p=json.loads(json.loads(os.environ['SCRIPTING_QUERY_PARAMETERS'])['payload'])
 if not all(f in os.supports_dir_fd for f in (os.open,os.stat,os.rmdir,os.unlink)) or not hasattr(os,'O_NOFOLLOW') or os.listdir not in os.supports_fd:
     raise RuntimeError('安全非递归 rmdir/dir_fd/O_NOFOLLOW 不可用')
@@ -32,7 +33,7 @@ try:
         except:
             os.close(fd);raise
     eligible=[];retained=[];virtual=set()
-    files=set(p.get('files',[]))
+    files=set(norm(f) for f in p.get('files',[]))
     identities={d['path']:d for d in expected['directories']} if expected else {}
     for path in sorted(set(p['paths']),key=lambda x:(-x.count('/'),x)):
         fd=None;child=None
@@ -51,7 +52,7 @@ try:
             if (actual.st_dev,actual.st_ino)!=(st.st_dev,st.st_ino):raise RuntimeError('目录并发变化')
             names=os.listdir(child)
             if p['mode']!='delete':
-                empty=all(path+'/'+n in virtual or (path+'/'+n in files and stat.S_ISREG(os.stat(n,dir_fd=child,follow_symlinks=False).st_mode)) for n in names)
+                empty=all(norm(path+'/'+n) in virtual or (norm(path+'/'+n) in files and stat.S_ISREG(os.stat(n,dir_fd=child,follow_symlinks=False).st_mode)) for n in names)
             else:empty=not names
             if not empty:
                 if p['mode']=='verify':raise RuntimeError('目录已非空，请重新确认')
@@ -59,7 +60,7 @@ try:
             if p['mode']=='delete':
                 # Atomic kernel nonrecursive removal: concurrent new contents => ENOTEMPTY.
                 os.rmdir(name,dir_fd=fd)
-            virtual.add(path)
+            virtual.add(norm(path))
             eligible.append({'path':path,'dev':st.st_dev,'ino':st.st_ino})
         except FileNotFoundError:
             if p['mode'] in ('delete','unlink'):continue

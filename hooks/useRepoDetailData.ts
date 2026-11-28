@@ -332,7 +332,7 @@ export function useRepoDetailData({
       setLoading(true)
       try {
         await loadTrackedFiles()
-        await getRepoListStatus(bookmarkName, changes.length, { source: "详情文件返回摘要", reuseWorktreeEntries: true })
+        await getRepoListStatus(bookmarkName, undefined, { source: "详情文件返回摘要", reuseWorktreeEntries: true })
       } catch (e: any) {
         showToast("加载失败：" + String(e?.message || e), "error")
       } finally {
@@ -363,26 +363,30 @@ export function useRepoDetailData({
     }
   }
 
+  const searchBusySeq = useRef(0)
+
   async function handleHistorySearch(query: string) {
+    const seq = ++searchBusySeq.current
     setHistorySearchBusy(true)
     try {
       await loadLog(true, query)
     } catch (e: any) {
       showToast("搜索失败：" + String(e?.message || e), "error")
     } finally {
-      setHistorySearchBusy(false)
+      if (seq === searchBusySeq.current) setHistorySearchBusy(false)
     }
   }
 
   async function handleHistoryLoadMore() {
     if (!historyHasMore || historySearchBusy) return
+    const seq = ++searchBusySeq.current
     setHistorySearchBusy(true)
     try {
       await loadLog(false)
     } catch (e: any) {
       showToast("加载历史失败：" + String(e?.message || e), "error")
     } finally {
-      setHistorySearchBusy(false)
+      if (seq === searchBusySeq.current) setHistorySearchBusy(false)
     }
   }
 

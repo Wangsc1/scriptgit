@@ -21,6 +21,7 @@ import {
   type RemoteOpOptions,
 } from "../../utils/remoteProgress"
 import {
+  assertWorktreeSafeForMerge,
   ensureGitConfigAuthor,
   ensureWorktreeMaterialized,
   forceCheckoutRef,
@@ -34,6 +35,7 @@ import {
   assertNoMergeInProgress,
   clearMergeStateFile,
   listUnmergedPathsFromIndex,
+  stageMergeResultPaths,
   throwMergeConflictUserError,
   writeMergeStateFile,
 } from "./mergeConflictService"
@@ -78,10 +80,11 @@ async function filterUnmodifiedDeleteConflicts(
       continue
     }
     await git.remove({ fs, dir, gitdir, filepath: conflict.filepath }).catch(() => undefined)
-    if (await fs.exists(conflict.filepath)) {
-      const content = await fs.readFile(conflict.filepath)
+    const fullPath = dir.replace(/\/+$/, "") + "/" + conflict.filepath.replace(/^\/+/, "")
+    if (await fs.exists(fullPath)) {
+      const content = await fs.readFile(fullPath)
       const hashed = await git.hashBlob({ object: content })
-      if (hashed?.oid === base) await fs.unlink(conflict.filepath)
+      if (hashed?.oid === base) await fs.unlink(fullPath)
       else await git.add({ fs, dir, gitdir, filepath: conflict.filepath })
     }
   }
@@ -107,6 +110,9 @@ async function runMergeWithConflictHandling(
     options.theirsLabel,
     options.oursLabel
   )
+  if (typeof assertWorktreeSafeForMerge === "function") {
+    await assertWorktreeSafeForMerge(git, fs, dir, gitdir, options.theirsRef)
+  }
   try {
     await runWithEmptyDirCleanup(fs, () =>
       git.merge({
@@ -145,27 +151,57 @@ async function runMergeWithConflictHandling(
       }))
     }
     if (conflicts.length === 0) {
+      await stageMergeResultPaths(
+        git,
+        fs,
+        dir,
+        gitdir,
+        options.oursOid,
+        options.theirsOid
+      )
+      const remainingUnmerged = await listUnmergedPathsFromIndex(
+        git,
+        fs,
+        dir,
+        gitdir
+      )
+      if (remainingUnmerged.length > 0) {
+        const remainingConflicts = remainingUnmerged.map((filepath) => ({
+          filepath,
+          kind: "bothModified" as const,
+        }))
+        await writeMergeStateFile(gitdir, {
+          oursOid: options.oursOid,
+          theirsOid: options.theirsOid,
+          oursLabel: options.oursLabel,
+          theirsLabel: options.theirsLabel,
+          message: mergeMessage,
+          conflicts: remainingConflicts,
+          startedAt: Date.now(),
+        })
+        throwMergeConflictUserError(remainingConflicts)
+      }
+      await git.commit({
+        fs,
+        dir,
+        gitdir,
+        message: mergeMessage,
+        author: options.author,
+        committer: options.author,
+        parent: [options.oursOid, options.theirsOid],
+      })
+    } else {
       await writeMergeStateFile(gitdir, {
         oursOid: options.oursOid,
         theirsOid: options.theirsOid,
         oursLabel: options.oursLabel,
         theirsLabel: options.theirsLabel,
         message: mergeMessage,
-        conflicts: [],
+        conflicts,
         startedAt: Date.now(),
       })
-      return
+      throwMergeConflictUserError(conflicts)
     }
-    await writeMergeStateFile(gitdir, {
-      oursOid: options.oursOid,
-      theirsOid: options.theirsOid,
-      oursLabel: options.oursLabel,
-      theirsLabel: options.theirsLabel,
-      message: mergeMessage,
-      conflicts,
-      startedAt: Date.now(),
-    })
-    throwMergeConflictUserError(conflicts)
   }
 
   await clearMergeStateFile(gitdir)
@@ -328,6 +364,9 @@ export async function pullInternal(
   } catch (_e) {
     try {
       const remoteOid = await git.resolveRef({ fs, dir, gitdir, ref: trackRef })
+      if (typeof assertWorktreeSafeForMerge === "function") {
+        await assertWorktreeSafeForMerge(git, fs, dir, gitdir, trackRef)
+      }
       await git.branch({
         fs,
         dir,

@@ -15,7 +15,7 @@ export type { AutoPullOptions, AutoPullOutcome } from "./git/autoPullService"
 import {
   applyStashInternal,
   dropStashInternal,
-  listStashes,
+  listStashes as listStashesInternal,
 } from "./git/stashService"
 import {
   compareCommitTrees,
@@ -600,10 +600,13 @@ export async function setOriginAndPush(
   )
 }
 
+export async function listStashes(bookmarkName: string) {
+  return runStatusRead(bookmarkName, () => listStashesInternal(bookmarkName))
+}
+
 /** 导出 repoId 辅助，供 clone 页预分配 gitdir */
 export {
   getRepoId,
-  listStashes,
   compareCommitTrees,
   getCommitDetail,
   compareWithUpstream,

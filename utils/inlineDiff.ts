@@ -398,6 +398,19 @@ export function attachInlineHighlights<
   return out
 }
 
+const MAX_INLINE_PAIR_CELLS = 2500
+
+function tokenSetSimilarity(ta: Set<string>, tb: Set<string>): number {
+  if (ta.size === 0 || tb.size === 0) return 0
+  let inter = 0
+  const [smaller, larger] = ta.size <= tb.size ? [ta, tb] : [tb, ta]
+  for (const t of smaller) {
+    if (larger.has(t)) inter++
+  }
+  const union = ta.size + tb.size - inter
+  return union === 0 ? 0 : inter / union
+}
+
 /** 贪心最高相似度配对：每轮选全局最高的 (del, add) 配对 */
 function greedySimilarityPair<
   T extends { content: string },
@@ -407,11 +420,39 @@ function greedySimilarityPair<
   lines: T[]
 ): [number, number][] {
   if (dels.length === 0 || adds.length === 0) return []
-  // 小规模：直接 O(m*n) 打分
+  // 超大块变更跳过 O(M*N) 配对，避免百万级分词阻塞主线程
+  if (dels.length * adds.length > MAX_INLINE_PAIR_CELLS) {
+    if (dels.length === adds.length && dels.length <= 200) {
+      const quickPairs: [number, number][] = []
+      for (let k = 0; k < dels.length; k++) {
+        const di = dels[k]
+        const ai = adds[k]
+        if (lineSimilarity(lines[di].content, lines[ai].content) > 0.1) {
+          quickPairs.push([di, ai])
+        }
+      }
+      return quickPairs
+    }
+    return []
+  }
+  const tokenCache = new Map<number, Set<string>>()
+  const getTokens = (idx: number): Set<string> => {
+    let cached = tokenCache.get(idx)
+    if (!cached) {
+      cached = new Set(tokenize(lines[idx].content))
+      tokenCache.set(idx, cached)
+    }
+    return cached
+  }
   const scores: { di: number; ai: number; score: number }[] = []
   for (const di of dels) {
+    const aText = lines[di].content
+    if (!aText) continue
+    const ta = getTokens(di)
     for (const ai of adds) {
-      const s = lineSimilarity(lines[di].content, lines[ai].content)
+      const bText = lines[ai].content
+      if (!bText) continue
+      const s = aText === bText ? 1 : tokenSetSimilarity(ta, getTokens(ai))
       if (s > 0.1) scores.push({ di, ai, score: s })
     }
   }

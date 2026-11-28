@@ -16,6 +16,7 @@ import {
   Text,
   VStack,
   useEffect,
+  useRef,
   useState,
   type ShapeStyle,
 } from "scripting"
@@ -26,7 +27,7 @@ import {
   getJobLog,
   getJobAnnotations,
   listArtifacts,
-  getArtifactDownloadInfo,
+  resolveArtifactDownload,
   rerunWorkflowRun,
   rerunFailedJobs,
 } from "../api/githubApi"
@@ -107,11 +108,21 @@ export function ActionRunDetailPage({
   const [logError, setLogError] = useState<string | null>(null)
   // 进入富文本日志查看器的 Job（名称用于标题、步骤列表与预选步骤）
   const [viewerJob, setViewerJob] = useState<{
+    id?: number
     name: string
     log: string
     steps?: ActionStep[]
     initialStepNumber?: number
   } | null>(null)
+  const aliveRef = useRef(true)
+  const logRequestRef = useRef(0)
+  const rerunTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => () => {
+    aliveRef.current = false
+    logRequestRef.current++
+    if (rerunTimerRef.current !== null) clearTimeout(rerunTimerRef.current)
+  }, [])
   // 工件列表
   const [artifacts, setArtifacts] = useState<ActionArtifact[]>([])
   // 注解列表（所有 Job 的注解合并）
@@ -189,33 +200,39 @@ export function ActionRunDetailPage({
       if (mode === "all") await rerunWorkflowRun(fullName, run.id)
       else await rerunFailedJobs(fullName, run.id)
       showToast("已发起" + label, "success")
-      setTimeout(() => load(), 2000)
+      if (rerunTimerRef.current !== null) clearTimeout(rerunTimerRef.current)
+      rerunTimerRef.current = setTimeout(() => {
+        if (aliveRef.current) void load()
+      }, 2000)
     } catch (e: any) {
-      showToast("重新运行失败：" + String(e?.message || e), "error")
+      if (aliveRef.current) showToast("重新运行失败：" + String(e?.message || e), "error")
     } finally {
-      setRerunning(false)
+      if (aliveRef.current) setRerunning(false)
     }
   }
 
   async function toggleJobLog(job: ActionJob) {
     // 再次点击同一 Job 则折叠
     if (expandedJobId === job.id) {
+      logRequestRef.current++
       setExpandedJobId(null)
       setLogText(null)
       setLogError(null)
+      setLogLoading(false)
       return
     }
+    const req = ++logRequestRef.current
     setExpandedJobId(job.id)
     setLogText(null)
     setLogError(null)
     setLogLoading(true)
     try {
       const text = await getJobLog(fullName, job.id)
-      setLogText(text)
+      if (aliveRef.current && req === logRequestRef.current) setLogText(text)
     } catch (e: any) {
-      setLogError(String(e?.message || e))
+      if (aliveRef.current && req === logRequestRef.current) setLogError(String(e?.message || e))
     } finally {
-      setLogLoading(false)
+      if (aliveRef.current && req === logRequestRef.current) setLogLoading(false)
     }
   }
 
@@ -224,6 +241,7 @@ export function ActionRunDetailPage({
     // 日志已在当前展开 Job 中加载过
     if (expandedJobId === job.id && logText) {
       setViewerJob({
+        id: job.id,
         name: job.name,
         log: logText,
         steps: job.steps,
@@ -232,25 +250,30 @@ export function ActionRunDetailPage({
       return
     }
     // 日志未加载：先展开 Job 并加载日志
+    const req = ++logRequestRef.current
     setExpandedJobId(job.id)
     setLogText(null)
     setLogError(null)
     setLogLoading(true)
     try {
       const text = await getJobLog(fullName, job.id)
+      if (!aliveRef.current || req !== logRequestRef.current) return
       setLogText(text)
       // 加载成功后直接打开查看器
       setViewerJob({
+        id: job.id,
         name: job.name,
         log: text,
         steps: job.steps,
         initialStepNumber: step.number,
       })
     } catch (e: any) {
-      setLogError(String(e?.message || e))
-      showToast("日志加载失败：" + String(e?.message || e), "error")
+      if (aliveRef.current && req === logRequestRef.current) {
+        setLogError(String(e?.message || e))
+        showToast("日志加载失败：" + String(e?.message || e), "error")
+      }
     } finally {
-      setLogLoading(false)
+      if (aliveRef.current && req === logRequestRef.current) setLogLoading(false)
     }
   }
 
@@ -260,10 +283,13 @@ export function ActionRunDetailPage({
     setDownloadProgress(0)
     setDownloadResult(null)
     const tmpDir = FileManager.temporaryDirectory
-    const safeName = artifact.name.replace(/[^A-Za-z0-9._-]/g, "_")
-    const filepath = `${tmpDir}/${safeName}.zip`
+    const cleanedName = artifact.name
+      .replace(/[^A-Za-z0-9._-]/g, "_")
+      .replace(/^\.+/, "")
+      .slice(0, 100) || "artifact"
+    const filepath = `${tmpDir}/${Math.floor(artifact.id)}-${cleanedName}.zip`
     try {
-      const { url, headers } = getArtifactDownloadInfo(fullName, artifact.id)
+      const { url, headers } = await resolveArtifactDownload(fullName, artifact.id)
       // 使用 BackgroundURLSession 下载，支持进度回调
       const task = BackgroundURLSession.startDownload({
         url,
@@ -343,7 +369,10 @@ export function ActionRunDetailPage({
         <Button
           title="在 GitHub 打开"
           systemImage="safari"
-          action={() => Safari.present(current.htmlUrl)}
+          disabled={!/^https?:\/\//i.test(current.htmlUrl)}
+          action={() => {
+            if (/^https?:\/\//i.test(current.htmlUrl)) Safari.present(current.htmlUrl)
+          }}
         />
       </Menu>
     )
@@ -362,7 +391,7 @@ export function ActionRunDetailPage({
         },
         content: viewerJob != null ? (
           <ActionLogViewer
-            key={viewerJob.name}
+            key={`${viewerJob.id ?? viewerJob.name}:${viewerJob.initialStepNumber ?? "all"}`}
             logText={viewerJob.log}
             jobName={viewerJob.name}
             steps={viewerJob.steps}

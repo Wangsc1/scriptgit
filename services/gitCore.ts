@@ -18,8 +18,29 @@ declare const fetch: any
 
 declare const Data: any
 
-const BUNDLE_PATH =
-  FileManager.scriptsDirectory + "/scriptgit/vendor/index.umd.min.js"
+function resolveBundlePath(scriptDirectory?: string): string {
+  const dynamicDir =
+    (typeof scriptDirectory === "string" && scriptDirectory.trim()) ||
+    (typeof (globalThis as any).Script?.directory === "string" &&
+      (globalThis as any).Script.directory.trim()) ||
+    ""
+  if (dynamicDir) {
+    return dynamicDir.replace(/\/+$/, "") + "/vendor/index.umd.min.js"
+  }
+  return FileManager.scriptsDirectory + "/scriptgit/vendor/index.umd.min.js"
+}
+
+/** 构造安全的工作区绝对路径，避免相对路径命中 gitdir 内部文件名（如 config/index/hooks/*）。 */
+export function resolveWorktreeFilePath(workdir: string, filepath: string): string {
+  const trimmedWorkdir = stripTrailingSlash(workdir)
+  const clean = String(filepath || "").replace(/^\.\/+/, "").replace(/^\/+/, "")
+  if (!clean || clean === ".") return trimmedWorkdir
+  const parts = clean.split("/")
+  if (parts.some((p) => !p || p === "." || p === ".." || /[\x00]/.test(p))) {
+    throw new Error("工作区文件路径无效: " + filepath)
+  }
+  return trimmedWorkdir + "/" + parts.join("/")
+}
 
 /** .git 内部文件名（必须精确匹配，禁止 startsWith 误伤工作区 index.ts/config.json） */
 const GIT_INTERNAL_FILES = new Set([
@@ -152,6 +173,12 @@ export function createFS(
       return filepath
     }
 
+    // 显式相对工作区前缀 ./ 始终落入工作区，绝不路由到 gitdir
+    if (filepath.startsWith("./")) {
+      const sub = filepath.slice(2).replace(/^\/+/, "")
+      return sub ? wd + "/" + sub : wd
+    }
+
     const cleanPath = filepath.startsWith(".git/")
       ? filepath.substring(5)
       : filepath
@@ -267,6 +294,28 @@ export function createFS(
     },
 
     async rmdir(filepath: string): Promise<void> {
+      const resolved = resolvePath(filepath)
+      if (typeof fileManager.readDirectory === "function") {
+        let entries: string[]
+        try {
+          entries = await fileManager.readDirectory(resolved)
+        } catch (e: any) {
+          if (isMissingError(e)) return
+          try {
+            if (!(await fileManager.exists(resolved))) return
+          } catch (existsError: any) {
+            if (isMissingError(existsError)) return
+          }
+          throw e
+        }
+        if (Array.isArray(entries) && entries.length > 0) {
+          const err: any = new Error(
+            `ENOTEMPTY: directory not empty, rmdir '${filepath}'`
+          )
+          err.code = "ENOTEMPTY"
+          throw err
+        }
+      }
       await removePathIfPresent(filepath)
     },
 
@@ -344,6 +393,38 @@ export function createFS(
     },
 
     async lstat(filepath: string): Promise<any> {
+      if (typeof fileManager.isLink !== "function") {
+        return this.stat(filepath)
+      }
+      const resolved = resolvePath(filepath)
+      let link = false
+      try {
+        link = await fileManager.isLink(resolved)
+      } catch (_e) {
+        link = false
+      }
+      if (link) {
+        let st: any = null
+        try {
+          st = await fileManager.stat(resolved)
+        } catch (_e) {
+          st = null
+        }
+        return {
+          type: "symlink",
+          mode: 0o120000,
+          size: st?.size || 0,
+          ino: 0,
+          dev: 0,
+          uid: 0,
+          gid: 0,
+          mtimeMs: st ? dateToMillis(st.modificationDate) : 0,
+          ctimeMs: st ? dateToMillis(st.creationDate) : 0,
+          isFile: () => false,
+          isDirectory: () => false,
+          isSymbolicLink: () => true,
+        }
+      }
       return this.stat(filepath)
     },
 
@@ -362,11 +443,12 @@ export function createFS(
 }
 
 /** 加载 isomorphic-git UMD bundle（eval 包装提取 module.exports） */
-async function loadGitBundle(): Promise<any> {
-  if (!(await FileManager.exists(BUNDLE_PATH))) {
-    throw new Error("isomorphic-git bundle 未找到: " + BUNDLE_PATH)
+async function loadGitBundle(scriptDirectory?: string): Promise<any> {
+  const bundlePath = resolveBundlePath(scriptDirectory)
+  if (!(await FileManager.exists(bundlePath))) {
+    throw new Error("isomorphic-git bundle 未找到: " + bundlePath)
   }
-  const bundleCode = await FileManager.readAsString(BUNDLE_PATH, "utf8")
+  const bundleCode = await FileManager.readAsString(bundlePath, "utf8")
   const wrappedCode =
     "(function() {\n" +
     "var self = typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : {});\n" +
@@ -468,39 +550,59 @@ export function createHttpTransport(
       const expected = Number(response.expectedContentLength)
       const total = Number.isFinite(expected) && expected > 0 ? expected : 0
 
-      // 响应体：流式读取以便增量上报已下载字节；失败回退整体读取
+      // 响应体：流式读取以便增量上报已下载字节；仅在宿主不支持 dataStream 时回退整体读取
+      const isCancelledError = (err: any) =>
+        Boolean(
+          err &&
+            typeof err === "object" &&
+            (err.code === "RemoteOperationCancelled" ||
+              err.name === "RemoteOperationCancelled")
+        )
       let result: any
-      try {
-        const chunks: Uint8Array[] = []
+      if (response.dataStream != null) {
         let loaded = 0
-        let lastReport = 0
-        for await (const chunk of response.dataStream) {
-          const uint8Data = chunk.toUint8Array()
-          const mutableCopy = new Uint8Array(uint8Data.length)
-          mutableCopy.set(uint8Data)
-          chunks.push(mutableCopy)
-          loaded += mutableCopy.length
-          // 节流：每累计 256KB 上报一次，避免过于频繁刷新 UI
-          if (loaded - lastReport >= 262144) {
-            lastReport = loaded
-            await reportHttpProgress(onProgress, responsePhase, loaded, total)
-          }
-        }
-        const merged = new Uint8Array(loaded)
-        let offset = 0
-        for (const chunk of chunks) {
-          merged.set(chunk, offset)
-          offset += chunk.length
-        }
-        result = Buffer.from(merged)
-      } catch (e1) {
+        let streamEntered = false
         try {
+          const chunks: Uint8Array[] = []
+          let lastReport = 0
+          for await (const chunk of response.dataStream) {
+            streamEntered = true
+            const uint8Data = chunk.toUint8Array()
+            const mutableCopy = new Uint8Array(uint8Data.length)
+            mutableCopy.set(uint8Data)
+            chunks.push(mutableCopy)
+            loaded += mutableCopy.length
+            // 节流：每累计 256KB 上报一次，避免过于频繁刷新 UI
+            if (loaded - lastReport >= 262144) {
+              lastReport = loaded
+              await reportHttpProgress(onProgress, responsePhase, loaded, total)
+            }
+          }
+          const merged = new Uint8Array(loaded)
+          let offset = 0
+          for (const chunk of chunks) {
+            merged.set(chunk, offset)
+            offset += chunk.length
+          }
+          result = Buffer.from(merged)
+        } catch (e1) {
+          // 取消异常或已进入流读取后的中断错误必须原样上抛，不能吞成 200 空包体
+          if (isCancelledError(e1) || streamEntered || loaded > 0) {
+            throw e1
+          }
+          if (typeof response.arrayBuffer !== "function") {
+            throw e1
+          }
           const responseData = await response.arrayBuffer()
           const mutableCopy = new Uint8Array(responseData)
           result = Buffer.from(mutableCopy)
-        } catch (e2) {
-          result = Buffer.alloc(0)
         }
+      } else if (typeof response.arrayBuffer === "function") {
+        const responseData = await response.arrayBuffer()
+        const mutableCopy = new Uint8Array(responseData)
+        result = Buffer.from(mutableCopy)
+      } else {
+        result = Buffer.alloc(0)
       }
 
       const byteLength =
@@ -538,13 +640,15 @@ export function createHttpTransport(
  * 加载并返回 git 引擎 + fs 工厂
  * 首次调用会加载 Buffer polyfill 与 UMD bundle，后续直接返回缓存
  */
-export async function loadGitEngine(): Promise<{ git: any; createFS: typeof createFS }> {
+export async function loadGitEngine(
+  scriptDirectory?: string
+): Promise<{ git: any; createFS: typeof createFS }> {
   if (_gitEngine) return _gitEngine
   if (!_gitEngineLoading) {
     // 批量仓库冷启动共用一次加载；失败才允许重试，慢加载绝不另起第二次 eval。
     _gitEngineLoading = Promise.resolve().then(async () => {
-      await loadBufferPolyfill()
-      const git = await loadGitBundle()
+      await loadBufferPolyfill(scriptDirectory)
+      const git = await loadGitBundle(scriptDirectory)
       _gitEngine = { git, createFS }
       return _gitEngine
     }).finally(() => { _gitEngineLoading = null })

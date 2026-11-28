@@ -92,7 +92,7 @@ export function buildPerformanceReport(details?: {
   const entries = getSlowOperations()
   const scans = getScanDiagnostics()
   const lines = [
-    "# GitGit 性能诊断",
+    "# scriptgit 性能诊断",
     "",
     `生成时间：${new Date().toISOString()}`,
     `慢操作阈值：${SLOW_OPERATION_THRESHOLD_MS} ms`,

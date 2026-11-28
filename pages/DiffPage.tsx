@@ -36,8 +36,24 @@ export function DiffPage({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
 
   useEffect(() => {
-    loadDiff()
-  }, [])
+    let cancelled = false
+    setDiff(null)
+    setLoading(true)
+    setError(null)
+    getFileDiff(bookmarkName, filepath)
+      .then((d) => {
+        if (!cancelled) setDiff(d)
+      })
+      .catch((e: any) => {
+        if (!cancelled) setError(String(e?.message || e))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [bookmarkName, filepath])
 
   async function loadDiff() {
     setLoading(true)
