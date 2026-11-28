@@ -303,15 +303,74 @@ export function useRepoDetailData({
       // 文件 Tab 的 HEAD 树/目录枚举与状态矩阵互不依赖，同时启动，不再排在矩阵之后。
       const lazyTab = tab === 0 ? loadTrackedFiles() : tab === 1 ? loadStashes() : tab === 2 ? loadLog() : Promise.resolve()
       lazyTab.catch(() => {}) // 错误在下方按原有顺序（状态/分支错误优先）再抛出
-      const [currentChanges, headExists] = await Promise.all([
-        loadChanges(source, fresh),
+      setBranchLoading(true)
+      // 合并分支、远端、上游、合并态、HEAD 读取结果并一次性批量提交，减少进入仓库时的桥接重绘次数
+      const metaBatchTask = Promise.allSettled([
         hasHeadCommit(bookmarkName),
-        loadBranches(),
-        loadRemote(),
-        loadUpstream(),
-        loadMergeState(),
+        getManagedBranches(bookmarkName),
+        listRemotes(bookmarkName),
+        getBranchUpstream(bookmarkName),
+        getMergeConflictState(bookmarkName),
+      ]).then(([headRes, branchRes, remotesRes, upstreamRes, mergeRes]) => {
+        let branchFailure: unknown = null
+        if (branchRes.status === "fulfilled") {
+          const b = branchRes.value
+          setBranchInfo({ branches: [...b.locals, ...b.remotes], current: b.current })
+          setRemoteOnlyBranches(b.remotes)
+          setRemoteBranchNames(b.remoteNames)
+          setBranchesLoaded(true)
+          setBranchError(null)
+          refreshMeta()
+        } else {
+          const error: any = branchRes.reason
+          const message = String(error?.message || error)
+          const code = String(error?.code || "")
+          setBranchError(code && !message.includes(code) ? `${code}: ${message}` : message)
+          branchFailure = error
+        }
+        setBranchLoading(false)
+
+        if (remotesRes.status === "fulfilled") {
+          try {
+            const remotes = remotesRes.value
+            setHasRemote(remotes.length > 0)
+            const origin = remotes.find((remote) => remote.remote === "origin")
+            setGithubFullName(githubRepoFromRemoteUrl(origin?.url))
+          } catch (_e) {
+            setHasRemote(false)
+            setGithubFullName(null)
+          }
+        } else {
+          setHasRemote(false)
+          setGithubFullName(null)
+        }
+
+        if (upstreamRes.status === "fulfilled") {
+          setUpstream(upstreamRes.value)
+        } else {
+          setUpstream(null)
+        }
+
+        if (mergeRes.status === "fulfilled" && mergeRes.value) {
+          setMergeInProgress(true)
+          setConflictCount(mergeRes.value.conflicts.length)
+        } else {
+          setMergeInProgress(false)
+          setConflictCount(0)
+        }
+
+        if (headRes.status === "fulfilled") {
+          setHasCommits(headRes.value)
+        } else if (!branchFailure) {
+          throw headRes.reason
+        }
+        if (branchFailure) throw branchFailure
+      })
+
+      const [currentChanges] = await Promise.all([
+        loadChanges(source, fresh),
+        metaBatchTask,
       ])
-      setHasCommits(headExists)
       await lazyTab
       // 页面所需数据已齐：先结束“加载中”，主页快照写入不再阻塞详情页。
       setLoading(false)

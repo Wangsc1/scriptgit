@@ -10,6 +10,75 @@ type DeferredRead = { repo: RepoMeta; force: boolean; source: string; epoch: num
 const VIEW_WAIT_MS = 10_000
 const MAX_READS = 2
 
+function sameStatus(a?: RepoListStatus, b?: RepoListStatus): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.branch === b.branch &&
+    a.uncommitted === b.uncommitted &&
+    a.newDirectories === b.newDirectories &&
+    a.ahead === b.ahead &&
+    a.behind === b.behind &&
+    a.syncState === b.syncState &&
+    a.hasRemote === b.hasRemote &&
+    a.workdirOk === b.workdirOk &&
+    a.conflictCount === b.conflictCount &&
+    a.mergeInProgress === b.mergeInProgress &&
+    a.originUrl === b.originUrl &&
+    a.error === b.error
+  )
+}
+
+function sameStatusMap(
+  a: Record<string, RepoListStatus>,
+  b: Record<string, RepoListStatus>
+): boolean {
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (const key of keysA) {
+    if (!sameStatus(a[key], b[key])) return false
+  }
+  return true
+}
+
+function sameSnapshotMap(
+  a: Record<string, RepoSnapshot>,
+  b: Record<string, RepoSnapshot>
+): boolean {
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (const key of keysA) {
+    const sa = a[key], sb = b[key]
+    if (!sa || !sb) return false
+    if (
+      sa.name !== sb.name ||
+      sa.branch !== sb.branch ||
+      sa.uncommitted !== sb.uncommitted ||
+      sa.newDirectories !== sb.newDirectories ||
+      sa.ahead !== sb.ahead ||
+      sa.behind !== sb.behind ||
+      sa.updatedAt !== sb.updatedAt
+    ) return false
+  }
+  return true
+}
+
+function sameRefreshMap(
+  a: Record<string, RepoRefreshState>,
+  b: Record<string, RepoRefreshState>
+): boolean {
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (const key of keysA) {
+    const ra = a[key], rb = b[key]
+    if (!ra || !rb || ra.phase !== rb.phase || ra.message !== rb.message) return false
+  }
+  return true
+}
+
 function cachedStatuses(repos: RepoMeta[]): Record<string, RepoListStatus> {
   const result: Record<string, RepoListStatus> = {}
   for (const repo of repos) {
@@ -60,17 +129,33 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
     if (!state.current.active) return
     const keys = new Set(listRepos().map(repo => repo.bookmarkName))
     if (statuses.size) setStatusMap(previous => {
+      let changed = false
       const next = { ...previous }
-      for (const [key, value] of statuses) if (keys.has(key)) next[key] = value
-      return next
+      for (const [key, value] of statuses) {
+        if (keys.has(key) && !sameStatus(previous[key], value)) {
+          next[key] = value
+          changed = true
+        }
+      }
+      return changed ? next : previous
     })
     if (refreshes.size) setRepoRefreshMap(previous => {
+      let changed = false
       const next = { ...previous }
-      for (const [key, value] of refreshes) if (keys.has(key)) {
-        if (value) next[key] = value
-        else delete next[key]
+      for (const [key, value] of refreshes) {
+        if (!keys.has(key)) continue
+        const cur = previous[key]
+        if (value) {
+          if (!cur || cur.phase !== value.phase || cur.message !== value.message) {
+            next[key] = value
+            changed = true
+          }
+        } else if (cur !== undefined) {
+          delete next[key]
+          changed = true
+        }
       }
-      return next
+      return changed ? next : previous
     })
   }
   function schedulePublish() {
@@ -258,7 +343,8 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
     const epoch = state.current.epoch
     const latest = listRepos()
     setRepos(latest)
-    setStatusMap(cachedStatuses(latest))
+    const nextStatuses = cachedStatuses(latest)
+    setStatusMap(previous => (sameStatusMap(previous, nextStatuses) ? previous : nextStatuses))
     const activeRefreshes: Record<string, RepoRefreshState> = {}
     const now = Date.now()
     for (const repo of latest) {
@@ -269,10 +355,12 @@ export function useRepoListStatus(setRepos: (repos: RepoMeta[]) => void) {
           : { phase: "reading" }
       }
     }
-    setRepoRefreshMap(activeRefreshes)
+    setRepoRefreshMap(previous => (sameRefreshMap(previous, activeRefreshes) ? previous : activeRefreshes))
     // 打开/返回列表仅恢复已有缓存；没有缓存时等待用户手动刷新。
     readSnapshots().then(value => {
-      if (state.current.active && state.current.epoch === epoch) setSnapshotMap(value)
+      if (state.current.active && state.current.epoch === epoch) {
+        setSnapshotMap(previous => (sameSnapshotMap(previous, value) ? previous : value))
+      }
     }).catch(() => {})
   }
 

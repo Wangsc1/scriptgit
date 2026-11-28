@@ -35,11 +35,15 @@ function FileStatusPill({
       background={<Capsule fill={bgColor} />}
       fixedSize
     >
-      <HStack alignment="center" padding={{ horizontal: 7, vertical: 2 }}>
-        <Text font="caption2" fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
-          {text}
-        </Text>
-      </HStack>
+      <Text
+        font="caption2"
+        fontWeight="medium"
+        foregroundStyle={fgColor as any}
+        lineLimit={1}
+        padding={{ horizontal: 7, vertical: 2 }}
+      >
+        {text}
+      </Text>
     </ZStack>
   )
 }
@@ -60,7 +64,7 @@ function statusBadge(status: FileChange["status"], unstaged?: boolean): BadgeSpe
 
 
 /** 文件列表：左滑 提交(push)/还原/删除 */
-function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, remove, manage, displayChanges, renameHints, addedHints, addedDirectories, directoryRestorePaths, deletedDirectories, changesByPath, changedDirectories, expanded, toggleExpanded, metadata, onPush, onStage, onRestore, mergeInProgress }: { node: FileTreeNode; depth: number; copyLink?: (path: string) => void | Promise<void>; moveTo: (path: string) => void; open: (path: string) => void; removed: Set<string>; busy: boolean; remove: (path: string, directory?: boolean) => void; manage: (path: string, kind: "copy" | "rename", directory?: boolean) => void; displayChanges: Map<string, FileChange>; renameHints: Set<string>; addedHints: Set<string>; addedDirectories: Set<string>; directoryRestorePaths: Set<string>; deletedDirectories: Set<string>; changesByPath: Map<string, FileChange>; changedDirectories: Set<string>; expanded: Set<string>; toggleExpanded: (path: string, value: boolean) => void; metadata: Map<string, { size: number; modified: number }>; onPush: () => void | Promise<void>; onStage: (filepaths: string[]) => void | Promise<void>; onRestore: (filepath: string, filepaths?: string[], directory?: boolean) => void; mergeInProgress: boolean }) {
+function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, remove, manage, displayChanges, renameHints, addedHints, addedDirectories, directoryRestorePaths, deletedDirectories, changesByPath, allChangedDirectories, changedDirectories, expanded, toggleExpanded, metadata, onPush, onStage, onRestore, mergeInProgress }: { node: FileTreeNode; depth: number; copyLink?: (path: string) => void | Promise<void>; moveTo: (path: string) => void; open: (path: string) => void; removed: Set<string>; busy: boolean; remove: (path: string, directory?: boolean) => void; manage: (path: string, kind: "copy" | "rename", directory?: boolean) => void; displayChanges: Map<string, FileChange>; renameHints: Set<string>; addedHints: Set<string>; addedDirectories: Set<string>; directoryRestorePaths: Set<string>; deletedDirectories: Set<string>; changesByPath: Map<string, FileChange>; allChangedDirectories: Set<string>; changedDirectories: Set<string>; expanded: Set<string>; toggleExpanded: (path: string, value: boolean) => void; metadata: Map<string, { size: number; modified: number }>; onPush: () => void | Promise<void>; onStage: (filepaths: string[]) => void | Promise<void>; onRestore: (filepath: string, filepaths?: string[], directory?: boolean) => void; mergeInProgress: boolean }) {
   if (node.type === "file") {
     const deleted = removed.has(node.path)
     const change = changesByPath.get(node.path)
@@ -126,7 +130,7 @@ function FileTreeNodeView({ node, depth, copyLink, moveTo, open, removed, busy, 
   }
   // 文件夹「暂存」：将其下所有改动路径保存到 Stash。
   const changesUnder = (directory: string) => [...changesByPath.keys()].filter(path => path.startsWith(directory + "/"))
-  const hasChanges = [...changesByPath.keys()].some(path => path.startsWith(node.path + "/"))
+  const hasChanges = allChangedDirectories.has(node.path)
   const folderBadge: BadgeSpec | null = renameHints.has(node.path) ? { text: "已重命名", color: COLOR_ORANGE, bg: FILE_PILL_BG.orange }
     : deletedDirectories.has(node.path) ? { text: "已删除", color: "systemRed", bg: FILE_PILL_BG.red }
     : addedDirectories.has(node.path) ? { text: "新增", color: "systemGreen", bg: FILE_PILL_BG.green }
@@ -200,7 +204,11 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
   })), [changes, activeRenames])
   const changedDirectories = useMemo(() => changedDirectoryPaths([...displayChanges.keys()]), [displayChanges])
   useEffect(() => {
-    setRenamedFiles(previous => previous.filter(hasRenameChange))
+    setRenamedFiles(previous => {
+      if (previous.length === 0) return previous
+      const next = previous.filter(hasRenameChange)
+      return next.length === previous.length ? previous : next
+    })
   }, [changes])
   // A newly created empty directory has no Git row. Keep its badge for this session.
   const [sessionCreatedDirectories, setSessionCreatedDirectories] = useState<string[]>([])
@@ -209,7 +217,13 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
     !c.worktreeDeleted && (c.status === "added" || c.status === "*added") &&
     (entry.directory ? c.filepath.startsWith(entry.path + "/") : c.filepath === entry.path))
   const activeCopies = useMemo(() => copied.filter(entry => entry.before === changes || hasAddedChange(entry)), [copied, changes])
-  useEffect(() => { setCopied(previous => previous.filter(hasAddedChange)) }, [changes])
+  useEffect(() => {
+    setCopied(previous => {
+      if (previous.length === 0) return previous
+      const next = previous.filter(hasAddedChange)
+      return next.length === previous.length ? previous : next
+    })
+  }, [changes])
   const addedHints = useMemo(() => new Set(activeCopies.filter(entry => !entry.directory).map(entry => entry.path)), [activeCopies])
   const addedDirectories = useMemo(() => {
     // files is the existing HEAD list from getTrackedFiles: no additional Git/disk scan.
@@ -224,19 +238,37 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
   const newDirectoryCount = useMemo(() => worktreeEntries ? countNewDirectories(worktreeEntries) : 0, [worktreeEntries])
   const directoryRestorePaths = useMemo(() => new Set([...addedDirectories, ...changedDirectoryPaths([...addedDirectories])]), [addedDirectories])
   const [added, setAdded] = useState<string[]>([])
-  const fileSignature = [...new Set([...files, ...(worktreeEntries?.files || []), ...changes.map(c => c.filepath), ...added])].filter(path => !hiddenRenameSource(path)).join("\0")
+  const fileSignature = useMemo(() =>
+    [...new Set([...files, ...(worktreeEntries?.files || []), ...changes.map(c => c.filepath), ...added])]
+      .filter(path => !hiddenRenameSource(path))
+      .join("\0"),
+    [files, worktreeEntries, changes, added, activeRenames]
+  )
   const visibleFiles = useMemo(() => fileSignature ? fileSignature.split("\0") : [], [fileSignature])
   const [directories, setDirectories] = useState<string[]>([])
   // Disk inventory is refreshed on entry/refresh, while local results fill the brief
   // gap before that refresh. No Git placeholder files or persistent hint store.
   const tree = useMemo(() => buildFileTree(visibleFiles, { directories: [...new Set([...(worktreeEntries?.directories || []), ...directories])].filter(path => !hiddenRenameSource(path)) }), [visibleFiles, directories, worktreeEntries, activeRenames, changes])
+  const visibleRows = useMemo(() => visibleTreeRows(tree, expanded), [tree, expanded])
   useEffect(() => {
     if (!worktreeEntries) return
     const present = new Set(worktreeEntries.directories)
-    setDirectories(previous => previous.filter(path => present.has(path)))
-    setSessionCreatedDirectories(previous => previous.filter(path => present.has(path)))
+    setDirectories(previous => {
+      if (previous.length === 0) return previous
+      const next = previous.filter(path => present.has(path))
+      return next.length === previous.length ? previous : next
+    })
+    setSessionCreatedDirectories(previous => {
+      if (previous.length === 0) return previous
+      const next = previous.filter(path => present.has(path))
+      return next.length === previous.length ? previous : next
+    })
     const presentFiles = new Set([...worktreeEntries.files, ...files, ...changes.map(change => change.filepath)])
-    setAdded(previous => previous.filter(path => presentFiles.has(path)))
+    setAdded(previous => {
+      if (previous.length === 0) return previous
+      const next = previous.filter(path => presentFiles.has(path))
+      return next.length === previous.length ? previous : next
+    })
   }, [worktreeEntries])
   const metadataPaths = useMemo(() => expandedFilePaths(tree, expanded), [tree, expanded])
   const [deleted, setDeleted] = useState<string[]>([])
@@ -249,7 +281,17 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
     return new Set([...missing].filter(path => !remaining.has(path)))
   }, [visibleFiles, removed])
   const changesByPath = useMemo(() => new Map<string, FileChange>(changes.map(c => [c.filepath, c])), [changes])
+  const allChangedDirectories = useMemo(() => changedDirectoryPaths([...changesByPath.keys()]), [changesByPath])
   const [metadata, setMetadata] = useState<Map<string, { size: number; modified: number }>>(new Map())
+  const metadataCache = useRef<{
+    bookmarkName: string
+    lastChangesRef: FileChange[]
+    map: Map<string, { size: number; modified: number }>
+  }>({
+    bookmarkName: "",
+    lastChangesRef: changes,
+    map: new Map(),
+  })
   const state = useRef({ alive: true, busy: false, context: { bookmarkName, loading, mergeInProgress, creationActive } })
   state.current.context = { bookmarkName, loading, mergeInProgress, creationActive }
   function checkQueuedWrite() {
@@ -260,20 +302,42 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
   useEffect(() => {
     // 外部恢复或撤销删除后，新的改动结果应解除本页的即时删除标记。
     setDeleted(previous => {
+      if (previous.length === 0) return previous
       const next = previous.filter(path => changes.some(c => c.filepath === path && c.worktreeDeleted))
       return next.length === previous.length ? previous : next
     })
   }, [changes])
   useEffect(() => {
     let cancelled = false
+    const activePaths = metadataPaths.filter(path => !removed.has(path))
+    const cache = metadataCache.current
+    if (cache.bookmarkName !== bookmarkName) {
+      cache.bookmarkName = bookmarkName
+      cache.lastChangesRef = changes
+      cache.map = new Map()
+    } else if (cache.lastChangesRef !== changes) {
+      // 改动集合刷新时仅失效涉及改动的路径，未改动文件直接复用已有 stat 缓存
+      for (const c of cache.lastChangesRef) cache.map.delete(c.filepath)
+      for (const c of changes) cache.map.delete(c.filepath)
+      cache.lastChangesRef = changes
+    }
+    for (const path of removed) cache.map.delete(path)
+    const pathsToStat = activePaths.filter(path => !cache.map.has(path))
+    if (pathsToStat.length === 0) {
+      return
+    }
     async function load() {
       try {
         const root = resolveWorkdir(bookmarkName).replace(/\/+$/, "")
-        const next = await readMetadataBatched(metadataPaths.filter(path => !removed.has(path)), async path => {
+        const fetched = await readMetadataBatched(pathsToStat, async path => {
           const stat = await FileManager.stat(root + "/" + path)
           return { size: Number(stat.size ?? 0), modified: Number(stat.modificationDate ?? 0) }
         }, () => cancelled || !state.current.alive)
-        if (!cancelled && state.current.alive) await localImportOnMain("UI元数据结果", () => { if (!cancelled && state.current.alive) setMetadata(next) })
+        if (cancelled || !state.current.alive) return
+        const next = new Map<string, { size: number; modified: number }>(cache.map)
+        for (const [k, v] of fetched) next.set(k, v)
+        cache.map = next
+        await localImportOnMain("UI元数据结果", () => { if (!cancelled && state.current.alive) setMetadata(next) })
       } catch (e: any) {
         if (!cancelled && state.current.alive) await localImportOnMain("UI元数据错误", () => { if (!cancelled && state.current.alive) setError("元数据读取失败: " + String(e?.message || e)) })
       }
@@ -591,6 +655,6 @@ export function FilesTab({ files, worktreeEntries, loading, bookmarkName, change
     </Menu>
   </HStack>}>
     {error ? <Text foregroundStyle="red">{error}</Text> : null}
-    {tree.length === 0 && !loading ? <Text foregroundStyle={COLOR_SECONDARY_LABEL}>当前工作区没有文件</Text> : visibleTreeRows(tree, expanded).map(({ node, depth }) => <FileTreeNodeView key={node.path} node={node} depth={depth} copyLink={onCopyLink} moveTo={moveTo} open={open} removed={removed} busy={busy || loading || mergeInProgress || creationActive} remove={remove} manage={manage} displayChanges={displayChanges} renameHints={renameHints} addedHints={addedHints} addedDirectories={addedDirectories} directoryRestorePaths={directoryRestorePaths} deletedDirectories={deletedDirectories} changesByPath={changesByPath} changedDirectories={changedDirectories} expanded={expanded} toggleExpanded={toggleExpanded} metadata={metadata} onPush={onPush} onStage={onStage} onRestore={restore} mergeInProgress={mergeInProgress} />)}
+    {tree.length === 0 && !loading ? <Text foregroundStyle={COLOR_SECONDARY_LABEL}>当前工作区没有文件</Text> : visibleRows.map(({ node, depth }) => <FileTreeNodeView key={node.path} node={node} depth={depth} copyLink={onCopyLink} moveTo={moveTo} open={open} removed={removed} busy={busy || loading || mergeInProgress || creationActive} remove={remove} manage={manage} displayChanges={displayChanges} renameHints={renameHints} addedHints={addedHints} addedDirectories={addedDirectories} directoryRestorePaths={directoryRestorePaths} deletedDirectories={deletedDirectories} changesByPath={changesByPath} allChangedDirectories={allChangedDirectories} changedDirectories={changedDirectories} expanded={expanded} toggleExpanded={toggleExpanded} metadata={metadata} onPush={onPush} onStage={onStage} onRestore={restore} mergeInProgress={mergeInProgress} />)}
   </Section>
 }

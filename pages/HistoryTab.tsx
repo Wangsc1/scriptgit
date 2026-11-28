@@ -66,11 +66,15 @@ function HistoryPill({
       background={<Capsule fill={bgColor} />}
       fixedSize
     >
-      <HStack alignment="center" padding={{ horizontal: 7, vertical: 2 }}>
-        <Text font={10} fontWeight="semibold" foregroundStyle={fgColor as any} lineLimit={1}>
-          {text}
-        </Text>
-      </HStack>
+      <Text
+        font={10}
+        fontWeight="semibold"
+        foregroundStyle={fgColor as any}
+        lineLimit={1}
+        padding={{ horizontal: 7, vertical: 2 }}
+      >
+        {text}
+      </Text>
     </ZStack>
   )
 }

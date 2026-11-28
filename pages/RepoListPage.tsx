@@ -68,10 +68,32 @@ import { getRepoPendingAlert } from "../utils/repoDetailAlerts"
 import { useRepoSyncActions } from "../hooks/useRepoSyncActions"
 import { useRepoVisibilities } from "../hooks/useRepoVisibilities"
 
+function sameRepoList(a: RepoMeta[], b: RepoMeta[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i]
+    if (
+      x.bookmarkName !== y.bookmarkName ||
+      x.name !== y.name ||
+      x.source !== y.source ||
+      x.remoteUrl !== y.remoteUrl ||
+      x.githubUpdatedAt !== y.githubUpdatedAt ||
+      x.lastPulledAt !== y.lastPulledAt
+    ) return false
+  }
+  return true
+}
+
 export function RepoListPage() {
   // 关闭 present 的根界面（设置已独立为 Tab）
   const dismiss = Navigation.useDismiss()
-  const [repos, setRepos] = useState<RepoMeta[]>(() => listRepos())
+  const [repos, setReposRaw] = useState<RepoMeta[]>(() => listRepos())
+  function setRepos(next: RepoMeta[] | ((current: RepoMeta[]) => RepoMeta[])) {
+    setReposRaw(previous => {
+      const resolved = typeof next === "function" ? next(previous) : next
+      return sameRepoList(previous, resolved) ? previous : resolved
+    })
+  }
   const [showClone, setShowClone] = useState(false)
   const [pendingDelete, setPendingDeleteState] = useState<RepoMeta | null>(null)
   // 克隆仓库：确认时已固定的文件夹计划与记录身份；非克隆来源为 null（保持仅移除记录的旧行为）。
@@ -916,7 +938,7 @@ function EmptyReposCard({
   )
 }
 
-/** 行尾圆角状态胶囊：避免 prop 名与 Scripting 的 background 视图修饰符冲突 */
+/** 行尾圆角状态胶囊：避免 prop 名与 Scripting 的 background 视图修饰符冲突；无图标时省略一层 HStack 降低节点数 */
 function StatusPill({
   text,
   icon,
@@ -934,19 +956,30 @@ function StatusPill({
       background={<Capsule fill={bgColor} />}
       fixedSize
     >
-      <HStack
-        alignment="center"
-        spacing={4}
-        padding={{ horizontal: 10, vertical: 4 }}
-        frame={{ minHeight: 24 }}
-      >
-        {icon ? (
+      {icon ? (
+        <HStack
+          alignment="center"
+          spacing={4}
+          padding={{ horizontal: 10, vertical: 4 }}
+          frame={{ minHeight: 24 }}
+        >
           <Image systemName={icon} font={10} foregroundStyle={fgColor as any} />
-        ) : null}
-        <Text font={11} fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
+          <Text font={11} fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
+            {text}
+          </Text>
+        </HStack>
+      ) : (
+        <Text
+          font={11}
+          fontWeight="medium"
+          foregroundStyle={fgColor as any}
+          lineLimit={1}
+          padding={{ horizontal: 10, vertical: 4 }}
+          frame={{ minHeight: 24 }}
+        >
           {text}
         </Text>
-      </HStack>
+      )}
     </ZStack>
   )
 }
@@ -1144,9 +1177,9 @@ function RepoRow({
         <Text font={16} fontWeight="semibold" foregroundStyle={label as any} lineLimit={1}>
           {repo.name}
         </Text>
-        <HStack alignment="center" spacing={6}>
+        <HStack alignment="center" spacing={4}>
           {branch ? (
-            <HStack alignment="center" spacing={3}>
+            <>
               <Image
                 systemName="arrow.triangle.branch"
                 font={10}
@@ -1155,30 +1188,34 @@ function RepoRow({
               <Text font={12} foregroundStyle={secondary as any} lineLimit={1}>
                 {branch}
               </Text>
-            </HStack>
+            </>
           ) : source ? (
             <Text font={12} foregroundStyle={secondary as any} lineLimit={1}>
               {source}
             </Text>
           ) : null}
           {visibility ? (
-            <HStack alignment="center" spacing={3}>
+            <>
               <Image
                 systemName={visibility === "private" ? "lock.fill" : "globe"}
                 font={10}
                 imageScale="small"
                 foregroundStyle={secondary as any}
+                padding={{ leading: 2 }}
               />
               <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
-                {visibility === "private" ? "私有" : "公开"}
+                {updatedText
+                  ? `${visibility === "private" ? "私有" : "公开"} · ${updatedText}`
+                  : visibility === "private"
+                    ? "私有"
+                    : "公开"}
               </Text>
-            </HStack>
+            </>
           ) : branch && source ? (
             <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
-              · {source}
+              {updatedText ? `· ${source} · ${updatedText}` : `· ${source}`}
             </Text>
-          ) : null}
-          {updatedText ? (
+          ) : updatedText ? (
             <Text font={11} foregroundStyle={secondary as any} lineLimit={1}>
               · {updatedText}
             </Text>
