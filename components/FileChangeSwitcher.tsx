@@ -60,16 +60,16 @@ export function FileChangeSwitcher({ selection, content, changes, disabled, stat
   const tabImage = cachedImage ?? (rendered?.stamp === stamp ? rendered.image : null)
   return <TabView tabIndex={selection.value} onTabIndexChanged={(value: number) => selection.setValue(value)} disabled={disabled}
     background={{ light: "white", dark: "#242424" }}
-    ignoresSafeArea={{ regions: "container", edges: "bottom" }}
+    ignoresSafeArea={{ regions: "all", edges: "bottom" }}
     toolbarBackgroundVisibility={{ visibility: "hidden", bars: ["tabBar"] }}>
     <VStack spacing={0} frame={{ maxWidth: Infinity, maxHeight: Infinity }} tag={0}
-      ignoresSafeArea={{ regions: "container", edges: "bottom" }}
+      ignoresSafeArea={{ regions: "all", edges: "bottom" }}
       toolbarBackgroundVisibility={{ visibility: "hidden", bars: ["tabBar"] }}
       tabItem={<VStack><Image systemName="doc.text" /><Text>原内容</Text></VStack>}>
       {content}
     </VStack>
     <VStack spacing={0} frame={{ maxWidth: Infinity, maxHeight: Infinity }} tag={1}
-      ignoresSafeArea={{ regions: "container", edges: "bottom" }}
+      ignoresSafeArea={{ regions: "all", edges: "bottom" }}
       toolbarBackgroundVisibility={{ visibility: "hidden", bars: ["tabBar"] }}
       tabItem={<VStack>
         {tabImage ? <Image image={tabImage} renderingMode="original" foregroundStyle={COLOR_ORANGE} /> : null}

@@ -169,7 +169,7 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
 
   // Inherit the repository's NavigationStack: one bar, native push/pop motion.
   // Hiding default back prevents an unguarded pop from bypassing draft saving.
-  return <VStack navigationBarBackButtonHidden={true} spacing={0} frame={{ maxWidth: Infinity, maxHeight: Infinity }} background={{ light: "white", dark: "#242424" }} foregroundStyle="label" ignoresSafeArea={{ regions: "container", edges: "bottom" }}
+  return <VStack navigationBarBackButtonHidden={true} spacing={0} frame={{ maxWidth: Infinity, maxHeight: Infinity }} background={{ light: "white", dark: "#242424" }} foregroundStyle="label" ignoresSafeArea={{ regions: "all", edges: "bottom" }}
       toolbarBackground={{ style: { light: "white", dark: "#242424" }, bars: ["navigationBar"] }}
       toolbarBackgroundVisibility={{ visibility: "visible", bars: ["navigationBar"] }} navigationTitle={file.path.split("/").pop() || "本地文件"} navigationBarTitleDisplayMode="inline"
       toolbar={{
@@ -182,7 +182,7 @@ export function LocalFileEditor({ bookmarkName, file, initialHasChanges = false,
       {hasChanges && controller !== null && !file.readOnlyReason ? <FileChangeSwitcher selection={selection} disabled={busy} stats={diff ? { added, deleted } : null}
         content={<LocalCodeEditor controller={controller} onBack={back} />}
         changes={viewKind === 1 ? <ScrollView frame={{ maxWidth: Infinity, maxHeight: Infinity }}
-          background={{ light: "white", dark: "#242424" }} ignoresSafeArea={{ regions: "container", edges: "bottom" }}
+          background={{ light: "white", dark: "#242424" }} ignoresSafeArea={{ regions: "all", edges: "bottom" }}
           simultaneousGesture={DragGesture({ minDistance: 20, coordinateSpace: "local" }).onEnded((details: { startLocation: { x: number }; translation: { width: number; height: number } }) => {
             if (details.startLocation.x <= 24 && details.translation.width >= 80 && details.translation.width > Math.abs(details.translation.height) * 1.5) void back()
           })}>

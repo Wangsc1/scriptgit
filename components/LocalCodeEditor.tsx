@@ -20,14 +20,15 @@ export function LocalCodeEditor({ controller, onBack }: {
     return () => { mounted = false; unsubscribe() }
   }, [controller])
   useEffect(() => controller.attachBack(onBack), [controller, onBack])
-  // Let WebKit follow the actual presented appearance, not the global theme.
+  // 延伸至键盘及底部安全区：保持编辑器与半透明键盘底色完全一致，且收起键盘时不触发容器二次缩放卡顿；
+  // 键盘遮挡由 WebView 内 visualViewport 动态补偿滚动底距。
   return <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity", minHeight: 1 }}
-    background={{ light: "white", dark: "#242424" }} ignoresSafeArea={{ regions: "container", edges: "bottom" }}>
+    background={{ light: "white", dark: "#242424" }} ignoresSafeArea={{ regions: "all", edges: "bottom" }}>
     {/* Keep the native child first and unconditional across loading/error changes. */}
     <WebView key="local-code-webview" controller={controller.webController}
       onAppear={startOnWebAppear}
       frame={{ maxWidth: "infinity", maxHeight: "infinity", minHeight: 1 }}
-      background={{ light: "white", dark: "#242424" }} ignoresSafeArea={{ regions: "container", edges: "bottom" }} />
+      background={{ light: "white", dark: "#242424" }} ignoresSafeArea={{ regions: "all", edges: "bottom" }} />
     {controller.phase === "idle" || controller.phase === "loading" ? <VStack spacing={6} padding={12}>
       <ProgressView /><Text font="caption">正在加载本地编辑器…</Text>
     </VStack> : null}

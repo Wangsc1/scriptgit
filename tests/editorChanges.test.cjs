@@ -118,7 +118,7 @@ async function main(){
  switcher.tree.props.onTabIndexChanged(1);assert.equal(selection.value,1)
  const items=all(switcher.tree).filter(n=>n.props.tabItem)
  assert.deepEqual(items.map(n=>n.props.tag),[0,1])
- for(const item of items){assert.deepEqual(item.props.toolbarBackgroundVisibility,{visibility:'hidden',bars:['tabBar']});assert.deepEqual(item.props.ignoresSafeArea,{regions:'container',edges:'bottom'})}
+ for(const item of items){assert.deepEqual(item.props.toolbarBackgroundVisibility,{visibility:'hidden',bars:['tabBar']});assert.deepEqual(item.props.ignoresSafeArea,{regions:'all',edges:'bottom'})}
  const changedLabel=all(items[1].props.tabItem)
  assert.equal(changedLabel.find(n=>n.type==='Text').children.join(''),'改动项')
  assert.equal(changedLabel.find(n=>n.type==='Image').props.renderingMode,'original')

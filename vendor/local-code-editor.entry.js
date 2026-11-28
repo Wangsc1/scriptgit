@@ -84,6 +84,22 @@ const view = new EditorView({
   }),
 })
 view.contentDOM.addEventListener('compositionend', () => { if (changed) scheduleChange() })
+function syncKeyboardInset() {
+  const vv = window.visualViewport
+  const kb = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0
+  view.contentDOM.style.paddingBottom = (90 + kb) + 'px'
+  if (kb > 0 && view.hasFocus) {
+    const coords = view.coordsAtPos(view.state.selection.main.head)
+    const visibleBottom = vv.offsetTop + vv.height - 24
+    if (coords && coords.bottom > visibleBottom) {
+      view.scrollDOM.scrollTop += coords.bottom - visibleBottom
+    }
+  }
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncKeyboardInset, {passive: true})
+  window.visualViewport.addEventListener('scroll', syncKeyboardInset, {passive: true})
+}
 function setTheme(isDark) {
   document.documentElement.style.backgroundColor = isDark ? '#242424' : '#ffffff'
   document.body.style.backgroundColor = isDark ? '#242424' : '#ffffff'
