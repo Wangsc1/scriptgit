@@ -909,13 +909,15 @@ function StatusPill({
   color: string
   background: { light: string; dark: string }
 }) {
+  const pillShape = { type: "rect" as const, cornerRadius: 12 }
   return (
     <HStack
       alignment="center"
-      spacing={3}
-      padding={{ horizontal: 8, vertical: 4 }}
-      background={background}
-      clipShape="capsule"
+      spacing={4}
+      padding={{ horizontal: 9, vertical: 4 }}
+      frame={{ minHeight: 24 }}
+      background={{ style: background, shape: pillShape }}
+      clipShape={pillShape}
       fixedSize
     >
       {icon ? (
