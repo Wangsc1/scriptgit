@@ -78,7 +78,12 @@ function sanitizeDisplayUrl(url: string): string {
     .replace(/\)/g, "%29")
 }
 
-export function resolveGitHubContentUrl(url: string, fullName: string, image: boolean): string {
+export function resolveGitHubContentUrl(
+  url: string,
+  fullName: string,
+  image: boolean,
+  ref = "HEAD"
+): string {
   const value = url.trim()
   if (!value) return value
   if (value.startsWith("#")) return sanitizeDisplayUrl(value)
@@ -93,29 +98,32 @@ export function resolveGitHubContentUrl(url: string, fullName: string, image: bo
   }
   if (value.startsWith("/")) return sanitizeDisplayUrl(`https://github.com${value}`)
   const path = value.replace(/^\.\//, "")
+  const safeRef = encodeURIComponent(ref || "HEAD")
   const base = image
-    ? `https://raw.githubusercontent.com/${fullName}/HEAD/`
-    : `https://github.com/${fullName}/blob/HEAD/`
+    ? `https://raw.githubusercontent.com/${fullName}/${safeRef}/`
+    : `https://github.com/${fullName}/blob/${safeRef}/`
   return sanitizeDisplayUrl(base + path)
 }
 
 function convertGitHubHtml(markdown: string): string {
   return markdown
     .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<source\b[^>]*\/?>/gi, "")
+    .replace(/<\/?(?:picture|center|section|article|header|footer|figure|figcaption|main|nav|small|sub|sup|mark|font)\b[^>]*>/gi, "")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<hr\s*\/?>/gi, "\n\n---\n\n")
-    .replace(/<(?:strong|b)>([\s\S]*?)<\/(?:strong|b)>/gi, "**$1**")
-    .replace(/<(?:em|i)>([\s\S]*?)<\/(?:em|i)>/gi, "*$1*")
-    .replace(/<(?:del|s|strike)>([\s\S]*?)<\/(?:del|s|strike)>/gi, "~~$1~~")
-    .replace(/<code>([\s\S]*?)<\/code>/gi, "`$1`")
-    .replace(/<kbd>([\s\S]*?)<\/kbd>/gi, "`$1`")
-    .replace(/<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
+    .replace(/<(?:strong|b)(?:\s+[^>]*)?>([\s\S]*?)<\/(?:strong|b)>/gi, "**$1**")
+    .replace(/<(?:em|i)(?:\s+[^>]*)?>([\s\S]*?)<\/(?:em|i)>/gi, "*$1*")
+    .replace(/<(?:del|s|strike)(?:\s+[^>]*)?>([\s\S]*?)<\/(?:del|s|strike)>/gi, "~~$1~~")
+    .replace(/<code(?:\s+[^>]*)?>([\s\S]*?)<\/code>/gi, "`$1`")
+    .replace(/<kbd(?:\s+[^>]*)?>([\s\S]*?)<\/kbd>/gi, "`$1`")
     .replace(/<img\s+[^>]*src=["']([^"']+)["'][^>]*alt=["']([^"']*)["'][^>]*\/?>/gi, "![$2]($1)")
     .replace(/<img\s+[^>]*alt=["']([^"']*)["'][^>]*src=["']([^"']+)["'][^>]*\/?>/gi, "![$1]($2)")
     .replace(/<img\s+[^>]*src=["']([^"']+)["'][^>]*\/?>/gi, "![]($1)")
-    .replace(/<summary>([\s\S]*?)<\/summary>/gi, "\n\n> **$1**\n>\n")
+    .replace(/<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
+    .replace(/<summary[^>]*>([\s\S]*?)<\/summary>/gi, "\n\n> **$1**\n>\n")
     .replace(/<\/?details[^>]*>/gi, "\n")
-    .replace(/<blockquote>([\s\S]*?)<\/blockquote>/gi, (_match, body: string) =>
+    .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_match, body: string) =>
       `\n\n${body.trim().split("\n").map((line) => `> ${line}`).join("\n")}\n\n`
     )
     .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_match, level: string, body: string) =>
@@ -126,8 +134,26 @@ function convertGitHubHtml(markdown: string): string {
     .replace(/<\/?(?:ul|ol|div|span)[^>]*>/gi, "\n")
 }
 
+function normalizeGitHubAlerts(markdown: string): string {
+  const labels: Record<string, string> = {
+    NOTE: "**ℹ️ Note**",
+    TIP: "**💡 Tip**",
+    IMPORTANT: "**📌 Important**",
+    WARNING: "**⚠️ Warning**",
+    CAUTION: "**🚨 Caution**",
+  }
+  return markdown.replace(
+    /^(\s*>\s*)\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/gim,
+    (_m, prefix: string, kind: string) => `${prefix}${labels[kind.toUpperCase()] || `**${kind}**`}`
+  )
+}
+
 /** 将 GitHub Flavored Markdown 调整为原生 Markdown 组件可完整显示的形式。 */
-export function githubMarkdownForDisplay(content: string, fullName: string): string {
+export function githubMarkdownForDisplay(
+  content: string,
+  fullName: string,
+  ref = "HEAD"
+): string {
   const protectedCode: string[] = []
   const protect = (value: string) => {
     const index = protectedCode.push(value) - 1
@@ -137,12 +163,12 @@ export function githubMarkdownForDisplay(content: string, fullName: string): str
   let result = String(content || "")
     .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, protect)
     .replace(/`+[^`\n]*`+/g, protect)
-  result = convertGitHubHtml(result)
+  result = normalizeGitHubAlerts(convertGitHubHtml(result))
     .replace(/(!?)\[([^\]]*)\]\(([^)]+)\)/g, (_match, image: string, label: string, url: string) =>
-      `${image}[${label}](${resolveGitHubContentUrl(url, fullName, image === "!")})`
+      `${image}[${label}](${resolveGitHubContentUrl(url, fullName, image === "!", ref)})`
     )
     .replace(/(^|[\s(])#(\d+)\b/g, `$1[#$2](https://github.com/${fullName}/issues/$2)`)
-    .replace(/(^|[^\w@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/g, "$1[@$2](https://github.com/$2)")
+    .replace(/(^|[\s(])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![\w/-])/g, "$1[@$2](https://github.com/$2)")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
 

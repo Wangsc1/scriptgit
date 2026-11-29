@@ -57,7 +57,7 @@ import { RemoteBranchesPage } from "./RemoteBranchesPage"
 import { GitHubWorkPage } from "./GitHubWorkPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
-import { commitTitle, relativeTime } from "../utils/format"
+import { relativeTime } from "../utils/format"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -75,7 +75,6 @@ const BADGE_BG = {
   orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
   red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
   gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
-  card: { light: "rgba(118, 118, 128, 0.09)", dark: "rgba(118, 118, 128, 0.20)" },
 } as const
 
 function actionRunBrief(run: ActionRun): { icon: string; color: any; label: string } {
@@ -426,14 +425,6 @@ export function RepoDetailPage({
     summary?.openPullsCount != null ? String(summary.openPullsCount) : undefined
   const commitsTrailing =
     summary?.commitsCount != null ? String(summary.commitsCount) : undefined
-  const latestCommitSubtitle = summary?.latestCommit
-    ? [
-        commitTitle(summary.latestCommit.message),
-        summary.latestCommit.date ? relativeTime(summary.latestCommit.date) : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : undefined
 
   const latestRun = summary?.latestActionRun ?? null
   const runBrief = latestRun ? actionRunBrief(latestRun) : null
@@ -450,6 +441,14 @@ export function RepoDetailPage({
   const latestRelease = summary?.latestRelease ?? null
   const releasesTrailing =
     summary?.releasesCount != null ? String(summary.releasesCount) : undefined
+  const latestReleaseSubtitle = latestRelease
+    ? [
+        latestRelease.tagName || latestRelease.name,
+        latestRelease.publishedAt ? relativeTime(latestRelease.publishedAt) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined
 
   return (
     <List
@@ -663,49 +662,14 @@ export function RepoDetailPage({
         </NavigationLink>
 
         <NavigationLink destination={<ReleasesPage fullName={fullName} />}>
-          <VStack alignment="leading" spacing={8} padding={{ vertical: 2 }}>
-            <NavItemRow
-              icon="tag.fill"
-              title="Releases"
-              trailing={releasesTrailing}
-              fgColor={COLOR_RED}
-              bgColor={BADGE_BG.red}
-            />
-            {latestRelease ? (
-              <VStack
-                alignment="leading"
-                spacing={4}
-                padding={{ horizontal: 12, vertical: 9 }}
-                frame={{ maxWidth: Infinity, alignment: "leading" }}
-                background={<RoundedRectangle cornerRadius={10} fill={BADGE_BG.card} />}
-              >
-                <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
-                  {latestRelease.tagName || latestRelease.name}
-                </Text>
-                <HStack alignment="center" spacing={5}>
-                  {latestRelease.publishedAt ? (
-                    <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                      {relativeTime(latestRelease.publishedAt)}
-                    </Text>
-                  ) : null}
-                  <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>·</Text>
-                  <Text
-                    font={12}
-                    fontWeight="medium"
-                    foregroundStyle={
-                      latestRelease.draft
-                        ? COLOR_SECONDARY_LABEL
-                        : latestRelease.prerelease
-                          ? COLOR_ORANGE
-                          : COLOR_GREEN
-                    }
-                  >
-                    {latestRelease.draft ? "草稿" : latestRelease.prerelease ? "预发布" : "最新"}
-                  </Text>
-                </HStack>
-              </VStack>
-            ) : null}
-          </VStack>
+          <NavItemRow
+            icon="tag.fill"
+            title="Releases"
+            subtitle={latestReleaseSubtitle}
+            trailing={releasesTrailing}
+            fgColor={COLOR_RED}
+            bgColor={BADGE_BG.red}
+          />
         </NavigationLink>
       </Section>
 
@@ -757,7 +721,6 @@ export function RepoDetailPage({
           <NavItemRow
             icon="clock.arrow.circlepath"
             title="提交历史"
-            subtitle={latestCommitSubtitle}
             trailing={commitsTrailing}
             fgColor={COLOR_GREEN}
             bgColor={BADGE_BG.green}
@@ -783,18 +746,34 @@ export function RepoDetailPage({
         </NavigationLink>
       </Section>
 
-      <Section header={<Text>{readme?.path || "README.md"}</Text>}>
+      <Section
+        header={
+          <HStack alignment="center" spacing={6}>
+            <Image systemName="doc.text" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />
+            <Text font={13} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} textCase={null}>
+              {readme?.path || "README.md"}
+            </Text>
+          </HStack>
+        }
+      >
         {readmeLoading && !readme ? (
-          <HStack spacing={8}>
+          <HStack spacing={8} padding={{ vertical: 4 }}>
             <ProgressView />
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>读取 README…</Text>
           </HStack>
         ) : readme ? (
-          <GitHubMarkdown
-            content={readme.content}
-            fullName={fullName}
-            onImageTap={(url) => setPreviewImageUrl(url)}
-          />
+          <VStack
+            alignment="leading"
+            frame={{ maxWidth: Infinity, alignment: "leading" }}
+            listRowInsets={{ top: 14, bottom: 18, leading: 16, trailing: 16 }}
+          >
+            <GitHubMarkdown
+              content={readme.content}
+              fullName={fullName}
+              branch={branch || repo?.defaultBranch || "HEAD"}
+              onImageTap={(url) => setPreviewImageUrl(url)}
+            />
+          </VStack>
         ) : (
           <Text foregroundStyle={COLOR_SECONDARY_LABEL}>该分支暂无 README 文件</Text>
         )}

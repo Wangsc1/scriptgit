@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.3')
+    assert.equal(pkg.version, '2.4')
   })
 
   // 2. utils/patchDiff.ts: unified diff patch -> FileDiff with word-level inline highlights
@@ -228,16 +228,29 @@ async function main() {
     assert.ok(detailSrc.includes('getRepoReadme'), 'RepoDetailPage fetches README')
     assert.ok(detailSrc.includes('content={readme.content}'), 'RepoDetailPage passes content prop to GitHubMarkdown')
     assert.ok(detailSrc.includes('getRepoHomeSummary'), 'RepoDetailPage fetches repo home summary stats')
+    assert.equal(detailSrc.includes('latestCommitSubtitle'), false, 'Commits row displays count only without commit detail subtitle')
+    assert.equal(detailSrc.includes('BADGE_BG.card'), false, 'Releases row does not render inner preview box')
+    assert.ok(detailSrc.includes('latestReleaseSubtitle'), 'Releases row shows version and time inline')
     assert.equal(detailSrc.includes('tuningfork'), false, 'RepoDetailPage uses custom ForkIcon instead of tuningfork')
     assert.ok(detailSrc.includes('ForkIcon'), 'RepoDetailPage uses ForkIcon')
     h2.unmount()
 
-    const { GitHubMarkdown } = load('components/GitHubMarkdown.tsx')
-    const hm = mount(GitHubMarkdown, { content: '# ScriptGit Title\n\nHello world', fullName: 'Wangsc1/scriptgit' })
+    const mdMod = load('components/GitHubMarkdown.tsx')
+    const hm = mount(mdMod.GitHubMarkdown, { content: '# ScriptGit Title\n\nHello world', fullName: 'Wangsc1/scriptgit' })
     const sm = JSON.stringify(expand(hm.tree))
     assert.ok(sm.includes('ScriptGit Title'), 'GitHubMarkdown renders README heading text')
     assert.ok(sm.includes('Hello world'), 'GitHubMarkdown renders README body text')
+    assert.ok(sm.includes('"theme":"github"'), 'GitHubMarkdown uses native GitHub theme')
     hm.unmount()
+
+    const splitBlocks = mdMod.splitMarkdownBlocks(
+      '[![Build](https://img.shields.io/badge/build-passing-green)](https://example.com)\n\n![Shot](https://example.com/shot.png)\n\n```md\n![InsideCode](https://example.com/code.png)\n```'
+    )
+    assert.equal(splitBlocks.length, 3, 'keeps badge inline, extracts standalone screenshot, preserves code fence')
+    assert.equal(splitBlocks[0].type, 'markdown')
+    assert.equal(splitBlocks[1].type, 'image')
+    assert.equal(splitBlocks[1].url, 'https://example.com/shot.png')
+    assert.equal(splitBlocks[2].type, 'markdown')
 
     const filesMod = load('pages/GitHubFilesPage.tsx')
     const treeRowsCollapsed = filesMod.buildVisibleRemoteTreeRows(
