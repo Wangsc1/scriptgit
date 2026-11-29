@@ -31,8 +31,9 @@ import {
   useRef,
   useState,
 } from "scripting"
-import type { GitHubNotification } from "../types/github"
+import type { GitHubNotification, NotificationActivity } from "../types/github"
 import {
+  fetchNotificationActivities,
   listNotifications,
   markAllNotificationsRead,
   markNotificationDone,
@@ -90,11 +91,19 @@ function reasonText(reason: string, type: string): string {
   return reason || "通知"
 }
 
-function subjectVisual(type: string): { icon: string; color: any } {
+function subjectVisual(
+  type: string,
+  state?: NotificationActivity["state"]
+): { icon: string; color: any } {
   switch (type) {
     case "Issue":
+      if (state === "closed") return { icon: "checkmark.circle", color: COLOR_PURPLE }
+      if (state === "closed_not_planned") return { icon: "slash.circle", color: COLOR_SECONDARY_LABEL }
       return { icon: "smallcircle.filled.circle", color: COLOR_GREEN }
     case "PullRequest":
+      if (state === "merged") return { icon: "arrow.triangle.merge", color: COLOR_PURPLE }
+      if (state === "closed") return { icon: "xmark.circle", color: COLOR_RED }
+      if (state === "open") return { icon: "arrow.triangle.merge", color: COLOR_GREEN }
       return { icon: "arrow.triangle.merge", color: COLOR_PURPLE }
     case "Release":
       return { icon: "tag.fill", color: COLOR_ACCENT }
@@ -149,6 +158,7 @@ export function NotificationsPage() {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [items, setItems] = useState<GitHubNotification[]>(() => readCachedNotifications())
+  const [activities, setActivities] = useState<Record<string, NotificationActivity>>({})
   const [filter, setFilter] = useState<InboxFilter>("all")
   const [repoFilter, setRepoFilter] = useState<string>("__all__")
   const [page, setPage] = useState(1)
@@ -207,6 +217,12 @@ export function NotificationsPage() {
       if (!append && filter !== "participating") {
         try { writeCachedNotifications(next) } catch { /* 忽略缓存错误 */ }
       }
+      void fetchNotificationActivities(next).then((map) => {
+        if (!aliveRef.current || seq !== seqRef.current) return
+        if (Object.keys(map).length > 0) {
+          setActivities((prev) => ({ ...prev, ...map }))
+        }
+      })
     } catch (e: any) {
       if (!aliveRef.current || seq !== seqRef.current) return
       const raw = String(e?.message || e)
@@ -446,7 +462,10 @@ export function NotificationsPage() {
             </Text>
           ) : (
             visibleItems.map((n) => {
-              const vis = subjectVisual(n.subject.type)
+              const activity = activities[n.id]
+              const vis = subjectVisual(n.subject.type, activity?.state)
+              const actorAvatar = activity?.actorAvatarUrl || n.repository.ownerAvatarUrl
+              const summaryLine = activity?.summaryText || reasonText(n.reason, n.subject.type)
               return (
                 <HStack
                   key={n.id}
@@ -508,9 +527,9 @@ export function NotificationsPage() {
                         </Text>
 
                         <HStack alignment="center" spacing={6}>
-                          <AvatarView url={n.repository.ownerAvatarUrl} size={15} />
-                          <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                            {reasonText(n.reason, n.subject.type)}
+                          <AvatarView url={actorAvatar} size={15} />
+                          <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                            {summaryLine}
                           </Text>
                         </HStack>
                       </VStack>

@@ -326,3 +326,10 @@ export interface GitHubNotification {
     private: boolean
   }
 }
+
+export interface NotificationActivity {
+  state?: "open" | "closed" | "closed_not_planned" | "merged"
+  actorAvatarUrl?: string
+  summaryText?: string
+  commentsCount?: number
+}

@@ -37,6 +37,7 @@ import type {
   GitHubGist,
   GitHubGistFile,
   GitHubNotification,
+  NotificationActivity,
 } from "../types/github"
 
 const API_BASE = "https://api.github.com"
@@ -44,6 +45,7 @@ const GRAPHQL_URL = "https://api.github.com/graphql"
 const COMMIT_AVATAR_CACHE_LIMIT = 500
 const MAX_AUTO_PAGINATION_PAGES = 50
 const commitAvatarCache = new Map<string, string>()
+const notificationActivityCache = new Map<string, NotificationActivity>()
 let cachedTokenSnapshot: string | null | undefined = undefined
 
 function syncTokenBoundCaches(): void {
@@ -51,6 +53,7 @@ function syncTokenBoundCaches(): void {
   if (cachedTokenSnapshot !== undefined && cachedTokenSnapshot !== current) {
     commitAvatarCache.clear()
     commitCheckCache.clear()
+    notificationActivityCache.clear()
   }
   cachedTokenSnapshot = current
 }
@@ -58,6 +61,7 @@ function syncTokenBoundCaches(): void {
 export function clearGitHubApiCaches(): void {
   commitAvatarCache.clear()
   commitCheckCache.clear()
+  notificationActivityCache.clear()
 }
 
 function readResponseHeader(res: any, name: string): string | null {
@@ -1973,4 +1977,196 @@ export async function markAllNotificationsRead(): Promise<void> {
     method: "PUT",
     body: { read: true },
   })
+}
+
+function singleLinePreview(raw: string): string {
+  return String(raw || "").replace(/\s+/g, " ").trim()
+}
+
+function summarizeGraphQLSubject(node: any, number: number): NotificationActivity | null {
+  if (!node || typeof node !== "object") return null
+  const typeName = String(node.__typename || "")
+  const lastComment = Array.isArray(node.comments?.nodes) ? node.comments.nodes[0] : null
+  const lastClosed = Array.isArray(node.timelineItems?.nodes) ? node.timelineItems.nodes[0] : null
+  const commentsCount = Number(node.comments?.totalCount ?? 0)
+  const commentTs = lastComment?.createdAt ? Date.parse(String(lastComment.createdAt)) || 0 : 0
+  const mergedTs = node.mergedAt ? Date.parse(String(node.mergedAt)) || 0 : 0
+  const closedTs = lastClosed?.createdAt
+    ? Date.parse(String(lastClosed.createdAt)) || 0
+    : node.closedAt
+      ? Date.parse(String(node.closedAt)) || 0
+      : 0
+
+  if (typeName === "PullRequest") {
+    const state: NotificationActivity["state"] =
+      node.merged || node.state === "MERGED"
+        ? "merged"
+        : node.state === "CLOSED"
+          ? "closed"
+          : "open"
+    if (state === "merged" && mergedTs >= commentTs) {
+      const base = String(node.baseRefName || "").trim()
+      return {
+        state,
+        actorAvatarUrl: String(node.mergedBy?.avatarUrl || lastClosed?.actor?.avatarUrl || node.author?.avatarUrl || ""),
+        summaryText: base ? `Merged #${number} into ${base}.` : `Merged #${number}.`,
+        commentsCount,
+      }
+    }
+    if (state === "closed" && closedTs >= commentTs) {
+      return {
+        state,
+        actorAvatarUrl: String(lastClosed?.actor?.avatarUrl || node.author?.avatarUrl || ""),
+        summaryText: `Closed #${number}.`,
+        commentsCount,
+      }
+    }
+    if (lastComment && singleLinePreview(lastComment.bodyText)) {
+      return {
+        state,
+        actorAvatarUrl: String(lastComment.author?.avatarUrl || node.author?.avatarUrl || ""),
+        summaryText: singleLinePreview(lastComment.bodyText),
+        commentsCount,
+      }
+    }
+    return {
+      state,
+      actorAvatarUrl: String(node.author?.avatarUrl || ""),
+      summaryText: `Opened #${number}.`,
+      commentsCount,
+    }
+  }
+
+  if (typeName === "Issue") {
+    const isNotPlanned = String(node.stateReason || "").toUpperCase() === "NOT_PLANNED"
+    const state: NotificationActivity["state"] =
+      node.state === "CLOSED" ? (isNotPlanned ? "closed_not_planned" : "closed") : "open"
+    if (node.state === "CLOSED" && closedTs >= commentTs) {
+      return {
+        state,
+        actorAvatarUrl: String(lastClosed?.actor?.avatarUrl || node.author?.avatarUrl || ""),
+        summaryText: isNotPlanned
+          ? `Closed #${number} as not planned.`
+          : `Closed #${number} as completed.`,
+        commentsCount,
+      }
+    }
+    if (lastComment && singleLinePreview(lastComment.bodyText)) {
+      return {
+        state,
+        actorAvatarUrl: String(lastComment.author?.avatarUrl || node.author?.avatarUrl || ""),
+        summaryText: singleLinePreview(lastComment.bodyText),
+        commentsCount,
+      }
+    }
+    return {
+      state,
+      actorAvatarUrl: String(node.author?.avatarUrl || ""),
+      summaryText: `Opened #${number}.`,
+      commentsCount,
+    }
+  }
+
+  return null
+}
+
+/**
+ * 批量通过单次 GitHub GraphQL 查询拉取通知列表中 Issue/PR 的真实状态、
+ * 最新动作执行者头像及动态文案（如 "Closed #404 as completed." / "Merged #22 into main." / 最新评论摘要）。
+ */
+export async function fetchNotificationActivities(
+  notifications: GitHubNotification[],
+  maxItems = 30
+): Promise<Record<string, NotificationActivity>> {
+  syncTokenBoundCaches()
+  const result: Record<string, NotificationActivity> = {}
+  const toQuery: Array<{
+    id: string
+    cacheKey: string
+    owner: string
+    name: string
+    number: number
+  }> = []
+
+  for (const n of notifications.slice(0, maxItems)) {
+    const cacheKey = `${n.id}:${n.updatedAt}`
+    const cached = notificationActivityCache.get(cacheKey)
+    if (cached) {
+      result[n.id] = cached
+      continue
+    }
+    const target = parseNotificationTarget(n)
+    if (target.kind !== "issue_or_pr") continue
+    const [owner, name] = target.fullName.split("/")
+    if (!owner || !name || !Number.isFinite(target.number)) continue
+    toQuery.push({ id: n.id, cacheKey, owner, name, number: target.number })
+  }
+
+  if (toQuery.length === 0 || !getToken()) return result
+
+  // 按 owner/name 分组，单次 GraphQL 批量查询
+  const groups = new Map<string, { owner: string; name: string; entries: typeof toQuery }>()
+  for (const item of toQuery) {
+    const key = `${item.owner}/${item.name}`
+    const g = groups.get(key)
+    if (g) g.entries.push(item)
+    else groups.set(key, { owner: item.owner, name: item.name, entries: [item] })
+  }
+
+  const repoEntries = Array.from(groups.values())
+  const repoBlocks = repoEntries.map((g, rIdx) => {
+    const safeOwner = g.owner.replace(/["\\]/g, "")
+    const safeName = g.name.replace(/["\\]/g, "")
+    const itemFields = g.entries
+      .map(
+        (e, iIdx) => `i${iIdx}: issueOrPullRequest(number: ${Math.floor(e.number)}) {
+          __typename
+          ... on Issue {
+            state
+            stateReason
+            closedAt
+            author { avatarUrl }
+            comments(last: 1) { totalCount nodes { bodyText createdAt author { avatarUrl } } }
+            timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt actor { avatarUrl } } } }
+          }
+          ... on PullRequest {
+            state
+            merged
+            mergedAt
+            closedAt
+            baseRefName
+            author { avatarUrl }
+            mergedBy { avatarUrl }
+            comments(last: 1) { totalCount nodes { bodyText createdAt author { avatarUrl } } }
+            timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt actor { avatarUrl } } } }
+          }
+        }`
+      )
+      .join("\n")
+    return `r${rIdx}: repository(owner: "${safeOwner}", name: "${safeName}") {\n${itemFields}\n}`
+  })
+
+  try {
+    const resp = await githubFetch(GRAPHQL_URL, {
+      method: "POST",
+      body: { query: `query NotificationActivities {\n${repoBlocks.join("\n")}\n}` },
+    })
+    const data = resp?.data || {}
+    repoEntries.forEach((g, rIdx) => {
+      const repoData = data[`r${rIdx}`]
+      if (!repoData) return
+      g.entries.forEach((e, iIdx) => {
+        const node = repoData[`i${iIdx}`]
+        const summary = summarizeGraphQLSubject(node, e.number)
+        if (summary) {
+          setLruEntry(notificationActivityCache, e.cacheKey, summary, 300)
+          result[e.id] = summary
+        }
+      })
+    })
+  } catch {
+    // 摘要增强失败时静默回退到通知默认原因文案，不影响列表展示
+  }
+
+  return result
 }

@@ -41,7 +41,10 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.5')
+    assert.equal(pkg.version, '2.6')
+    const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
+    assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
+    assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
   })
 
   // 2. utils/patchDiff.ts: unified diff patch -> FileDiff with word-level inline highlights
@@ -140,7 +143,39 @@ async function main() {
       if (url.includes('/gists?')) return okJson([{ id: 'gist1', description: 'desc', public: false, html_url: 'https://gist.github.com/gist1', created_at: '', updated_at: '', comments: 0, owner: { login: 'Wangsc1', avatar_url: '' }, files: { 'a.txt': { filename: 'a.txt', type: 'text/plain', language: 'Text', raw_url: 'https://raw/a.txt', size: 5 } } }])
       if (url.endsWith('/gists/gist1') && opts.method === 'PATCH') return okJson({ id: 'gist1', description: 'updated', public: false, html_url: 'https://gist.github.com/gist1', created_at: '', updated_at: '', comments: 0, owner: { login: 'Wangsc1', avatar_url: '' }, files: { 'a.txt': { filename: 'a.txt', type: 'text/plain', language: 'Text', raw_url: 'https://raw/a.txt', size: 7, content: 'updated' } } })
       if (url.endsWith('/gists/gist1') && opts.method === 'DELETE') return okJson({}, 204)
-      if (url.includes('/notifications?')) return okJson([{ id: 't1', unread: true, reason: 'mention', updated_at: '2026-11-29T00:00:00Z', last_read_at: null, subject: { title: '上下文压缩后 400', url: 'https://api.github.com/repos/OpenMinis/OpenMinis/issues/404', latest_comment_url: null, type: 'Issue' }, repository: { full_name: 'OpenMinis/OpenMinis', name: 'OpenMinis', owner: { login: 'OpenMinis', avatar_url: '' }, private: false } }])
+      if (url.includes('/graphql') && opts.method === 'POST') return okJson({
+        data: {
+          r0: {
+            i0: {
+              __typename: 'Issue',
+              state: 'CLOSED',
+              stateReason: 'COMPLETED',
+              closedAt: '2026-11-29T02:00:00Z',
+              author: { avatarUrl: 'https://avatars/author' },
+              comments: { totalCount: 1, nodes: [{ bodyText: 'old comment', createdAt: '2026-11-29T01:00:00Z', author: { avatarUrl: 'https://avatars/c' } }] },
+              timelineItems: { nodes: [{ createdAt: '2026-11-29T02:00:00Z', actor: { avatarUrl: 'https://avatars/closer' } }] },
+            },
+          },
+          r1: {
+            i0: {
+              __typename: 'PullRequest',
+              state: 'MERGED',
+              merged: true,
+              mergedAt: '2026-11-29T03:00:00Z',
+              closedAt: '2026-11-29T03:00:00Z',
+              baseRefName: 'main',
+              author: { avatarUrl: 'https://avatars/author' },
+              mergedBy: { avatarUrl: 'https://avatars/merger' },
+              comments: { totalCount: 0, nodes: [] },
+              timelineItems: { nodes: [] },
+            },
+          },
+        },
+      })
+      if (url.includes('/notifications?')) return okJson([
+        { id: 't1', unread: true, reason: 'mention', updated_at: '2026-11-29T02:00:00Z', last_read_at: null, subject: { title: '上下文压缩后 400', url: 'https://api.github.com/repos/OpenMinis/OpenMinis/issues/404', latest_comment_url: null, type: 'Issue' }, repository: { full_name: 'OpenMinis/OpenMinis', name: 'OpenMinis', owner: { login: 'OpenMinis', avatar_url: '' }, private: false } },
+        { id: 't2', unread: false, reason: 'author', updated_at: '2026-11-29T03:00:00Z', last_read_at: null, subject: { title: 'fix: rename', url: 'https://api.github.com/repos/danger-dream/openbear/pulls/22', latest_comment_url: null, type: 'PullRequest' }, repository: { full_name: 'danger-dream/openbear', name: 'openbear', owner: { login: 'danger-dream', avatar_url: '' }, private: false } },
+      ])
       if (url.includes('/notifications/threads/t1') && (opts.method === 'PATCH' || opts.method === 'DELETE')) return okJson({}, 205)
       if (url.endsWith('/notifications') && opts.method === 'PUT') return okJson({}, 202)
       if (url.endsWith('/repos/Wangsc1/scriptgit') && opts.method === 'PATCH') return okJson({ name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: '', private: true, description: 'edited', default_branch: 'main', updated_at: '', stargazers_count: 0, fork: false })
@@ -198,12 +233,19 @@ async function main() {
     assert.equal(homeSummary.latestRelease.tagName, 'v1.0.6')
 
     const notifRes = await api.listNotifications({ all: true })
-    assert.equal(notifRes.notifications.length, 1)
+    assert.equal(notifRes.notifications.length, 2)
     assert.equal(notifRes.notifications[0].unread, true)
     const route = api.parseNotificationTarget(notifRes.notifications[0])
     assert.equal(route.kind, 'issue_or_pr')
     assert.equal(route.fullName, 'OpenMinis/OpenMinis')
     assert.equal(route.number, 404)
+    const acts = await api.fetchNotificationActivities(notifRes.notifications)
+    assert.equal(acts.t1.state, 'closed')
+    assert.equal(acts.t1.summaryText, 'Closed #404 as completed.')
+    assert.equal(acts.t1.actorAvatarUrl, 'https://avatars/closer')
+    assert.equal(acts.t2.state, 'merged')
+    assert.equal(acts.t2.summaryText, 'Merged #22 into main.')
+    assert.equal(acts.t2.actorAvatarUrl, 'https://avatars/merger')
     await api.markNotificationRead('t1')
     await api.markNotificationDone('t1')
     await api.markAllNotificationsRead()
@@ -290,38 +332,14 @@ async function main() {
     assert.equal(hn.tree.props.navigationTitle, '消息')
     hn.unmount()
 
-    const filesMod = load('pages/GitHubFilesPage.tsx')
-    const treeRowsCollapsed = filesMod.buildVisibleRemoteTreeRows(
-      {
-        '': [
-          { name: 'src', path: 'src', type: 'dir', sha: '1', size: 0 },
-          { name: 'README.md', path: 'README.md', type: 'file', sha: '2', size: 10 },
-        ],
-        src: [{ name: 'index.ts', path: 'src/index.ts', type: 'file', sha: '3', size: 20 }],
-      },
-      new Set(),
-      new Set(),
-      {}
-    )
-    assert.equal(treeRowsCollapsed.length, 2, 'collapsed folder hides children')
-    const treeRowsExpanded = filesMod.buildVisibleRemoteTreeRows(
-      {
-        '': [
-          { name: 'src', path: 'src', type: 'dir', sha: '1', size: 0 },
-          { name: 'README.md', path: 'README.md', type: 'file', sha: '2', size: 10 },
-        ],
-        src: [{ name: 'index.ts', path: 'src/index.ts', type: 'file', sha: '3', size: 20 }],
-      },
-      new Set(['src']),
-      new Set(),
-      {}
-    )
-    assert.equal(treeRowsExpanded.length, 3, 'expanded folder reveals children inline')
-    assert.equal(treeRowsExpanded[1].entry.path, 'src/index.ts')
-    assert.equal(treeRowsExpanded[1].depth, 1)
     const filesSrc = fs.readFileSync(path.join(root, 'pages/GitHubFilesPage.tsx'), 'utf8')
-    assert.ok(filesSrc.includes('StandardFolderRow'), 'GitHubFilesPage uses StandardFolderRow for inline folder expansion')
-    assert.equal(filesSrc.includes('返回上一级'), false, 'GitHubFilesPage does not navigate into a separate folder view')
+    assert.ok(filesSrc.includes('<NavigationLink'), 'GitHubFilesPage pushes subfolders onto native NavigationStack')
+    assert.ok(filesSrc.includes('dirPath={entry.path}'), 'GitHubFilesPage passes child dirPath to pushed page')
+    assert.equal(filesSrc.includes('返回上一级'), false, 'GitHubFilesPage uses native iOS back navigation instead of fake back row')
+    const filesMod = load('pages/GitHubFilesPage.tsx')
+    const hfSub = mount(filesMod.GitHubFilesPage, { fullName: 'Wangsc1/scriptgit', initialBranch: 'main', dirPath: 'src/components' })
+    assert.equal(hfSub.tree.props.navigationTitle, 'components', 'Subfolder page uses folder basename as navigation title')
+    hfSub.unmount()
 
     const { GistsPage } = load('pages/GistsPage.tsx')
     const h3 = mount(GistsPage, {})
