@@ -8,11 +8,9 @@
 
 import {
   Button,
-  Capsule,
   HStack,
   Image,
   List,
-  Menu,
   NavigationLink,
   ProgressView,
   RoundedRectangle,
@@ -28,12 +26,9 @@ import {
 } from "scripting"
 import type { GitHubRepo } from "../types/git"
 import {
-  getGitHubProfile,
-  listAccountRepos,
   searchAccounts,
   searchRepositories,
   type GitHubAccountSummary,
-  type GitHubProfile,
 } from "../api/githubApi"
 import {
   addSearchHistory,
@@ -47,6 +42,7 @@ import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { RepoDetailPage } from "./RepoDetailPage"
+import { MemberProfilePage } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
 import { SOFT_BG, formatCompactCount } from "../constants/theme"
 import {
@@ -108,7 +104,7 @@ function SearchRepoRow({ repo }: { repo: GitHubRepo }) {
   )
 }
 
-/** 人员 / 组织公开主页（展示资料与公开仓库列表） */
+/** 人员 / 组织公开主页（统一复用 MemberProfilePage：精确仓库总数 + 可点击查看粉丝/关注） */
 export function GitHubProfilePage({
   login,
   kind,
@@ -118,208 +114,15 @@ export function GitHubProfilePage({
   kind: "user" | "org"
   initialAvatarUrl?: string
 }) {
-  const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
-  const [profile, setProfile] = useState<GitHubProfile | null>(null)
-  const [repos, setRepos] = useState<GitHubRepo[]>([])
-  const [page, setPage] = useState(1)
-  const [hasMore, setHasMore] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const aliveRef = useRef(true)
-
-  async function loadInitial() {
-    setLoading(true)
-    setError(null)
-    try {
-      const [profRes, reposRes] = await Promise.allSettled([
-        getGitHubProfile(login),
-        listAccountRepos(login, kind, 1, 30),
-      ])
-      if (!aliveRef.current) return
-      if (profRes.status === "fulfilled") setProfile(profRes.value)
-      else throw profRes.reason
-      if (reposRes.status === "fulfilled") {
-        setRepos(reposRes.value.repos)
-        setPage(1)
-        setHasMore(reposRes.value.hasMore)
-      }
-    } catch (e: any) {
-      if (aliveRef.current) setError(String(e?.message || e))
-    } finally {
-      if (aliveRef.current) setLoading(false)
-    }
-  }
-
-  async function loadMore() {
-    if (loadingMore || !hasMore) return
-    setLoadingMore(true)
-    try {
-      const nextPage = page + 1
-      const res = await listAccountRepos(login, kind, nextPage, 30)
-      if (!aliveRef.current) return
-      setRepos((prev) => prev.concat(res.repos.filter((r) => !prev.some((p) => p.fullName === r.fullName))))
-      setPage(nextPage)
-      setHasMore(res.hasMore)
-    } catch (e: any) {
-      if (aliveRef.current) showToast("加载更多失败：" + String(e?.message || e), "error")
-    } finally {
-      if (aliveRef.current) setLoadingMore(false)
-    }
-  }
-
-  useEffect(() => {
-    aliveRef.current = true
-    void loadInitial()
-    return () => { aliveRef.current = false }
-  }, [login, kind])
-
-  const webUrl = profile?.htmlUrl || `https://github.com/${login}`
-  const isOrg = profile?.type === "Organization" || kind === "org"
-
   return (
-    <List
-      navigationTitle={login}
-      navigationBarTitleDisplayMode="inline"
-      tabBarVisibility="hidden"
-      refreshable={loadInitial}
-      toast={
-        toastState
-          ? {
-              isPresented: toastPresented,
-              onChanged: handleToastChanged,
-              content: toastContent(toastState.message, toastState.type),
-              duration: toastState.duration,
-              position: "top",
-            }
-          : undefined
-      }
-      toolbar={{
-        topBarTrailing: (
-          <Menu title="更多" systemImage="ellipsis.circle">
-            <Button
-              title="复制主页链接"
-              systemImage="link"
-              action={async () => {
-                await Pasteboard.setString(webUrl)
-                showToast("已复制链接", "success")
-              }}
-            />
-            <Button
-              title="在浏览器中打开"
-              systemImage="safari"
-              action={() => {
-                if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
-                  void Safari.openURL(webUrl)
-                }
-              }}
-            />
-          </Menu>
-        ),
-      }}
-    >
-      {error ? (
-        <Section>
-          <Text foregroundStyle={COLOR_RED}>加载失败：{error}</Text>
-        </Section>
-      ) : null}
-
-      <Section>
-        <VStack alignment="leading" spacing={10} padding={{ vertical: 4 }}>
-          <HStack alignment="center" spacing={12}>
-            <AvatarView url={profile?.avatarUrl || initialAvatarUrl} size={46} />
-            <VStack alignment="leading" spacing={2}>
-              <Text font={18} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
-                {profile?.name || login}
-              </Text>
-              <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                @{profile?.login || login}
-              </Text>
-            </VStack>
-            <Spacer />
-            <ZStack
-              alignment="center"
-              background={<Capsule fill={isOrg ? BADGE_BG.purple : BADGE_BG.blue} />}
-              fixedSize
-            >
-              <Text
-                font={11}
-                fontWeight="medium"
-                foregroundStyle={isOrg ? COLOR_PURPLE : COLOR_ACCENT}
-                padding={{ horizontal: 8, vertical: 3 }}
-              >
-                {isOrg ? "组织" : "人员"}
-              </Text>
-            </ZStack>
-          </HStack>
-
-          {profile?.bio ? (
-            <Text font={14} foregroundStyle={COLOR_LABEL}>
-              {profile.bio}
-            </Text>
-          ) : null}
-
-          {profile?.company || profile?.location ? (
-            <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-              {[profile.company, profile.location].filter(Boolean).join(" · ")}
-            </Text>
-          ) : null}
-
-          {profile ? (
-            <HStack alignment="center" spacing={14}>
-              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                公开仓库 {formatCompactCount(profile.publicRepos)}
-              </Text>
-              {!isOrg ? (
-                <>
-                  <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                    粉丝 {formatCompactCount(profile.followers)}
-                  </Text>
-                  <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                    关注 {formatCompactCount(profile.following)}
-                  </Text>
-                </>
-              ) : null}
-            </HStack>
-          ) : null}
-        </VStack>
-      </Section>
-
-      <Section
-        header={<Text>公开仓库（{repos.length}）</Text>}
-        footer={
-          hasMore ? (
-            <HStack frame={{ maxWidth: Infinity }}>
-              <Spacer />
-              <Button
-                title={loadingMore ? "加载中…" : "加载更多仓库"}
-                disabled={loadingMore}
-                action={() => void loadMore()}
-              />
-              <Spacer />
-            </HStack>
-          ) : undefined
-        }
-      >
-        {loading && repos.length === 0 ? (
-          <HStack spacing={8}>
-            <ProgressView />
-            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载仓库…</Text>
-          </HStack>
-        ) : repos.length === 0 ? (
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无公开仓库</Text>
-        ) : (
-          repos.map((repo) => (
-            <NavigationLink
-              key={repo.fullName}
-              destination={<RepoDetailPage fullName={repo.fullName} initialRepo={repo} />}
-            >
-              <SearchRepoRow repo={repo} />
-            </NavigationLink>
-          ))
-        )}
-      </Section>
-    </List>
+    <MemberProfilePage
+      login={login}
+      kind={kind}
+      initialAvatarUrl={initialAvatarUrl}
+      renderRepoDestination={(repo) => (
+        <RepoDetailPage key={repo.fullName} fullName={repo.fullName} initialRepo={repo} />
+      )}
+    />
   )
 }
 

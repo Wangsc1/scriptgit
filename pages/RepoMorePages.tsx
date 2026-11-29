@@ -9,16 +9,19 @@
 
 import {
   Button,
+  Capsule,
   HStack,
   Image,
   List,
   Menu,
   NavigationLink,
   ProgressView,
+  RoundedRectangle,
   Section,
   Spacer,
   Text,
   VStack,
+  ZStack,
   useEffect,
   useRef,
   useState,
@@ -32,6 +35,8 @@ import {
   listAllMyRepos,
   listRepoContributors,
   listRepoWatchers,
+  listUserFollowers,
+  listUserFollowing,
   type GitHubAccountSummary,
   type GitHubProfile,
 } from "../api/githubApi"
@@ -41,11 +46,12 @@ import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { relativeTime } from "../utils/format"
-import { formatCompactCount } from "../constants/theme"
+import { CARD_BORDER, SOFT_BG, formatCompactCount } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_LABEL,
   COLOR_ORANGE,
+  COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
   COLOR_TERTIARY_LABEL,
@@ -60,6 +66,134 @@ function openExternalUrl(url: string) {
   } else if (typeof Safari !== "undefined" && typeof Safari.present === "function") {
     void Safari.present(url)
   }
+}
+
+/** 用户的粉丝 / 关注列表页（点击任意用户继续进入其主页与全部仓库） */
+export function UserRelationsPage({
+  login,
+  mode,
+  renderRepoDestination,
+}: {
+  login: string
+  mode: "followers" | "following"
+  renderRepoDestination?: RepoDestinationBuilder
+}) {
+  const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
+  const [items, setItems] = useState<GitHubAccountSummary[]>([])
+  const [page, setPage] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const aliveRef = useRef(true)
+
+  const title = mode === "followers" ? "粉丝" : "关注"
+
+  async function loadPage(targetPage: number, append: boolean) {
+    if (append) setLoadingMore(true)
+    else setLoading(true)
+    setError(null)
+    try {
+      const res =
+        mode === "followers"
+          ? await listUserFollowers(login, targetPage, 30)
+          : await listUserFollowing(login, targetPage, 30)
+      if (!aliveRef.current) return
+      setItems((prev) =>
+        append
+          ? prev.concat(res.items.filter((a) => !prev.some((p) => p.login === a.login)))
+          : res.items
+      )
+      setPage(targetPage)
+      setHasMore(res.hasMore)
+    } catch (e: any) {
+      if (!aliveRef.current) return
+      if (append) showToast("加载更多失败：" + String(e?.message || e), "error")
+      else setError(String(e?.message || e))
+    } finally {
+      if (aliveRef.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    aliveRef.current = true
+    void loadPage(1, false)
+    return () => { aliveRef.current = false }
+  }, [login, mode])
+
+  return (
+    <List
+      navigationTitle={`${login} · ${title}`}
+      navigationBarTitleDisplayMode="inline"
+      tabBarVisibility="hidden"
+      refreshable={() => loadPage(1, false)}
+      toast={
+        toastState
+          ? {
+              isPresented: toastPresented,
+              onChanged: handleToastChanged,
+              content: toastContent(toastState.message, toastState.type),
+              duration: toastState.duration,
+              position: "top",
+            }
+          : undefined
+      }
+    >
+      {error ? (
+        <Section>
+          <Text foregroundStyle={COLOR_RED}>加载失败：{error}</Text>
+        </Section>
+      ) : null}
+
+      <Section>
+        {loading && items.length === 0 ? (
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+              正在加载{title}…
+            </Text>
+          </HStack>
+        ) : items.length === 0 ? (
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
+            {mode === "followers" ? "暂无粉丝" : "暂未关注任何人"}
+          </Text>
+        ) : (
+          items.map((account) => (
+            <NavigationLink
+              key={account.login}
+              destination={
+                <MemberProfilePage
+                  login={account.login}
+                  kind={account.type === "Organization" ? "org" : "user"}
+                  initialAvatarUrl={account.avatarUrl}
+                  renderRepoDestination={renderRepoDestination}
+                />
+              }
+            >
+              <HStack alignment="center" spacing={10} padding={{ vertical: 3 }}>
+                <AvatarView url={account.avatarUrl} size={34} />
+                <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                  {account.login}
+                </Text>
+                <Spacer />
+              </HStack>
+            </NavigationLink>
+          ))
+        )}
+
+        {hasMore ? (
+          <Button
+            title={loadingMore ? "加载中…" : "加载更多"}
+            action={() => void loadPage(page + 1, true)}
+            disabled={loadingMore}
+          />
+        ) : null}
+      </Section>
+    </List>
+  )
 }
 
 /** 人员 / 组织公开主页与全部仓库列表（通过 renderRepoDestination 避免与 RepoDetailPage 循环依赖） */
@@ -83,6 +217,7 @@ export function MemberProfilePage({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [openRelation, setOpenRelation] = useState<"followers" | "following" | null>(null)
   const aliveRef = useRef(true)
 
   const currentLogin = getVerifiedUser()?.login || ""
@@ -109,7 +244,7 @@ export function MemberProfilePage({
         setPage(1)
         setHasMore(false)
       } else {
-        const res = await listAccountRepos(login, nextKind, 1, 30)
+        const res = await listAccountRepos(login, nextKind, 1, 100)
         if (!aliveRef.current) return
         setRepos(res.repos)
         setPage(1)
@@ -127,7 +262,7 @@ export function MemberProfilePage({
     setLoadingMore(true)
     try {
       const nextPage = page + 1
-      const res = await listAccountRepos(login, resolvedKind, nextPage, 30)
+      const res = await listAccountRepos(login, resolvedKind, nextPage, 100)
       if (!aliveRef.current) return
       setRepos((prev) =>
         prev.concat(res.repos.filter((r) => !prev.some((p) => p.fullName === r.fullName)))
@@ -148,6 +283,12 @@ export function MemberProfilePage({
   }, [login, kind])
 
   const webUrl = profile?.htmlUrl || `https://github.com/${login}`
+  const isOrg = profile ? profile.type === "Organization" : resolvedKind === "org"
+  const exactRepoTotal = isSelf
+    ? repos.length
+    : profile != null
+      ? Math.max(profile.publicRepos, repos.length)
+      : repos.length
 
   return (
     <List
@@ -155,6 +296,18 @@ export function MemberProfilePage({
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
       refreshable={loadInitial}
+      navigationDestination={{
+        isPresented: openRelation !== null,
+        onChanged: (presented: boolean) => { if (!presented) setOpenRelation(null) },
+        content: openRelation ? (
+          <UserRelationsPage
+            key={`${login}-${openRelation}`}
+            login={profile?.login || login}
+            mode={openRelation}
+            renderRepoDestination={renderRepoDestination}
+          />
+        ) : <Text />,
+      }}
       toast={
         toastState
           ? {
@@ -193,35 +346,113 @@ export function MemberProfilePage({
       ) : null}
 
       <Section>
-        <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
+        <VStack alignment="leading" spacing={10} padding={{ vertical: 5 }}>
           <HStack alignment="center" spacing={12}>
-            <AvatarView url={profile?.avatarUrl || initialAvatarUrl} size={46} />
+            <AvatarView url={profile?.avatarUrl || initialAvatarUrl} size={48} />
             <VStack alignment="leading" spacing={2}>
-              <Text font={17} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+              <Text font={18} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
                 {profile?.name || profile?.login || login}
               </Text>
               <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
                 @{profile?.login || login}
               </Text>
             </VStack>
+            <Spacer />
+            <ZStack
+              alignment="center"
+              background={<Capsule fill={isOrg ? SOFT_BG.purple : SOFT_BG.blue} />}
+              fixedSize
+            >
+              <Text
+                font={11}
+                fontWeight="semibold"
+                foregroundStyle={isOrg ? COLOR_PURPLE : COLOR_ACCENT}
+                padding={{ horizontal: 8, vertical: 3 }}
+              >
+                {isOrg ? "组织" : "人员"}
+              </Text>
+            </ZStack>
           </HStack>
 
           {profile?.bio ? (
             <Text font={14} foregroundStyle={COLOR_LABEL}>{profile.bio}</Text>
           ) : null}
 
+          {profile?.company || profile?.location ? (
+            <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
+              {[profile.company, profile.location].filter(Boolean).join(" · ")}
+            </Text>
+          ) : null}
+
           {profile ? (
-            <HStack alignment="center" spacing={14}>
-              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                公开仓库 {profile.publicRepos}
-              </Text>
-              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                粉丝 {profile.followers}
-              </Text>
-              {profile.type !== "Organization" ? (
+            <HStack alignment="center" spacing={8}>
+              <HStack
+                alignment="center"
+                spacing={4}
+                padding={{ horizontal: 9, vertical: 5 }}
+                background={<RoundedRectangle cornerRadius={8} fill={SOFT_BG.tile} />}
+                fixedSize
+              >
                 <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                  关注 {profile.following}
+                  {isSelf ? "仓库" : "公开仓库"}
                 </Text>
+                <Text font={12} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                  {String(exactRepoTotal)}
+                </Text>
+              </HStack>
+
+              {!isOrg ? (
+                <Button
+                  buttonStyle="plain"
+                  action={() => setOpenRelation("followers")}
+                >
+                  <HStack
+                    alignment="center"
+                    spacing={4}
+                    padding={{ horizontal: 9, vertical: 5 }}
+                    background={<RoundedRectangle cornerRadius={8} fill={SOFT_BG.pillIdle} />}
+                    overlay={
+                      <RoundedRectangle
+                        cornerRadius={8}
+                        stroke={{ shapeStyle: CARD_BORDER.pillIdle, strokeStyle: { lineWidth: 0.8 } }}
+                      />
+                    }
+                    fixedSize
+                  >
+                    <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>粉丝</Text>
+                    <Text font={12} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                      {String(profile.followers)}
+                    </Text>
+                    <Image systemName="chevron.right" font={9} fontWeight="semibold" foregroundStyle={COLOR_TERTIARY_LABEL} />
+                  </HStack>
+                </Button>
+              ) : null}
+
+              {!isOrg ? (
+                <Button
+                  buttonStyle="plain"
+                  action={() => setOpenRelation("following")}
+                >
+                  <HStack
+                    alignment="center"
+                    spacing={4}
+                    padding={{ horizontal: 9, vertical: 5 }}
+                    background={<RoundedRectangle cornerRadius={8} fill={SOFT_BG.pillIdle} />}
+                    overlay={
+                      <RoundedRectangle
+                        cornerRadius={8}
+                        stroke={{ shapeStyle: CARD_BORDER.pillIdle, strokeStyle: { lineWidth: 0.8 } }}
+                      />
+                    }
+                    fixedSize
+                  >
+                    <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>关注</Text>
+                    <Text font={12} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                      {String(profile.following)}
+                    </Text>
+                    <Image systemName="chevron.right" font={9} fontWeight="semibold" foregroundStyle={COLOR_TERTIARY_LABEL} />
+                  </HStack>
+                </Button>
               ) : null}
             </HStack>
           ) : null}
@@ -233,10 +464,9 @@ export function MemberProfilePage({
           <HStack alignment="center">
             <Text>{isSelf ? "全部仓库" : "全部公开仓库"}</Text>
             <Spacer />
-            {repos.length > 0 ? (
+            {exactRepoTotal > 0 || !loading ? (
               <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {repos.length}
-                {hasMore ? "+" : ""}
+                {String(exactRepoTotal)}
               </Text>
             ) : null}
           </HStack>

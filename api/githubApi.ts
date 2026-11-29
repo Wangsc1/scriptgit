@@ -1191,6 +1191,60 @@ export async function listAccountRepos(
   }
 }
 
+/** 分页获取指定用户的粉丝列表（followers） */
+export async function listUserFollowers(
+  login: string,
+  page = 1,
+  perPage = 30
+): Promise<{ items: GitHubAccountSummary[]; hasMore: boolean }> {
+  const clean = login.trim()
+  if (!clean) return { items: [], hasMore: false }
+  const safePage = Math.max(1, Math.floor(page))
+  const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
+  const { data, link } = await ghFetchWithLink(
+    `/users/${encodeURIComponent(clean)}/followers?per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { items: [], hasMore: false }
+  const items: GitHubAccountSummary[] = data
+    .map((item: any) => ({
+      login: String(item.login || ""),
+      avatarUrl: String(item.avatar_url || ""),
+      type: item.type === "Organization" ? ("Organization" as const) : ("User" as const),
+      htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
+    }))
+    .filter((a: GitHubAccountSummary) => a.login)
+  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  return { items, hasMore }
+}
+
+/** 分页获取指定用户正在关注的账号列表（following） */
+export async function listUserFollowing(
+  login: string,
+  page = 1,
+  perPage = 30
+): Promise<{ items: GitHubAccountSummary[]; hasMore: boolean }> {
+  const clean = login.trim()
+  if (!clean) return { items: [], hasMore: false }
+  const safePage = Math.max(1, Math.floor(page))
+  const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
+  const { data, link } = await ghFetchWithLink(
+    `/users/${encodeURIComponent(clean)}/following?per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { items: [], hasMore: false }
+  const items: GitHubAccountSummary[] = data
+    .map((item: any) => ({
+      login: String(item.login || ""),
+      avatarUrl: String(item.avatar_url || ""),
+      type: item.type === "Organization" ? ("Organization" as const) : ("User" as const),
+      htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
+    }))
+    .filter((a: GitHubAccountSummary) => a.login)
+  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  return { items, hasMore }
+}
+
 // ===== 纯远端仓库管理、提交、分支、对比、Releases 与 Gists API =====
 
 /** 拉取当前登录账号的全部可访问仓库（按最近更新倒序；自动过滤 GitHub 已禁用的 disabled 仓库以与网页端一致） */

@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.22')
+    assert.equal(pkg.version, '2.23')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -818,6 +818,47 @@ async function main() {
     assert.equal(hOwnerClick.tree.props.navigationDestination.isPresented, true, 'tapping owner username presents navigationDestination')
     assert.equal(hOwnerClick.tree.props.navigationDestination.content.props.login, 'crhywun', 'navigationDestination opens MemberProfilePage for owner')
     hOwnerClick.unmount()
+
+    // (l) 用户主页显示精确仓库总数（不显示 30+），且粉丝/关注可点击跳转 UserRelationsPage
+    global.fetch = async (url) => {
+      if (url.endsWith('/users/danger-dream')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ login: 'danger-dream', name: 'danger-dream', avatar_url: '', bio: null, company: null, location: null, blog: null, type: 'User', public_repos: 32, followers: 13, following: 4, html_url: 'https://github.com/danger-dream' }) }
+      }
+      if (url.includes('/users/danger-dream/repos?')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => [{ name: 'openbear', full_name: 'danger-dream/openbear', clone_url: '', private: false, default_branch: 'main', stargazers_count: 7, fork: false }] }
+      }
+      if (url.includes('/users/danger-dream/followers?')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => [{ login: 'fan1', avatar_url: '', type: 'User', html_url: '' }] }
+      }
+      if (url.includes('/users/danger-dream/following?')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => [{ login: 'idol1', avatar_url: '', type: 'User', html_url: '' }] }
+      }
+      throw new Error('Unexpected fetch: ' + url)
+    }
+    const fans = await api.listUserFollowers('danger-dream')
+    assert.equal(fans.items[0].login, 'fan1')
+    const followings = await api.listUserFollowing('danger-dream')
+    assert.equal(followings.items[0].login, 'idol1')
+
+    const hProf = mount(moreMod.MemberProfilePage, { login: 'danger-dream' })
+    await tick()
+    await tick()
+    hProf.render({ login: 'danger-dream' })
+    const profJson = JSON.stringify(expand(hProf.tree))
+    assert.ok(profJson.includes('"32"'), 'MemberProfilePage shows exact repo count 32')
+    assert.equal(profJson.includes('30+'), false, 'MemberProfilePage never shows vague 30+')
+    const followersBtn = all(hProf.tree).find((n) => n.type === 'Button' && JSON.stringify(expand(n)).includes('粉丝'))
+    assert.ok(followersBtn && typeof followersBtn.props.action === 'function', '粉丝 is clickable button')
+    followersBtn.props.action()
+    hProf.render({ login: 'danger-dream' })
+    assert.equal(hProf.tree.props.navigationDestination.isPresented, true)
+    assert.equal(hProf.tree.props.navigationDestination.content.props.mode, 'followers')
+    const followingBtn = all(hProf.tree).find((n) => n.type === 'Button' && JSON.stringify(expand(n)).includes('关注'))
+    assert.ok(followingBtn && typeof followingBtn.props.action === 'function', '关注 is clickable button')
+    followingBtn.props.action()
+    hProf.render({ login: 'danger-dream' })
+    assert.equal(hProf.tree.props.navigationDestination.content.props.mode, 'following')
+    hProf.unmount()
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)
