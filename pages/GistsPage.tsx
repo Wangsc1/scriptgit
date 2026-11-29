@@ -1,8 +1,9 @@
 /**
- * pages/GistsPage.tsx - GitHub Gist 管理列表页（底部独立 Tab）
+ * pages/GistsPage.tsx - GitHub Gist 管理列表页（全面参照 RepoListPage 设计）
  *
- * 支持查看本人公开与私密 Gist、原生液态玻璃分段筛选、关键词搜索、分页加载、
- * 新建 Gist、复制链接及左滑删除。
+ * - 顶部四格概览卡直选筛选（我的 Gist / 已星标 / 已置顶 / 私密），选中态柔底描边高亮
+ * - 进入或切回 Tab 自动静默刷新「我的 Gist」与「星标 Gist」，首帧走本地缓存秒开
+ * - 支持关键词搜索、新建 Gist、按 ID/链接打开任意 Gist、左滑置顶 / 复制链接 / 取消星标 / 删除
  */
 
 import {
@@ -11,6 +12,7 @@ import {
   HStack,
   Image,
   List,
+  Menu,
   Navigation,
   NavigationLink,
   ProgressView,
@@ -29,11 +31,28 @@ import {
   useRef,
   useState,
 } from "scripting"
-import { createGist, deleteGist, listMyGists } from "../api/githubApi"
+import {
+  createGist,
+  deleteGist,
+  getGist,
+  listMyGists,
+  listStarredGists,
+  unstarGist,
+} from "../api/githubApi"
 import type { GitHubGist } from "../types/github"
-import { hasToken } from "../services/authStore"
-import { readCachedGists, writeCachedGists } from "../services/remoteStore"
-import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
+import { getVerifiedUser, hasToken } from "../services/authStore"
+import {
+  readBookmarkedGists,
+  readCachedGists,
+  readCachedStarredGists,
+  readPinnedGists,
+  removeBookmarkedGist,
+  removePinnedGist,
+  togglePinnedGist,
+  upsertBookmarkedGist,
+  writeCachedGists,
+  writeCachedStarredGists,
+} from "../services/remoteStore"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FormSheet } from "../components/FormSheet"
 import { FormRow } from "../components/FormRow"
@@ -47,32 +66,252 @@ import {
   COLOR_LABEL,
   COLOR_ORANGE,
   COLOR_PURPLE,
-  COLOR_RED,
   COLOR_SECONDARY_LABEL,
+  COLOR_TERTIARY_LABEL,
 } from "../constants/colors"
 
-type GistFilter = "all" | "public" | "secret"
+type GistFilter = "all" | "starred" | "pinned" | "secret"
 
-const GIST_BG = {
+const SOFT_BG = {
+  blue: { light: "rgba(0, 122, 255, 0.11)", dark: "rgba(10, 132, 255, 0.20)" },
+  gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
+  orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
   green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
   purple: { light: "rgba(175, 82, 222, 0.12)", dark: "rgba(191, 90, 242, 0.22)" },
-  blue: { light: "rgba(0, 122, 255, 0.11)", dark: "rgba(10, 132, 255, 0.20)" },
+  tile: { light: "rgba(118, 118, 128, 0.08)", dark: "rgba(118, 118, 128, 0.18)" },
 } as const
 
-function GistPill({ text, fgColor, bgColor }: { text: string; fgColor: string; bgColor: { light: string; dark: string } }) {
+const ACTIVE_BORDER = {
+  blue: { light: "rgba(0, 122, 255, 0.55)", dark: "rgba(10, 132, 255, 0.65)" },
+  orange: { light: "rgba(255, 149, 0, 0.55)", dark: "rgba(255, 159, 10, 0.65)" },
+  green: { light: "rgba(52, 199, 89, 0.55)", dark: "rgba(48, 209, 88, 0.65)" },
+  purple: { light: "rgba(175, 82, 222, 0.55)", dark: "rgba(191, 90, 242, 0.65)" },
+} as const
+
+function mergeGists(...groups: GitHubGist[][]): GitHubGist[] {
+  const map = new Map<string, GitHubGist>()
+  for (const list of groups) {
+    for (const g of list) {
+      if (!map.has(g.id)) map.set(g.id, g)
+    }
+  }
+  return Array.from(map.values())
+}
+
+function safeRelativeUpdated(iso?: string): string {
+  if (!iso) return ""
+  const ts = new Date(iso).getTime()
+  if (!Number.isFinite(ts)) return ""
+  return relativeTime(iso)
+}
+
+function parseGistIdInput(raw: string): string {
+  const cleaned = raw.trim().replace(/\/+$/, "")
+  const urlMatch = cleaned.match(/gist\.github\.com\/(?:[^/]+\/)?([a-zA-Z0-9_-]+)$/i)
+  if (urlMatch) return urlMatch[1]
+  return cleaned
+}
+
+function GistPill({
+  text,
+  fgColor,
+  bgColor,
+}: {
+  text: string
+  fgColor: string
+  bgColor: { light: string; dark: string }
+}) {
   return (
     <ZStack alignment="center" background={<Capsule fill={bgColor} />} fixedSize>
-      <Text font={10} fontWeight="semibold" foregroundStyle={fgColor as any} padding={{ horizontal: 7, vertical: 2 }}>
+      <Text
+        font={11}
+        fontWeight="medium"
+        foregroundStyle={fgColor as any}
+        lineLimit={1}
+        padding={{ horizontal: 8, vertical: 3 }}
+      >
         {text}
       </Text>
     </ZStack>
   )
 }
 
+function GistOverviewCard({
+  myCount,
+  starredCount,
+  pinnedCount,
+  secretCount,
+  activeFilter,
+  onSelectFilter,
+}: {
+  myCount: number
+  starredCount: number
+  pinnedCount: number
+  secretCount: number
+  activeFilter: GistFilter
+  onSelectFilter: (f: GistFilter) => void
+}) {
+  const tiles: Array<{
+    key: GistFilter
+    icon: string
+    value: number
+    title: string
+    accent: any
+    activeBg: { light: string; dark: string }
+    activeBorder: { light: string; dark: string }
+  }> = [
+    { key: "all", icon: "doc.plaintext.fill", value: myCount, title: "我的 Gist", accent: COLOR_ACCENT, activeBg: SOFT_BG.blue, activeBorder: ACTIVE_BORDER.blue },
+    { key: "starred", icon: "star.fill", value: starredCount, title: "已星标", accent: COLOR_ORANGE, activeBg: SOFT_BG.orange, activeBorder: ACTIVE_BORDER.orange },
+    { key: "pinned", icon: "pin.fill", value: pinnedCount, title: "已置顶", accent: COLOR_GREEN, activeBg: SOFT_BG.green, activeBorder: ACTIVE_BORDER.green },
+    { key: "secret", icon: "lock.fill", value: secretCount, title: "私密", accent: COLOR_PURPLE, activeBg: SOFT_BG.purple, activeBorder: ACTIVE_BORDER.purple },
+  ]
+  return (
+    <HStack alignment="center" spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: Infinity }}>
+      {tiles.map((item) => {
+        const selected = activeFilter === item.key
+        const hasValue = item.value > 0
+        const fg = selected ? item.accent : hasValue ? COLOR_LABEL : COLOR_SECONDARY_LABEL
+        const iconColor = selected || hasValue ? item.accent : COLOR_SECONDARY_LABEL
+        const bg = selected ? item.activeBg : SOFT_BG.tile
+        return (
+          <Button
+            key={item.key}
+            buttonStyle="plain"
+            frame={{ maxWidth: Infinity }}
+            action={() => onSelectFilter(item.key)}
+          >
+            <ZStack
+              alignment="center"
+              frame={{ maxWidth: Infinity }}
+              background={<RoundedRectangle cornerRadius={12} fill={bg} />}
+              overlay={
+                selected ? (
+                  <RoundedRectangle
+                    cornerRadius={12}
+                    stroke={{
+                      shapeStyle: item.activeBorder,
+                      strokeStyle: { lineWidth: 1.5 },
+                    }}
+                  />
+                ) : undefined
+              }
+            >
+              <VStack alignment="center" spacing={4} padding={{ vertical: 10, horizontal: 4 }} frame={{ maxWidth: Infinity }}>
+                <HStack alignment="center" spacing={4}>
+                  <Image systemName={item.icon} font={11} foregroundStyle={iconColor} />
+                  <Text font={18} fontWeight="semibold" foregroundStyle={fg} lineLimit={1}>
+                    {String(item.value)}
+                  </Text>
+                </HStack>
+                <Text
+                  font={11}
+                  fontWeight={selected ? "semibold" : "regular"}
+                  foregroundStyle={selected ? item.accent : COLOR_SECONDARY_LABEL}
+                  lineLimit={1}
+                >
+                  {item.title}
+                </Text>
+              </VStack>
+            </ZStack>
+          </Button>
+        )
+      })}
+    </HStack>
+  )
+}
+
+function GistRow({
+  gist,
+  pinned,
+  starred,
+  currentLogin,
+  forceShowOwner = false,
+}: {
+  gist: GitHubGist
+  pinned: boolean
+  starred: boolean
+  currentLogin: string
+  forceShowOwner?: boolean
+}) {
+  const primaryName = gist.files[0]?.filename || gist.description || gist.id.slice(0, 8)
+  const ownerLogin = gist.owner?.login || ""
+  const showOwner =
+    Boolean(ownerLogin) &&
+    (forceShowOwner || !currentLogin || ownerLogin.toLowerCase() !== currentLogin.toLowerCase())
+  const updated = safeRelativeUpdated(gist.updatedAt)
+
+  const badgeIcon = !gist.public
+    ? "lock.fill"
+    : starred && forceShowOwner
+      ? "star.fill"
+      : "doc.plaintext.fill"
+  const badgeColor = !gist.public
+    ? COLOR_PURPLE
+    : starred && forceShowOwner
+      ? COLOR_ORANGE
+      : COLOR_ACCENT
+  const badgeBg = !gist.public
+    ? SOFT_BG.purple
+    : starred && forceShowOwner
+      ? SOFT_BG.orange
+      : SOFT_BG.blue
+
+  const metaParts: string[] = []
+  if (showOwner) metaParts.push(ownerLogin)
+  if (gist.files[0]?.language) metaParts.push(gist.files[0].language)
+  metaParts.push(`${gist.files.length} 个文件`)
+  metaParts.push(gist.public ? "公开" : "私密")
+  if (updated) metaParts.push(updated)
+
+  return (
+    <HStack alignment="center" spacing={12} padding={{ vertical: 4 }}>
+      <ZStack
+        alignment="center"
+        frame={{ width: 36, height: 36 }}
+        background={<RoundedRectangle cornerRadius={9} fill={badgeBg} />}
+        fixedSize
+      >
+        <Image systemName={badgeIcon} font={15} fontWeight="semibold" foregroundStyle={badgeColor as any} />
+      </ZStack>
+
+      <VStack alignment="leading" spacing={3}>
+        <HStack alignment="center" spacing={5}>
+          <Text font={16} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+            {primaryName}
+          </Text>
+          {pinned ? (
+            <Image systemName="pin.fill" font={10} foregroundStyle={COLOR_GREEN} />
+          ) : null}
+          {starred && !forceShowOwner ? (
+            <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
+          ) : null}
+        </HStack>
+        {gist.description && gist.description !== primaryName ? (
+          <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+            {gist.description}
+          </Text>
+        ) : null}
+        <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+          {metaParts.join(" · ")}
+        </Text>
+      </VStack>
+
+      <Spacer minLength={4} />
+
+      {gist.comments > 0 ? (
+        <GistPill text={`${gist.comments} 评论`} fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
+      ) : null}
+    </HStack>
+  )
+}
+
 export function GistsPage() {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
-  const [gists, setGists] = useState<GitHubGist[]>(() => readCachedGists())
+  const [myGists, setMyGists] = useState<GitHubGist[]>(() => readCachedGists())
+  const [starredGists, setStarredGists] = useState<GitHubGist[]>(() => readCachedStarredGists())
+  const [bookmarked, setBookmarked] = useState<GitHubGist[]>(() => readBookmarkedGists())
+  const [pinned, setPinned] = useState<string[]>(() => readPinnedGists())
   const [filter, setFilter] = useState<GistFilter>("all")
   const [query, setQuery] = useState("")
   const [page, setPage] = useState(1)
@@ -95,73 +334,178 @@ export function GistsPage() {
 
   const aliveRef = useRef(true)
   const reqRef = useRef(0)
-  const initialFetchedRef = useRef(false)
+  const inFlightRef = useRef(false)
+  const lastRefreshAtRef = useRef(0)
+  const lastTokenPresentRef = useRef(hasToken())
+  const currentLogin = getVerifiedUser()?.login || ""
 
   useEffect(() => {
     aliveRef.current = true
+    void refreshGists(myGists.length > 0 || starredGists.length > 0)
     return () => {
       aliveRef.current = false
       reqRef.current++
     }
   }, [])
 
-  async function fetchPage(nextPage: number, reset: boolean, silent = false) {
-    if (!hasToken()) {
-      setGists([])
+  async function refreshGists(silent = false) {
+    if (inFlightRef.current && silent) return
+    const seq = ++reqRef.current
+    const tokenNow = hasToken()
+    lastTokenPresentRef.current = tokenNow
+    if (!tokenNow) {
+      setMyGists([])
+      setStarredGists([])
       setHasMore(false)
       setError(null)
+      setLoading(false)
       return
     }
-    const seq = ++reqRef.current
-    if (reset) {
-      if (!silent) setLoading(true)
-      setError(null)
-    } else {
-      setLoadingMore(true)
-    }
+    inFlightRef.current = true
+    lastRefreshAtRef.current = Date.now()
+    if (!silent) setLoading(true)
+    setError(null)
     try {
-      const res = await listMyGists(nextPage, 30)
+      const [mineRes, starredRes] = await Promise.allSettled([
+        listMyGists(1, 50),
+        listStarredGists(1, 50),
+      ])
       if (!aliveRef.current || seq !== reqRef.current) return
-      setPage(nextPage)
-      setHasMore(res.hasMore)
-      setGists((prev) => {
-        const next = reset
-          ? res.gists
-          : prev.concat(res.gists.filter((g) => !prev.some((p) => p.id === g.id)))
-        if (reset) {
-          try { writeCachedGists(next) } catch { /* 忽略 */ }
-        }
-        return next
-      })
+      if (mineRes.status === "fulfilled") {
+        setMyGists(mineRes.value.gists)
+        setPage(1)
+        setHasMore(mineRes.value.hasMore)
+        try { writeCachedGists(mineRes.value.gists) } catch { /* 忽略 */ }
+      } else {
+        throw mineRes.reason
+      }
+      if (starredRes.status === "fulfilled") {
+        setStarredGists(starredRes.value.gists)
+        try { writeCachedStarredGists(starredRes.value.gists) } catch { /* 忽略 */ }
+      }
+      setBookmarked(readBookmarkedGists())
+      setPinned(readPinnedGists())
     } catch (e: any) {
       if (aliveRef.current && seq === reqRef.current) setError(String(e?.message || e))
     } finally {
-      if (aliveRef.current && seq === reqRef.current) {
-        setLoading(false)
-        setLoadingMore(false)
-      }
+      if (seq === reqRef.current) inFlightRef.current = false
+      if (aliveRef.current && seq === reqRef.current) setLoading(false)
+    }
+  }
+
+  async function loadMoreGists() {
+    if (loadingMore || !hasMore || !hasToken()) return
+    const seq = ++reqRef.current
+    setLoadingMore(true)
+    try {
+      const nextPage = page + 1
+      const res = await listMyGists(nextPage, 50)
+      if (!aliveRef.current || seq !== reqRef.current) return
+      setPage(nextPage)
+      setHasMore(res.hasMore)
+      setMyGists((prev) => prev.concat(res.gists.filter((g) => !prev.some((p) => p.id === g.id))))
+    } catch (e: any) {
+      if (aliveRef.current && seq === reqRef.current) showToast("加载更多失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current && seq === reqRef.current) setLoadingMore(false)
     }
   }
 
   function handleAppear() {
-    if (!initialFetchedRef.current) {
-      initialFetchedRef.current = true
-      void fetchPage(1, true, gists.length > 0)
+    setPinned(readPinnedGists())
+    setBookmarked(readBookmarkedGists())
+    const tokenChanged = hasToken() !== lastTokenPresentRef.current
+    const stale = Date.now() - lastRefreshAtRef.current > 3000
+    if (tokenChanged || stale) {
+      void refreshGists(!tokenChanged && (myGists.length > 0 || starredGists.length > 0))
     }
   }
 
+  const pinSet = useMemo(() => new Set(pinned), [pinned])
+  const myGistSet = useMemo(() => new Set(myGists.map((g) => g.id)), [myGists])
+  const starredSet = useMemo(() => new Set(starredGists.map((g) => g.id)), [starredGists])
+
+  const personalGists = useMemo(() => {
+    const merged = mergeGists(myGists, bookmarked)
+    return merged.sort((a, b) => {
+      const pa = pinSet.has(a.id) ? 0 : 1
+      const pb = pinSet.has(b.id) ? 0 : 1
+      if (pa !== pb) return pa - pb
+      const ta = new Date(a.updatedAt || 0).getTime() || 0
+      const tb = new Date(b.updatedAt || 0).getTime() || 0
+      return tb - ta
+    })
+  }, [myGists, bookmarked, pinSet])
+
+  const allUniqueGists = useMemo(
+    () => mergeGists(personalGists, starredGists),
+    [personalGists, starredGists]
+  )
+
+  const stats = useMemo(() => {
+    let pinnedCount = 0
+    let secretCount = 0
+    for (const g of allUniqueGists) {
+      if (pinSet.has(g.id)) pinnedCount++
+    }
+    for (const g of personalGists) {
+      if (!g.public) secretCount++
+    }
+    return {
+      myCount: personalGists.length,
+      starredCount: starredGists.length,
+      pinnedCount,
+      secretCount,
+    }
+  }, [allUniqueGists, personalGists, starredGists, pinSet])
+
   const visibleGists = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return gists.filter((g) => {
-      if (filter === "public" && !g.public) return false
-      if (filter === "secret" && g.public) return false
-      if (!q) return true
-      return (
+    const base =
+      filter === "starred"
+        ? starredGists
+        : filter === "pinned"
+          ? allUniqueGists.filter((g) => pinSet.has(g.id))
+          : filter === "secret"
+            ? personalGists.filter((g) => !g.public)
+            : personalGists
+    if (!q) return base
+    return base.filter(
+      (g) =>
         g.description.toLowerCase().includes(q) ||
-        g.files.some((f) => f.filename.toLowerCase().includes(q))
-      )
+        g.id.toLowerCase().includes(q) ||
+        (g.owner?.login || "").toLowerCase().includes(q) ||
+        g.files.some(
+          (f) =>
+            f.filename.toLowerCase().includes(q) ||
+            (f.language || "").toLowerCase().includes(q)
+        )
+    )
+  }, [personalGists, starredGists, allUniqueGists, filter, query, pinSet])
+
+  async function handleOpenAnyGist() {
+    const input = await Dialog.prompt({
+      title: "打开任意 Gist",
+      message: "输入 Gist ID 或完整链接（https://gist.github.com/...），将加入列表并立即访问。",
+      placeholder: "Gist ID 或链接",
+      confirmLabel: "打开",
+      cancelLabel: "取消",
     })
-  }, [gists, filter, query])
+    if (!input || !input.trim()) return
+    const id = parseGistIdInput(input)
+    setBusyMessage(`正在读取 Gist ${id.slice(0, 8)}…`)
+    try {
+      const detail = await getGist(id)
+      const nextBookmarks = upsertBookmarkedGist(detail)
+      if (!aliveRef.current) return
+      setBookmarked(nextBookmarks)
+      showToast(`已添加 ${detail.files[0]?.filename || detail.id.slice(0, 8)}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
 
   async function handleCreateGist() {
     const filename = newFilename.trim()
@@ -182,8 +526,8 @@ export function GistsPage() {
         files: { [filename]: { content: newContent } },
       })
       if (!aliveRef.current) return
-      const next = [created, ...gists.filter((g) => g.id !== created.id)]
-      setGists(next)
+      const next = [created, ...myGists.filter((g) => g.id !== created.id)]
+      setMyGists(next)
       writeCachedGists(next)
       setShowCreate(false)
       setNewDesc("")
@@ -197,16 +541,51 @@ export function GistsPage() {
     }
   }
 
-  async function confirmDelete() {
+  function handleTogglePin(gist: GitHubGist) {
+    const next = togglePinnedGist(gist.id)
+    setPinned(next)
+    const nowPinned = next.includes(gist.id)
+    const name = gist.files[0]?.filename || gist.id.slice(0, 8)
+    showToast(nowPinned ? `已置顶 ${name}` : `已取消置顶 ${name}`, "success")
+  }
+
+  async function handleUnstar(gist: GitHubGist) {
+    const name = gist.files[0]?.filename || gist.id.slice(0, 8)
+    setBusyMessage(`正在取消星标「${name}」…`)
+    try {
+      await unstarGist(gist.id)
+      if (!aliveRef.current) return
+      const next = starredGists.filter((g) => g.id !== gist.id)
+      setStarredGists(next)
+      writeCachedStarredGists(next)
+      showToast(`已取消星标 ${name}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("取消星标失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function confirmDeleteOrRemove() {
     const target = pendingDelete
     setPendingDelete(null)
     if (!target) return
+    const isExternalOnly = !myGistSet.has(target.id)
+    if (isExternalOnly) {
+      setBookmarked(removeBookmarkedGist(target.id))
+      setPinned(removePinnedGist(target.id))
+      showToast("已从列表移除", "success")
+      return
+    }
     setBusyMessage("正在删除 Gist…")
     try {
       await deleteGist(target.id)
       if (!aliveRef.current) return
-      const next = gists.filter((g) => g.id !== target.id)
-      setGists(next)
+      const next = myGists.filter((g) => g.id !== target.id)
+      setMyGists(next)
+      setStarredGists((prev) => prev.filter((g) => g.id !== target.id))
+      setBookmarked(removeBookmarkedGist(target.id))
+      setPinned(removePinnedGist(target.id))
       writeCachedGists(next)
       showToast("已删除 Gist", "success")
     } catch (e: any) {
@@ -217,13 +596,14 @@ export function GistsPage() {
   }
 
   const configured = hasToken()
+  const hasAnyGists = stats.myCount > 0 || stats.starredCount > 0
 
   return (
     <List
       navigationTitle="Gist"
       navigationBarTitleDisplayMode="large"
       onAppear={handleAppear}
-      refreshable={() => fetchPage(1, true, false)}
+      refreshable={() => refreshGists(false)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
       toast={
         toastState
@@ -250,7 +630,7 @@ export function GistsPage() {
           >
             <Section>
               <FormRow label="文件名" value={newFilename} onChanged={setNewFilename} prompt="例如 notes.md" />
-              <FormRow label="描述" value={newDesc} onChanged={setNewDesc} prompt="可选描述" />
+              <FormRow label="描述" value={newDesc} onChanged={setNewDesc} prompt="可选描述" multiline />
               <Toggle title="公开 Gist" value={newPublic} onChanged={setNewPublic} />
             </Section>
             <Section header={<Text>文件内容</Text>}>
@@ -266,11 +646,17 @@ export function GistsPage() {
         ),
       }}
       alert={{
-        title: "永久删除 Gist？",
+        title: pendingDelete
+          ? myGistSet.has(pendingDelete.id)
+            ? "永久删除 Gist？"
+            : "移除关注的 Gist？"
+          : "",
         message: (
           <Text>
             {pendingDelete
-              ? `将永久删除「${pendingDelete.files[0]?.filename || pendingDelete.description || pendingDelete.id}」，不可恢复。`
+              ? myGistSet.has(pendingDelete.id)
+                ? `将永久删除「${pendingDelete.files[0]?.filename || pendingDelete.description || pendingDelete.id}」，不可恢复。`
+                : `仅从当前列表移除「${pendingDelete.files[0]?.filename || pendingDelete.id}」，不会影响原 Gist。`
               : ""}
           </Text>
         ),
@@ -279,7 +665,11 @@ export function GistsPage() {
         actions: (
           <>
             <Button title="取消" role="cancel" action={() => setPendingDelete(null)} />
-            <Button title="删除" role="destructive" action={() => void confirmDelete()} />
+            <Button
+              title={pendingDelete && myGistSet.has(pendingDelete.id) ? "确认删除" : "移除"}
+              role="destructive"
+              action={() => void confirmDeleteOrRemove()}
+            />
           </>
         ),
       }}
@@ -291,188 +681,204 @@ export function GistsPage() {
             </Button>
           </ToolbarItem>
           <ToolbarItem placement="primaryAction">
-            {configured ? (
+            <Menu title="添加" fontWeight="semibold" systemImage="plus">
+              {configured ? (
+                <Button
+                  title="新建 Gist"
+                  systemImage="doc.badge.plus"
+                  action={() => { setCreateError(null); setShowCreate(true) }}
+                />
+              ) : null}
               <Button
-                action={() => { setCreateError(null); setShowCreate(true) }}
-              >
-                <Image systemName="plus" fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
-              </Button>
-            ) : (
-              <Text />
-            )}
+                title="打开任意 Gist（ID / 链接）"
+                systemImage="magnifyingglass"
+                action={() => void handleOpenAnyGist()}
+              />
+            </Menu>
           </ToolbarItem>
         </Toolbar>
       }
     >
-      {!configured ? (
+      {hasAnyGists ? (
         <Section>
-          <VStack alignment="center" spacing={10} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: Infinity }}>
+          <GistOverviewCard
+            myCount={stats.myCount}
+            starredCount={stats.starredCount}
+            pinnedCount={stats.pinnedCount}
+            secretCount={stats.secretCount}
+            activeFilter={filter}
+            onSelectFilter={setFilter}
+          />
+        </Section>
+      ) : null}
+
+      {error ? (
+        <Section>
+          <Text font="caption" foregroundStyle={COLOR_ORANGE}>
+            同步 Gist 失败：{error}（请确认 Token 包含 gist 权限）
+          </Text>
+        </Section>
+      ) : null}
+
+      {!configured && !hasAnyGists ? (
+        <Section>
+          <VStack alignment="center" spacing={12} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: Infinity }}>
             <ZStack
               alignment="center"
-              frame={{ width: 52, height: 52 }}
-              background={<RoundedRectangle cornerRadius={14} fill={GIST_BG.blue} />}
+              frame={{ width: 56, height: 56 }}
+              background={<RoundedRectangle cornerRadius={15} fill={SOFT_BG.blue} />}
             >
-              <Image systemName="doc.plaintext.fill" font={22} foregroundStyle={COLOR_ACCENT} />
+              <Image systemName="doc.plaintext.fill" font={24} foregroundStyle={COLOR_ACCENT} />
             </ZStack>
             <Text font="headline" fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
-              需要配置 GitHub Token
+              先配置 GitHub Token
             </Text>
             <Text font="subheadline" foregroundStyle={COLOR_SECONDARY_LABEL} multilineTextAlignment="center">
-              在底部「设置」页配置带 gist 权限的 Token 后，即可查看、新建、编辑和删除你的公开与私密 Gist。
+              在底部「设置」页配置带 gist 权限的 Token 后，即可直接管理你的公开、私密与星标 Gist。
             </Text>
+            <Button buttonStyle="plain" action={() => void handleOpenAnyGist()}>
+              <ZStack alignment="center" background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}>
+                <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} padding={{ horizontal: 16, vertical: 10 }}>
+                  先浏览公开 Gist（ID / 链接）
+                </Text>
+              </ZStack>
+            </Button>
           </VStack>
         </Section>
       ) : (
-        <>
-          {gists.length > 0 ? (
-            <Section>
-              <FilledSegmentedControl
-                value={filter}
-                options={[
-                  { value: "all" as GistFilter, title: "全部" },
-                  { value: "public" as GistFilter, title: "公开" },
-                  { value: "secret" as GistFilter, title: "私密" },
-                ]}
-                onChanged={setFilter}
-              />
-            </Section>
-          ) : null}
-
-          {error ? (
-            <Section>
-              <Text font="caption" foregroundStyle={COLOR_ORANGE}>
-                同步 Gist 失败：{error}（请确认 Token 包含 gist 权限）
+        <Section
+          header={
+            <HStack alignment="center">
+              <Text>
+                {filter === "starred" ? "星标 Gist" : filter === "pinned" ? "置顶 Gist" : filter === "secret" ? "私密 Gist" : "我的 Gist"}（{visibleGists.length}）
               </Text>
-            </Section>
+              <Spacer />
+              <Text font="caption" foregroundStyle={COLOR_TERTIARY_LABEL || COLOR_SECONDARY_LABEL}>
+                {loading ? "正在刷新…" : "下拉刷新"}
+              </Text>
+            </HStack>
+          }
+          footer={
+            filter === "all" && hasMore ? (
+              <HStack frame={{ maxWidth: Infinity }}>
+                <Spacer />
+                <Button
+                  title={loadingMore ? "加载中…" : "加载更多 Gist"}
+                  disabled={loadingMore}
+                  action={() => void loadMoreGists()}
+                />
+                <Spacer />
+              </HStack>
+            ) : undefined
+          }
+        >
+          {hasAnyGists ? (
+            <HStack alignment="center" spacing={8}>
+              <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+              <TextField title="搜索文件名、描述或语言" value={query} onChanged={setQuery} />
+              {query ? (
+                <Button buttonStyle="plain" action={() => setQuery("")}>
+                  <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                </Button>
+              ) : null}
+            </HStack>
           ) : null}
 
-          <Section
-            header={
-              <HStack alignment="center">
-                <Text>Gist（{visibleGists.length}）</Text>
-                <Spacer />
-                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                  {loading ? "加载中…" : "下拉刷新"}
-                </Text>
-              </HStack>
-            }
-            footer={
-              hasMore ? (
-                <HStack frame={{ maxWidth: Infinity }}>
-                  <Spacer />
-                  <Button
-                    title={loadingMore ? "加载中…" : "加载更多 Gist"}
-                    disabled={loadingMore}
-                    action={() => void fetchPage(page + 1, false)}
-                  />
-                  <Spacer />
-                </HStack>
-              ) : undefined
-            }
-          >
-            {gists.length > 0 ? (
-              <HStack alignment="center" spacing={8}>
-                <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-                <TextField title="搜索文件名或描述" value={query} onChanged={setQuery} />
-                {query ? (
-                  <Button buttonStyle="plain" action={() => setQuery("")}>
-                    <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-                  </Button>
-                ) : null}
-              </HStack>
-            ) : null}
-
-            {loading && gists.length === 0 ? (
-              <HStack spacing={8}>
-                <ProgressView />
-                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载 Gist…</Text>
-              </HStack>
-            ) : visibleGists.length === 0 ? (
-              <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无 Gist，点击右上角 + 新建</Text>
-            ) : (
-              visibleGists.map((gist) => {
-                const primaryName = gist.files[0]?.filename || gist.description || gist.id.slice(0, 8)
-                const subParts: string[] = []
-                subParts.push(`${gist.files.length} 个文件`)
-                if (gist.files[0]?.language) subParts.push(gist.files[0].language)
-                if (gist.updatedAt) subParts.push(relativeTime(gist.updatedAt))
-                return (
-                  <HStack
-                    key={gist.id}
-                    alignment="center"
-                    trailingSwipeActions={{
-                      allowsFullSwipe: false,
-                      actions: [
-                        <Button
-                          title="复制链接"
-                          tint="systemBlue"
-                          action={async () => {
-                            await Pasteboard.setString(gist.htmlUrl)
-                            showToast("已复制 Gist 链接", "success")
-                          }}
-                        />,
-                        <Button
-                          title="删除"
-                          tint="systemRed"
-                          action={() => setPendingDelete(gist)}
-                        />,
-                      ],
-                    }}
+          {loading && !hasAnyGists ? (
+            <HStack spacing={8}>
+              <ProgressView />
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在从 GitHub 加载 Gist…</Text>
+            </HStack>
+          ) : visibleGists.length === 0 ? (
+            <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
+              {filter === "starred" ? "暂无星标 Gist" : filter === "pinned" ? "暂无置顶 Gist" : "没有匹配的 Gist"}
+            </Text>
+          ) : (
+            visibleGists.map((gist) => {
+              const isPinned = pinSet.has(gist.id)
+              const isStarred = starredSet.has(gist.id)
+              const isOwned = myGistSet.has(gist.id)
+              return (
+                <HStack
+                  key={`${filter}:${gist.id}`}
+                  alignment="center"
+                  trailingSwipeActions={{
+                    allowsFullSwipe: false,
+                    actions: filter === "starred"
+                      ? [
+                          <Button
+                            title={isPinned ? "取消置顶" : "置顶"}
+                            tint="systemOrange"
+                            action={() => handleTogglePin(gist)}
+                          />,
+                          <Button
+                            title="取消星标"
+                            tint="systemRed"
+                            action={() => void handleUnstar(gist)}
+                          />,
+                        ]
+                      : [
+                          <Button
+                            title={isPinned ? "取消置顶" : "置顶"}
+                            tint="systemOrange"
+                            action={() => handleTogglePin(gist)}
+                          />,
+                          <Button
+                            title="复制链接"
+                            tint="systemBlue"
+                            action={async () => {
+                              await Pasteboard.setString(gist.htmlUrl)
+                              showToast("已复制 Gist 链接", "success")
+                            }}
+                          />,
+                          <Button
+                            title={isOwned ? "删除" : "移除"}
+                            tint="systemRed"
+                            action={() => setPendingDelete(gist)}
+                          />,
+                        ],
+                  }}
+                >
+                  <NavigationLink
+                    destination={
+                      <GistDetailPage
+                        gistId={gist.id}
+                        initialGist={gist}
+                        initialStarred={isStarred}
+                        onUpdated={(updated) => {
+                          setMyGists((prev) => prev.map((g) => (g.id === updated.id ? updated : g)))
+                          setStarredGists((prev) => prev.map((g) => (g.id === updated.id ? updated : g)))
+                        }}
+                        onDeleted={(deletedId) => {
+                          setMyGists((prev) => prev.filter((g) => g.id !== deletedId))
+                          setStarredGists((prev) => prev.filter((g) => g.id !== deletedId))
+                          setBookmarked(removeBookmarkedGist(deletedId))
+                          setPinned(removePinnedGist(deletedId))
+                        }}
+                        onStarChanged={(targetId, nowStarred, nextGist) => {
+                          setStarredGists((prev) => {
+                            const filtered = prev.filter((g) => g.id !== targetId)
+                            const next = nowStarred && nextGist ? [nextGist, ...filtered] : filtered
+                            try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
+                            return next
+                          })
+                        }}
+                      />
+                    }
                   >
-                    <NavigationLink
-                      destination={
-                        <GistDetailPage
-                          gistId={gist.id}
-                          initialGist={gist}
-                          onUpdated={(updated) => {
-                            setGists((prev) => prev.map((g) => (g.id === updated.id ? updated : g)))
-                          }}
-                          onDeleted={(deletedId) => {
-                            setGists((prev) => prev.filter((g) => g.id !== deletedId))
-                          }}
-                        />
-                      }
-                    >
-                      <HStack alignment="center" spacing={12} padding={{ vertical: 4 }}>
-                        <ZStack
-                          alignment="center"
-                          frame={{ width: 34, height: 34 }}
-                          background={<RoundedRectangle cornerRadius={9} fill={gist.public ? GIST_BG.green : GIST_BG.purple} />}
-                          fixedSize
-                        >
-                          <Image
-                            systemName={gist.public ? "doc.plaintext.fill" : "lock.doc.fill"}
-                            font={15}
-                            foregroundStyle={gist.public ? COLOR_GREEN : COLOR_PURPLE}
-                          />
-                        </ZStack>
-                        <VStack alignment="leading" spacing={3}>
-                          <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
-                            {primaryName}
-                          </Text>
-                          {gist.description && gist.description !== primaryName ? (
-                            <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                              {gist.description}
-                            </Text>
-                          ) : null}
-                          <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                            {subParts.join(" · ")}
-                          </Text>
-                        </VStack>
-                        <Spacer minLength={4} />
-                        <GistPill
-                          text={gist.public ? "公开" : "私密"}
-                          fgColor={gist.public ? COLOR_GREEN : COLOR_PURPLE}
-                          bgColor={gist.public ? GIST_BG.green : GIST_BG.purple}
-                        />
-                      </HStack>
-                    </NavigationLink>
-                  </HStack>
-                )
-              })
-            )}
-          </Section>
-        </>
+                    <GistRow
+                      gist={gist}
+                      pinned={isPinned}
+                      starred={isStarred}
+                      currentLogin={currentLogin}
+                      forceShowOwner={filter === "starred"}
+                    />
+                  </NavigationLink>
+                </HStack>
+              )
+            })
+          )}
+        </Section>
       )}
     </List>
   )

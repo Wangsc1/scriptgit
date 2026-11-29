@@ -1,8 +1,11 @@
 /**
- * pages/GistDetailPage.tsx - 单个 Gist 详情与文件在线编辑页（v2.0）
+ * pages/GistDetailPage.tsx - 单个 Gist 详情与文件在线编辑页（全面参照 RepoDetailPage + GitHubFilesPage 设计）
  *
- * 支持查看 Gist 全部文件、使用 CodeMirror 在线编辑保存、新增/重命名/删除文件、
- * 修改描述、复制 Raw 链接与网页链接及删除 Gist。
+ * - 顶部信息卡对齐仓库主页（作者头像、名称、公开/私密徽章、完整描述、可点击星标切换、文件/评论计数与更新时间）
+ * - 进入或从编辑器返回自动静默刷新 + 内存快照缓存（零跳动）
+ * - 修改 Gist 描述使用多行 FormSheet（完整显示不截断）
+ * - 文件行全宽可点击（带原生按压高亮）、左滑复制 Raw/重命名/删除；在线编辑保留底部 +/- 改动项切换栏
+ * - 若包含 Markdown 文件，底部按 GitHub 官方客户端主题实时渲染预览
  */
 
 import {
@@ -15,10 +18,12 @@ import {
   Menu,
   Navigation,
   ProgressView,
+  RoundedRectangle,
   ScrollView,
   Section,
   Spacer,
   Text,
+  TextField,
   VStack,
   ZStack,
   useEffect,
@@ -27,13 +32,25 @@ import {
   useRef,
   useState,
 } from "scripting"
-import { deleteGist, getGist, updateGist } from "../api/githubApi"
+import {
+  deleteGist,
+  getGist,
+  isGistStarred,
+  starGist,
+  unstarGist,
+  updateGist,
+} from "../api/githubApi"
 import type { GitHubGist, GitHubGistFile } from "../types/github"
+import { isGistPinned, togglePinnedGist } from "../services/remoteStore"
+import { AvatarView } from "../components/AvatarView"
+import { BusyOverlay } from "../components/BusyOverlay"
 import { DiffViewer } from "../components/DiffViewer"
 import { FileChangeSwitcher } from "../components/FileChangeSwitcher"
+import { FormSheet } from "../components/FormSheet"
+import { GitHubMarkdown } from "../components/GitHubMarkdown"
+import { ImageViewer } from "../components/ImageViewer"
 import { LocalCodeEditor } from "../components/LocalCodeEditor"
 import { createLocalCodeEditorController } from "../services/localCodeEditor"
-import { BusyOverlay } from "../components/BusyOverlay"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { countDiffLines, diffTextsToFileDiff, type FileDiff } from "../utils/patchDiff"
@@ -42,15 +59,62 @@ import {
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
+  COLOR_ORANGE,
   COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
 
 const BADGE_BG = {
+  blue: { light: "rgba(0, 122, 255, 0.12)", dark: "rgba(10, 132, 255, 0.22)" },
   green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
   purple: { light: "rgba(175, 82, 222, 0.12)", dark: "rgba(191, 90, 242, 0.22)" },
 } as const
+
+interface GistDetailSnapshot {
+  gist: GitHubGist
+  starred: boolean
+}
+
+const gistSnapshotCache = new Map<string, GistDetailSnapshot>()
+
+function getGistSnapshot(gistId: string): GistDetailSnapshot | undefined {
+  return gistSnapshotCache.get(gistId)
+}
+
+function saveGistSnapshot(gistId: string, snap: GistDetailSnapshot): void {
+  if (gistSnapshotCache.has(gistId)) gistSnapshotCache.delete(gistId)
+  gistSnapshotCache.set(gistId, snap)
+  while (gistSnapshotCache.size > 30) {
+    const oldest = gistSnapshotCache.keys().next().value
+    if (oldest === undefined) break
+    gistSnapshotCache.delete(oldest)
+  }
+}
+
+function MetaPill({
+  text,
+  fgColor,
+  bgColor,
+}: {
+  text: string
+  fgColor: string
+  bgColor: { light: string; dark: string }
+}) {
+  return (
+    <ZStack alignment="center" background={<Capsule fill={bgColor} />} fixedSize>
+      <Text
+        font={11}
+        fontWeight="medium"
+        foregroundStyle={fgColor as any}
+        lineLimit={1}
+        padding={{ horizontal: 8, vertical: 3 }}
+      >
+        {text}
+      </Text>
+    </ZStack>
+  )
+}
 
 function editorExt(name: string): "tsx" | "ts" | "js" | "jsx" | "txt" | "md" | "css" | "html" | "json" {
   const ext = name.split(".").pop()?.toLowerCase() || "txt"
@@ -295,65 +359,143 @@ function GistFileEditorView({
 export function GistDetailPage({
   gistId,
   initialGist,
+  initialStarred,
   onUpdated,
   onDeleted,
+  onStarChanged,
 }: {
   gistId: string
   initialGist?: GitHubGist
+  initialStarred?: boolean
   onUpdated?: (gist: GitHubGist) => void
   onDeleted?: (id: string) => void
+  onStarChanged?: (id: string, starred: boolean, gist?: GitHubGist) => void
 }) {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
-  const [gist, setGist] = useState<GitHubGist | null>(initialGist ?? null)
-  const [loading, setLoading] = useState(true)
+  const cachedSnap = getGistSnapshot(gistId)
+  const seedGist = cachedSnap?.gist ?? initialGist ?? null
+
+  const [gist, setGist] = useState<GitHubGist | null>(seedGist)
+  const [starred, setStarred] = useState<boolean>(
+    initialStarred !== undefined ? Boolean(initialStarred) : Boolean(cachedSnap?.starred)
+  )
+  const [pinned, setPinned] = useState(() => isGistPinned(gistId))
+  const [loading, setLoading] = useState(!seedGist || seedGist.files.every((f) => f.content === undefined))
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [editingFile, setEditingFile] = useState<{ filename: string; content: string } | null>(null)
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
-  const aliveRef = useRef(true)
+  const [showEditDesc, setShowEditDesc] = useState(false)
+  const [descDraft, setDescDraft] = useState("")
+  const [descSaving, setDescSaving] = useState(false)
+  const [descError, setDescError] = useState<string | null>(null)
 
-  async function load() {
-    setLoading(true)
+  const aliveRef = useRef(true)
+  const loadSeqRef = useRef(0)
+  const inFlightRef = useRef(false)
+
+  async function loadAll(silent = false) {
+    if (inFlightRef.current && silent) return
+    const seq = ++loadSeqRef.current
+    inFlightRef.current = true
+    if (!silent && !gist) setLoading(true)
+    setRefreshing(true)
     setError(null)
     try {
-      const full = await getGist(gistId)
-      if (!aliveRef.current) return
-      setGist(full)
-      onUpdated?.(full)
+      const [fullRes, starRes] = await Promise.allSettled([
+        getGist(gistId),
+        isGistStarred(gistId),
+      ])
+      if (!aliveRef.current || seq !== loadSeqRef.current) return
+      let nextGist = gist
+      if (fullRes.status === "fulfilled") {
+        nextGist = fullRes.value
+        setGist(fullRes.value)
+        onUpdated?.(fullRes.value)
+      } else if (!nextGist) {
+        throw fullRes.reason
+      }
+      const nextStarred = starRes.status === "fulfilled" ? starRes.value : starred
+      if (starRes.status === "fulfilled") setStarred(starRes.value)
+      if (nextGist) {
+        saveGistSnapshot(gistId, { gist: nextGist, starred: nextStarred })
+      }
     } catch (e: any) {
-      if (aliveRef.current) setError(String(e?.message || e))
+      if (aliveRef.current && seq === loadSeqRef.current) setError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) setLoading(false)
+      if (seq === loadSeqRef.current) inFlightRef.current = false
+      if (aliveRef.current && seq === loadSeqRef.current) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   }
 
   useEffect(() => {
     aliveRef.current = true
-    void load()
-    return () => { aliveRef.current = false }
+    void loadAll(false)
+    return () => {
+      aliveRef.current = false
+      loadSeqRef.current++
+    }
   }, [gistId])
 
-  async function handleEditDescription() {
-    if (!gist) return
-    const next = await Dialog.prompt({
-      title: "修改 Gist 描述",
-      defaultValue: gist.description || "",
-      confirmLabel: "保存",
-      cancelLabel: "取消",
-    })
-    if (next == null) return
-    setBusyMessage("正在保存描述…")
+  function handleAppear() {
+    setPinned(isGistPinned(gistId))
+    void loadAll(true)
+  }
+
+  async function handleToggleStar() {
+    const target = !starred
+    setBusyMessage(target ? "正在添加星标…" : "正在取消星标…")
     try {
-      const updated = await updateGist(gist.id, { description: next.trim() })
+      if (target) await starGist(gistId)
+      else await unstarGist(gistId)
       if (!aliveRef.current) return
-      setGist(updated)
-      onUpdated?.(updated)
-      showToast("描述已更新", "success")
+      setStarred(target)
+      if (gist) saveGistSnapshot(gistId, { gist, starred: target })
+      onStarChanged?.(gistId, target, gist ?? undefined)
+      showToast(target ? "已添加星标" : "已取消星标", "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("更新失败：" + String(e?.message || e), "error")
+      if (aliveRef.current) showToast("星标操作失败：" + String(e?.message || e), "error")
     } finally {
       if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  function handleTogglePin() {
+    togglePinnedGist(gistId)
+    const nowPinned = isGistPinned(gistId)
+    setPinned(nowPinned)
+    showToast(nowPinned ? "已置顶到列表" : "已取消置顶", "success")
+  }
+
+  function handleEditDescription() {
+    if (!gist) return
+    setDescDraft(gist.description || "")
+    setDescError(null)
+    setShowEditDesc(true)
+  }
+
+  async function handleSaveDescription() {
+    if (!gist || descSaving) return
+    setDescSaving(true)
+    setDescError(null)
+    try {
+      const updated = await updateGist(gist.id, { description: descDraft.trim() })
+      if (!aliveRef.current) return
+      setGist(updated)
+      saveGistSnapshot(gistId, { gist: updated, starred })
+      onUpdated?.(updated)
+      setShowEditDesc(false)
+      showToast("描述已更新", "success")
+    } catch (e: any) {
+      if (aliveRef.current) setDescError("更新失败：" + String(e?.message || e))
+    } finally {
+      if (aliveRef.current) setDescSaving(false)
     }
   }
 
@@ -387,6 +529,7 @@ export function GistDetailPage({
       })
       if (!aliveRef.current) return
       setGist(updated)
+      saveGistSnapshot(gistId, { gist: updated, starred })
       onUpdated?.(updated)
       showToast("文件已重命名", "success")
     } catch (e: any) {
@@ -411,6 +554,7 @@ export function GistDetailPage({
       })
       if (!aliveRef.current) return
       setGist(updated)
+      saveGistSnapshot(gistId, { gist: updated, starred })
       onUpdated?.(updated)
       showToast("已删除文件", "success")
     } catch (e: any) {
@@ -426,6 +570,7 @@ export function GistDetailPage({
     try {
       await deleteGist(gistId)
       if (!aliveRef.current) return
+      gistSnapshotCache.delete(gistId)
       onDeleted?.(gistId)
       dismiss()
     } catch (e: any) {
@@ -435,14 +580,23 @@ export function GistDetailPage({
     }
   }
 
-  const title = gist?.files[0]?.filename || "Gist 详情"
+  const displayTitle = gist?.files[0]?.filename || "Gist 详情"
+  const webUrl = gist?.htmlUrl || `https://gist.github.com/${gistId}`
+  const markdownPreviewFile = useMemo(
+    () =>
+      gist?.files.find(
+        (f) => /\.md$/i.test(f.filename) && typeof f.content === "string" && f.content.trim().length > 0
+      ) ?? null,
+    [gist]
+  )
 
   return (
     <List
-      navigationTitle={title}
+      navigationTitle={displayTitle}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={load}
+      onAppear={handleAppear}
+      refreshable={() => loadAll(false)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
       toast={
         toastState
@@ -455,6 +609,45 @@ export function GistDetailPage({
             }
           : undefined
       }
+      fullScreenCover={{
+        isPresented: previewImageUrl !== null,
+        onChanged: (presented: boolean) => { if (!presented) setPreviewImageUrl(null) },
+        content: previewImageUrl ? (
+          <ImageViewer key={previewImageUrl} url={previewImageUrl} onClose={() => setPreviewImageUrl(null)} />
+        ) : <></>,
+      }}
+      sheet={{
+        isPresented: showEditDesc,
+        onChanged: (presented: boolean) => {
+          if (!presented && !descSaving) {
+            setShowEditDesc(false)
+            setDescError(null)
+          }
+        },
+        content: (
+          <FormSheet
+            navigationTitle="修改 Gist 描述"
+            confirmTitle={descSaving ? "保存中…" : "保存"}
+            confirmDisabled={descSaving}
+            error={descError}
+            onCancel={() => { setShowEditDesc(false); setDescError(null) }}
+            onConfirm={() => void handleSaveDescription()}
+          >
+            <Section
+              header={<Text textCase={null}>{displayTitle}</Text>}
+              footer={<Text>留空保存可清空 Gist 描述。</Text>}
+            >
+              <TextField
+                title="输入 Gist 描述"
+                value={descDraft}
+                onChanged={setDescDraft}
+                axis="vertical"
+                lineLimit={{ min: 4, max: 14 }}
+              />
+            </Section>
+          </FormSheet>
+        ),
+      }}
       navigationDestination={{
         isPresented: editingFile !== null,
         onChanged: (presented: boolean) => { if (!presented) setEditingFile(null) },
@@ -467,6 +660,7 @@ export function GistDetailPage({
             onClose={() => setEditingFile(null)}
             onSaved={(updated) => {
               setGist(updated)
+              saveGistSnapshot(gistId, { gist: updated, starred })
               onUpdated?.(updated)
             }}
           />
@@ -474,7 +668,7 @@ export function GistDetailPage({
       }}
       alert={{
         title: "永久删除此 Gist？",
-        message: <Text>删除后不可恢复。</Text>,
+        message: <Text>将不可逆地删除「{displayTitle}」及其全部文件。</Text>,
         isPresented: showDeleteAlert,
         onChanged: (presented: boolean) => { if (!presented) setShowDeleteAlert(false) },
         actions: (
@@ -487,22 +681,32 @@ export function GistDetailPage({
       toolbar={{
         topBarTrailing: gist ? (
           <Menu title="更多" systemImage="ellipsis.circle">
+            <Button
+              title={starred ? "取消星标" : "点星标"}
+              systemImage={starred ? "star.slash" : "star"}
+              action={() => void handleToggleStar()}
+            />
+            <Button
+              title={pinned ? "取消置顶" : "置顶 Gist"}
+              systemImage={pinned ? "pin.slash" : "pin"}
+              action={handleTogglePin}
+            />
             <Button title="新增文件" systemImage="doc.badge.plus" action={() => void handleAddFile()} />
-            <Button title="修改描述" systemImage="pencil" action={() => void handleEditDescription()} />
+            <Button title="修改描述" systemImage="pencil" action={handleEditDescription} />
             <Button
               title="复制 Gist 链接"
               systemImage="link"
               action={async () => {
-                await Pasteboard.setString(gist.htmlUrl)
+                await Pasteboard.setString(webUrl)
                 showToast("已复制链接", "success")
               }}
             />
             <Button
-              title="在浏览器打开"
+              title="在浏览器中打开"
               systemImage="safari"
               action={() => {
                 if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
-                  void Safari.openURL(gist.htmlUrl)
+                  void Safari.openURL(webUrl)
                 }
               }}
             />
@@ -522,115 +726,185 @@ export function GistDetailPage({
         </Section>
       ) : null}
 
-      {gist ? (
-        <>
-          <Section header={<Text>Gist 信息</Text>}>
-            <HStack alignment="center" spacing={8}>
-              <Text font={16} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
-                {gist.description || "无描述"}
+      <Section>
+        <VStack alignment="leading" spacing={10} padding={{ vertical: 4 }}>
+          <HStack alignment="center" spacing={10}>
+            <AvatarView url={gist?.owner?.avatarUrl} size={32} />
+            <VStack alignment="leading" spacing={2}>
+              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                {gist?.owner?.login || "Gist"}
               </Text>
-              <Spacer />
-              <ZStack
-                alignment="center"
-                background={<Capsule fill={gist.public ? BADGE_BG.green : BADGE_BG.purple} />}
-                fixedSize
-              >
-                <Text
-                  font={11}
-                  fontWeight="semibold"
-                  foregroundStyle={gist.public ? COLOR_GREEN : COLOR_PURPLE}
-                  padding={{ horizontal: 8, vertical: 3 }}
-                >
-                  {gist.public ? "公开" : "私密"}
-                </Text>
-              </ZStack>
-            </HStack>
-            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-              {gist.files.length} 个文件 · 更新于 {gist.updatedAt ? relativeTime(gist.updatedAt) : ""}
-            </Text>
-          </Section>
+              <Text font={18} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                {displayTitle}
+              </Text>
+            </VStack>
+            <Spacer />
+            {gist ? (
+              <MetaPill
+                text={gist.public ? "公开" : "私密"}
+                fgColor={gist.public ? COLOR_GREEN : COLOR_PURPLE}
+                bgColor={gist.public ? BADGE_BG.green : BADGE_BG.purple}
+              />
+            ) : null}
+          </HStack>
 
-          <Section
-            header={
-              <HStack alignment="center">
-                <Text>文件（{gist.files.length}）</Text>
-                <Spacer />
-                <Button title="新增" action={() => void handleAddFile()} />
+          {gist?.description ? (
+            <Text font={14} foregroundStyle={COLOR_LABEL}>
+              {gist.description}
+            </Text>
+          ) : null}
+
+          <HStack alignment="center" spacing={12}>
+            <Button buttonStyle="plain" action={() => void handleToggleStar()}>
+              <HStack alignment="center" spacing={3}>
+                <Image
+                  systemName={starred ? "star.fill" : "star"}
+                  font={12}
+                  foregroundStyle={starred ? COLOR_ORANGE : COLOR_SECONDARY_LABEL}
+                />
+                <Text font={12} foregroundStyle={starred ? COLOR_ORANGE : COLOR_SECONDARY_LABEL}>
+                  {starred ? "已星标" : "星标"}
+                </Text>
               </HStack>
-            }
-          >
-            {loading && gist.files.every((f) => f.content === undefined) ? (
-              <HStack spacing={8}>
-                <ProgressView />
-                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载文件内容…</Text>
-              </HStack>
-            ) : (
-              gist.files.map((file) => (
-                <Button
-                  key={file.filename}
-                  buttonStyle="plain"
-                  frame={{ maxWidth: Infinity, alignment: "leading" }}
-                  action={() => {
-                    if (file.truncated) {
-                      showToast("文件过大已被 GitHub 截断，请复制 Raw 链接查看", "warning")
-                      return
-                    }
-                    setEditingFile({ filename: file.filename, content: file.content ?? "" })
-                  }}
-                  trailingSwipeActions={{
-                    allowsFullSwipe: false,
-                    actions: [
-                      <Button
-                        title="Raw 链接"
-                        tint="systemBlue"
-                        action={async () => {
-                          await Pasteboard.setString(file.rawUrl)
-                          showToast("已复制 Raw 链接", "success")
-                        }}
-                      />,
-                      <Button
-                        title="重命名"
-                        tint="systemOrange"
-                        action={() => void handleRenameFile(file)}
-                      />,
-                      ...(gist.files.length > 1
-                        ? [
-                            <Button
-                              title="删除"
-                              tint="systemRed"
-                              action={() => void handleDeleteFile(file)}
-                            />,
-                          ]
-                        : []),
-                    ],
-                  }}
-                >
-                  <HStack alignment="center" spacing={10} padding={{ vertical: 2 }} frame={{ maxWidth: Infinity, alignment: "leading" }}>
-                    <Image systemName="doc.text" font={15} foregroundStyle={COLOR_ACCENT} />
-                    <VStack alignment="leading" spacing={2}>
-                      <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
-                        {file.filename}
-                      </Text>
-                      <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                        {file.language || file.type} · {formatBytes(file.size)}
-                      </Text>
-                    </VStack>
-                    <Spacer />
-                    <Image systemName="chevron.right" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
-                  </HStack>
-                </Button>
-              ))
-            )}
-          </Section>
-        </>
-      ) : (
-        <Section>
+            </Button>
+            <HStack alignment="center" spacing={3}>
+              <Image systemName="doc.plaintext" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
+              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                {gist?.files.length ?? 0} 个文件
+              </Text>
+            </HStack>
+            {gist?.files[0]?.language ? (
+              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                {gist.files[0].language}
+              </Text>
+            ) : null}
+            <Spacer />
+            {refreshing ? (
+              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>刷新中…</Text>
+            ) : gist?.updatedAt ? (
+              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                更新于 {relativeTime(gist.updatedAt)}
+              </Text>
+            ) : null}
+          </HStack>
+        </VStack>
+      </Section>
+
+      <Section
+        header={
+          <HStack alignment="center">
+            <Text>代码与文件（{gist?.files.length ?? 0}）</Text>
+            <Spacer />
+            {gist ? <Button title="新增" action={() => void handleAddFile()} /> : null}
+          </HStack>
+        }
+      >
+        {loading && (!gist || gist.files.every((f) => f.content === undefined)) ? (
           <HStack spacing={8}>
             <ProgressView />
-            <Text foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载 Gist…</Text>
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载文件内容…</Text>
           </HStack>
+        ) : !gist || gist.files.length === 0 ? (
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无文件</Text>
+        ) : (
+          gist.files.map((file) => {
+            const metaParts: string[] = [formatBytes(file.size)]
+            if (file.language) metaParts.push(file.language)
+            return (
+              <Button
+                key={file.filename}
+                frame={{ maxWidth: Infinity, alignment: "leading" }}
+                action={() => {
+                  if (file.truncated) {
+                    showToast("文件过大已被 GitHub 截断，请复制 Raw 链接查看", "warning")
+                    return
+                  }
+                  setEditingFile({ filename: file.filename, content: file.content ?? "" })
+                }}
+                trailingSwipeActions={{
+                  allowsFullSwipe: false,
+                  actions: [
+                    <Button
+                      title="Raw 链接"
+                      tint="systemBlue"
+                      action={async () => {
+                        await Pasteboard.setString(file.rawUrl)
+                        showToast("已复制 Raw 链接", "success")
+                      }}
+                    />,
+                    <Button
+                      title="重命名"
+                      tint="systemOrange"
+                      action={() => void handleRenameFile(file)}
+                    />,
+                    ...(gist.files.length > 1
+                      ? [
+                          <Button
+                            title="删除"
+                            tint="systemRed"
+                            action={() => void handleDeleteFile(file)}
+                          />,
+                        ]
+                      : []),
+                  ],
+                }}
+              >
+                <HStack
+                  alignment="center"
+                  spacing={10}
+                  padding={{ vertical: 2 }}
+                  frame={{ maxWidth: Infinity, alignment: "leading" }}
+                  contentShape={{ kind: "interaction", shape: "rect" }}
+                >
+                  <ZStack
+                    alignment="center"
+                    frame={{ width: 28, height: 28 }}
+                    background={<RoundedRectangle cornerRadius={7} fill={BADGE_BG.blue} />}
+                    fixedSize
+                  >
+                    <Image systemName="doc.text" font={13} foregroundStyle={COLOR_ACCENT} />
+                  </ZStack>
+                  <VStack alignment="leading" spacing={2}>
+                    <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                      {file.filename}
+                    </Text>
+                    <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                      {metaParts.join(" · ")}
+                    </Text>
+                  </VStack>
+                  <Spacer />
+                  <Image systemName="chevron.right" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                </HStack>
+              </Button>
+            )
+          })
+        )}
+      </Section>
+
+      {markdownPreviewFile ? (
+        <Section
+          header={
+            <HStack alignment="center" spacing={6}>
+              <Image systemName="doc.text" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />
+              <Text font={13} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} textCase={null}>
+                {markdownPreviewFile.filename}
+              </Text>
+            </HStack>
+          }
+        >
+          <VStack
+            alignment="leading"
+            frame={{ maxWidth: Infinity, alignment: "leading" }}
+            listRowInsets={{ top: 14, bottom: 18, leading: 16, trailing: 16 }}
+          >
+            <GitHubMarkdown
+              content={markdownPreviewFile.content || ""}
+              fullName={gist?.owner?.login ? `${gist.owner.login}/${gist.id}` : gistId}
+              onImageTap={(url) => setPreviewImageUrl(url)}
+            />
+          </VStack>
         </Section>
-      )}
+      ) : null}
     </List>
   )
 }

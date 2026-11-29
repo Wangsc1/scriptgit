@@ -19,7 +19,10 @@ const KEYS = {
   cachedRepos: PREFIX + "cachedRepos",
   cachedReposAt: PREFIX + "cachedReposAt",
   cachedStarredRepos: PREFIX + "cachedStarredRepos",
+  pinnedGists: PREFIX + "pinnedGists",
+  bookmarkedGists: PREFIX + "bookmarkedGists",
   cachedGists: PREFIX + "cachedGists",
+  cachedStarredGists: PREFIX + "cachedStarredGists",
   cachedNotifications: PREFIX + "cachedNotifications",
   cachedNotificationActivities: PREFIX + "cachedNotificationActivities",
 } as const
@@ -116,7 +119,56 @@ export function writeCachedStarredRepos(repos: GitHubRepo[]): void {
   Storage.set(KEYS.cachedStarredRepos, repos.map((r) => ({ ...r })))
 }
 
-// === Gist 列表缓存 ===
+// === Gist 置顶、外部关注与列表缓存 ===
+
+export function readPinnedGists(): string[] {
+  const raw = Storage.get<string[]>(KEYS.pinnedGists)
+  return Array.isArray(raw) ? raw.filter((v) => typeof v === "string" && v.trim().length > 0) : []
+}
+
+export function isGistPinned(gistId: string): boolean {
+  const id = String(gistId || "").trim()
+  return Boolean(id) && readPinnedGists().includes(id)
+}
+
+export function togglePinnedGist(gistId: string): string[] {
+  const id = String(gistId || "").trim()
+  if (!id) return readPinnedGists()
+  const current = readPinnedGists()
+  const next = current.includes(id) ? current.filter((x) => x !== id) : [id, ...current]
+  Storage.set(KEYS.pinnedGists, next)
+  return next
+}
+
+export function removePinnedGist(gistId: string): string[] {
+  const id = String(gistId || "").trim()
+  const current = readPinnedGists()
+  const next = current.filter((x) => x !== id)
+  if (next.length !== current.length) Storage.set(KEYS.pinnedGists, next)
+  return next
+}
+
+export function readBookmarkedGists(): GitHubGist[] {
+  const raw = Storage.get<GitHubGist[]>(KEYS.bookmarkedGists)
+  return Array.isArray(raw) ? raw.map((g) => ({ ...g, files: [...(g.files || [])] })) : []
+}
+
+export function upsertBookmarkedGist(gist: GitHubGist): GitHubGist[] {
+  const current = readBookmarkedGists()
+  const next = [
+    { ...gist, files: [...(gist.files || [])] },
+    ...current.filter((g) => g.id !== gist.id),
+  ]
+  Storage.set(KEYS.bookmarkedGists, next)
+  return next
+}
+
+export function removeBookmarkedGist(gistId: string): GitHubGist[] {
+  const current = readBookmarkedGists()
+  const next = current.filter((g) => g.id !== gistId)
+  if (next.length !== current.length) Storage.set(KEYS.bookmarkedGists, next)
+  return next
+}
 
 export function readCachedGists(): GitHubGist[] {
   const raw = Storage.get<GitHubGist[]>(KEYS.cachedGists)
@@ -125,6 +177,15 @@ export function readCachedGists(): GitHubGist[] {
 
 export function writeCachedGists(gists: GitHubGist[]): void {
   Storage.set(KEYS.cachedGists, gists)
+}
+
+export function readCachedStarredGists(): GitHubGist[] {
+  const raw = Storage.get<GitHubGist[]>(KEYS.cachedStarredGists)
+  return Array.isArray(raw) ? raw.map((g) => ({ ...g, files: [...(g.files || [])] })) : []
+}
+
+export function writeCachedStarredGists(gists: GitHubGist[]): void {
+  Storage.set(KEYS.cachedStarredGists, gists)
 }
 
 // === 消息通知缓存 ===
@@ -158,6 +219,7 @@ export function clearRemoteCaches(): void {
   Storage.remove(KEYS.cachedReposAt)
   Storage.remove(KEYS.cachedStarredRepos)
   Storage.remove(KEYS.cachedGists)
+  Storage.remove(KEYS.cachedStarredGists)
   Storage.remove(KEYS.cachedNotifications)
   Storage.remove(KEYS.cachedNotificationActivities)
 }

@@ -1909,6 +1909,44 @@ export async function deleteGist(gistId: string): Promise<void> {
   await ghFetch(`/gists/${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
+/** 拉取当前账号点过星标的 Gist 列表 */
+export async function listStarredGists(
+  page = 1,
+  perPage = 30
+): Promise<{ gists: GitHubGist[]; hasMore: boolean }> {
+  const data = await ghFetch(`/gists/starred?per_page=${perPage}&page=${page}`)
+  if (!Array.isArray(data)) return { gists: [], hasMore: false }
+  return { gists: data.map(mapGist), hasMore: data.length >= perPage }
+}
+
+/** 查询当前账号是否已为目标 Gist 点星标 */
+export async function isGistStarred(gistId: string): Promise<boolean> {
+  if (!getToken()) return false
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) return false
+  try {
+    await ghFetch(`/gists/${encodeURIComponent(id)}/star`)
+    return true
+  } catch (e: any) {
+    if (e?.status === 404) return false
+    throw e
+  }
+}
+
+/** 为 Gist 点星标 */
+export async function starGist(gistId: string): Promise<void> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  await ghFetch(`/gists/${encodeURIComponent(id)}/star`, { method: "PUT" })
+}
+
+/** 取消 Gist 星标 */
+export async function unstarGist(gistId: string): Promise<void> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  await ghFetch(`/gists/${encodeURIComponent(id)}/star`, { method: "DELETE" })
+}
+
 // ===== GitHub Notifications（消息通知 / 收件箱）API =====
 
 function mapNotification(data: any): GitHubNotification {
