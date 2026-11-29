@@ -1145,6 +1145,43 @@ export async function listAllMyRepos(): Promise<GitHubRepo[]> {
   return all
 }
 
+/** 拉取当前登录账号点过星标的仓库（按最近点星标倒序） */
+export async function listStarredRepos(maxPages = 10): Promise<GitHubRepo[]> {
+  const all: GitHubRepo[] = []
+  const limit = Math.min(maxPages, MAX_AUTO_PAGINATION_PAGES)
+  for (let page = 1; page <= limit; page++) {
+    const data = await ghFetch(
+      `/user/starred?sort=created&direction=desc&per_page=100&page=${page}`
+    )
+    if (!Array.isArray(data)) throw new Error("星标仓库响应格式无效")
+    all.push(...data.map(mapRepo))
+    if (data.length < 100) break
+  }
+  return all
+}
+
+/** 查询当前账号是否已为目标仓库点星标 */
+export async function isRepoStarred(fullName: string): Promise<boolean> {
+  if (!getToken()) return false
+  try {
+    await ghFetch(`/user/starred/${encodeRepo(fullName)}`)
+    return true
+  } catch (e: any) {
+    if (e?.status === 404) return false
+    throw e
+  }
+}
+
+/** 为仓库点星标 */
+export async function starRepo(fullName: string): Promise<void> {
+  await ghFetch(`/user/starred/${encodeRepo(fullName)}`, { method: "PUT" })
+}
+
+/** 取消仓库星标 */
+export async function unstarRepo(fullName: string): Promise<void> {
+  await ghFetch(`/user/starred/${encodeRepo(fullName)}`, { method: "DELETE" })
+}
+
 /** 更新仓库元信息（简介 / 可见性 / 默认分支 / 主页 / 归档） */
 export async function updateRepoSettings(
   fullName: string,

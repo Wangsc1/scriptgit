@@ -18,6 +18,7 @@ const KEYS = {
   bookmarkedRepos: PREFIX + "bookmarkedRepos",
   cachedRepos: PREFIX + "cachedRepos",
   cachedReposAt: PREFIX + "cachedReposAt",
+  cachedStarredRepos: PREFIX + "cachedStarredRepos",
   cachedGists: PREFIX + "cachedGists",
 } as const
 
@@ -102,6 +103,17 @@ export function writeCachedRepos(repos: GitHubRepo[]): void {
   Storage.set(KEYS.cachedReposAt, Date.now())
 }
 
+// === 星标仓库列表缓存 ===
+
+export function readCachedStarredRepos(): GitHubRepo[] {
+  const raw = Storage.get<GitHubRepo[]>(KEYS.cachedStarredRepos)
+  return Array.isArray(raw) ? raw.map((r) => ({ ...r })) : []
+}
+
+export function writeCachedStarredRepos(repos: GitHubRepo[]): void {
+  Storage.set(KEYS.cachedStarredRepos, repos.map((r) => ({ ...r })))
+}
+
 // === Gist 列表缓存 ===
 
 export function readCachedGists(): GitHubGist[] {
@@ -116,5 +128,6 @@ export function writeCachedGists(gists: GitHubGist[]): void {
 export function clearRemoteCaches(): void {
   Storage.remove(KEYS.cachedRepos)
   Storage.remove(KEYS.cachedReposAt)
+  Storage.remove(KEYS.cachedStarredRepos)
   Storage.remove(KEYS.cachedGists)
 }

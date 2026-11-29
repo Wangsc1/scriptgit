@@ -1,8 +1,8 @@
 /**
- * pages/RepoDetailPage.tsx - 类 GitHub 官方 App 仓库首页（v2.0 纯远端版）
+ * pages/RepoDetailPage.tsx - 类 GitHub 官方 App 仓库首页（v2.1 纯远端版）
  *
- * 顶部仓库信息卡 + 分支切换 + 7 大远端功能入口（代码/提交/分支与对比/Issues/PR/Actions/Releases）
- * + 首页下方直接渲染 README.md 预览。
+ * - 进入或从子页返回时自动静默刷新仓库元信息、分支列表与星标状态
+ * - 顶部仓库信息卡 + 分支切换 + 7 大远端功能入口（不展示 README）
  */
 
 import {
@@ -30,16 +30,16 @@ import type { GitHubRepo } from "../types/git"
 import {
   deleteRepo,
   getRepo,
-  getRepoReadme,
+  isRepoStarred,
   listRepoBranchDetails,
+  starRepo,
+  unstarRepo,
   updateRepoSettings,
 } from "../api/githubApi"
 import type { GitHubBranch } from "../types/github"
 import { isRepoPinned, togglePinnedRepo } from "../services/remoteStore"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
-import { GitHubMarkdown } from "../components/GitHubMarkdown"
-import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFilesPage } from "./GitHubFilesPage"
@@ -131,48 +131,58 @@ function MetaPill({
 export function RepoDetailPage({
   fullName,
   initialRepo,
+  initialStarred,
   onRepoUpdated,
   onRepoDeleted,
+  onStarChanged,
 }: {
   fullName: string
   initialRepo?: GitHubRepo
+  initialStarred?: boolean
   onRepoUpdated?: (repo: GitHubRepo) => void
   onRepoDeleted?: (fullName: string) => void
+  onStarChanged?: (fullName: string, starred: boolean, repo?: GitHubRepo) => void
 }) {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [repo, setRepo] = useState<GitHubRepo | null>(initialRepo ?? null)
   const [branches, setBranches] = useState<GitHubBranch[]>([])
   const [branch, setBranch] = useState<string>(initialRepo?.defaultBranch || "")
-  const [readme, setReadme] = useState<{ path: string; content: string } | null>(null)
+  const [starred, setStarred] = useState<boolean>(Boolean(initialStarred))
   const [loading, setLoading] = useState(!initialRepo)
-  const [readmeLoading, setReadmeLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pinned, setPinned] = useState(() => isRepoPinned(fullName))
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
-  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
 
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
+  const inFlightRef = useRef(false)
+  const branchRef = useRef(branch)
+  branchRef.current = branch
 
   useEffect(() => {
     aliveRef.current = true
-    void loadAll()
+    void loadAll(branchRef.current, false)
     return () => {
       aliveRef.current = false
       loadSeqRef.current++
     }
   }, [fullName])
 
-  async function loadAll(preferredBranch?: string) {
+  async function loadAll(preferredBranch?: string, silent = false) {
+    if (inFlightRef.current && silent) return
     const seq = ++loadSeqRef.current
+    inFlightRef.current = true
+    if (!silent && !repo) setLoading(true)
+    setRefreshing(true)
     setError(null)
-    setReadmeLoading(true)
     try {
-      const [detailRes, branchesRes] = await Promise.allSettled([
+      const [detailRes, branchesRes, starRes] = await Promise.allSettled([
         getRepo(fullName),
         listRepoBranchDetails(fullName),
+        isRepoStarred(fullName),
       ])
       if (!aliveRef.current || seq !== loadSeqRef.current) return
       let activeRepo = repo
@@ -184,41 +194,61 @@ export function RepoDetailPage({
         throw detailRes.reason
       }
 
+      if (starRes.status === "fulfilled") {
+        setStarred(starRes.value)
+      }
+
       const branchList = branchesRes.status === "fulfilled" ? branchesRes.value : []
       setBranches(branchList)
       const defaultName = activeRepo?.defaultBranch || branchList[0]?.name || ""
       const nextBranch =
         preferredBranch && branchList.some((b) => b.name === preferredBranch)
           ? preferredBranch
-          : branch && branchList.some((b) => b.name === branch)
-            ? branch
+          : branchRef.current && branchList.some((b) => b.name === branchRef.current)
+            ? branchRef.current
             : defaultName
       setBranch(nextBranch)
-      setLoading(false)
-
-      const rm = await getRepoReadme(fullName, nextBranch || undefined)
-      if (!aliveRef.current || seq !== loadSeqRef.current) return
-      setReadme(rm ? { path: rm.path, content: rm.content } : null)
     } catch (e: any) {
       if (!aliveRef.current || seq !== loadSeqRef.current) return
       setError(String(e?.message || e))
-      setLoading(false)
     } finally {
-      if (aliveRef.current && seq === loadSeqRef.current) setReadmeLoading(false)
+      if (seq === loadSeqRef.current) inFlightRef.current = false
+      if (aliveRef.current && seq === loadSeqRef.current) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   }
 
-  async function handleBranchChange(nextBranch: string) {
-    if (!nextBranch || nextBranch === branch) return
-    setBranch(nextBranch)
-    setReadmeLoading(true)
+  function handleAppear() {
+    setPinned(isRepoPinned(fullName))
+    void loadAll(branchRef.current, true)
+  }
+
+  async function handleToggleStar() {
+    const target = !starred
+    setBusyMessage(target ? "正在添加星标…" : "正在取消星标…")
     try {
-      const rm = await getRepoReadme(fullName, nextBranch)
-      if (aliveRef.current) setReadme(rm ? { path: rm.path, content: rm.content } : null)
-    } catch {
-      if (aliveRef.current) setReadme(null)
+      if (target) await starRepo(fullName)
+      else await unstarRepo(fullName)
+      if (!aliveRef.current) return
+      setStarred(target)
+      const nextRepo = repo
+        ? {
+            ...repo,
+            stargazersCount: Math.max(0, (repo.stargazersCount || 0) + (target ? 1 : -1)),
+          }
+        : undefined
+      if (nextRepo) {
+        setRepo(nextRepo)
+        onRepoUpdated?.(nextRepo)
+      }
+      onStarChanged?.(fullName, target, nextRepo)
+      showToast(target ? "已添加星标" : "已取消星标", "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("星标操作失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setReadmeLoading(false)
+      if (aliveRef.current) setBusyMessage(null)
     }
   }
 
@@ -301,7 +331,8 @@ export function RepoDetailPage({
       navigationTitle={displayTitle}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={() => loadAll(branch)}
+      onAppear={handleAppear}
+      refreshable={() => loadAll(branch, false)}
       overlay={
         busyMessage
           ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> }
@@ -315,15 +346,6 @@ export function RepoDetailPage({
               content: toastContent(toastState.message, toastState.type),
               duration: toastState.duration,
               position: "top",
-            }
-          : undefined
-      }
-      fullScreenCover={
-        previewImageUrl
-          ? {
-              isPresented: true,
-              onChanged: (presented: boolean) => { if (!presented) setPreviewImageUrl(null) },
-              content: <ImageViewer key={previewImageUrl} url={previewImageUrl} onClose={() => setPreviewImageUrl(null)} />,
             }
           : undefined
       }
@@ -342,6 +364,11 @@ export function RepoDetailPage({
       toolbar={{
         topBarTrailing: (
           <Menu title="更多" systemImage="ellipsis.circle">
+            <Button
+              title={starred ? "取消星标" : "点星标"}
+              systemImage={starred ? "star.slash" : "star"}
+              action={() => void handleToggleStar()}
+            />
             <Button
               title={pinned ? "取消置顶" : "置顶仓库"}
               systemImage={pinned ? "pin.slash" : "pin"}
@@ -421,12 +448,18 @@ export function RepoDetailPage({
           ) : null}
 
           <HStack alignment="center" spacing={12}>
-            <HStack alignment="center" spacing={3}>
-              <Image systemName="star.fill" font={11} foregroundStyle={COLOR_ORANGE} />
-              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {repo?.stargazersCount ?? 0}
-              </Text>
-            </HStack>
+            <Button buttonStyle="plain" action={() => void handleToggleStar()}>
+              <HStack alignment="center" spacing={3}>
+                <Image
+                  systemName={starred ? "star.fill" : "star"}
+                  font={12}
+                  foregroundStyle={starred ? COLOR_ORANGE : COLOR_SECONDARY_LABEL}
+                />
+                <Text font={12} foregroundStyle={starred ? COLOR_ORANGE : COLOR_SECONDARY_LABEL}>
+                  {repo?.stargazersCount ?? 0}
+                </Text>
+              </HStack>
+            </Button>
             <HStack alignment="center" spacing={3}>
               <Image systemName="tuningfork" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
               <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
@@ -439,7 +472,9 @@ export function RepoDetailPage({
               </Text>
             ) : null}
             <Spacer />
-            {repo?.pushedAt || repo?.updatedAt ? (
+            {refreshing ? (
+              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>刷新中…</Text>
+            ) : repo?.pushedAt || repo?.updatedAt ? (
               <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>
                 更新于 {relativeTime(repo.pushedAt || repo.updatedAt)}
               </Text>
@@ -460,7 +495,7 @@ export function RepoDetailPage({
             <Picker
               title="当前分支"
               value={branch}
-              onChanged={(next: string) => void handleBranchChange(next)}
+              onChanged={(next: string) => { if (next) setBranch(next) }}
             >
               {branches.map((b) => (
                 <Text key={b.name} tag={b.name}>
@@ -506,7 +541,7 @@ export function RepoDetailPage({
             <RemoteBranchesPage
               fullName={fullName}
               defaultBranch={repo?.defaultBranch || branch || "main"}
-              onChanged={() => void loadAll(branch)}
+              onChanged={() => void loadAll(branch, false)}
             />
           }
         >
@@ -555,23 +590,6 @@ export function RepoDetailPage({
             bgColor={BADGE_BG.red}
           />
         </NavigationLink>
-      </Section>
-
-      <Section header={<Text>{readme?.path || "README.md"}</Text>}>
-        {readmeLoading ? (
-          <HStack spacing={8}>
-            <ProgressView />
-            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>读取 README…</Text>
-          </HStack>
-        ) : readme ? (
-          <GitHubMarkdown
-            markdown={readme.content}
-            fullName={fullName}
-            onImageTap={(url) => setPreviewImageUrl(url)}
-          />
-        ) : (
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>该分支暂无 README 文件</Text>
-        )}
       </Section>
     </List>
   )
