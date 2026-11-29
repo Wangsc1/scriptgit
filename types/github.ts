@@ -305,3 +305,24 @@ export interface GitHubGist {
   owner: GitHubActor
   files: GitHubGistFile[]
 }
+
+export interface GitHubNotification {
+  id: string
+  unread: boolean
+  reason: string
+  updatedAt: string
+  lastReadAt: string | null
+  subject: {
+    title: string
+    url: string | null
+    latestCommentUrl: string | null
+    type: string
+  }
+  repository: {
+    fullName: string
+    name: string
+    ownerLogin: string
+    ownerAvatarUrl: string
+    private: boolean
+  }
+}

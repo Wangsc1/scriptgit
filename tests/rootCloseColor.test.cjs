@@ -19,7 +19,7 @@ assert.equal(colors.COLOR_LABEL, 'label', 'official native adaptive label keywor
 function walk(node, visit) { visit(node); ts.forEachChild(node, (n) => walk(n, visit)) }
 function prop(node, name) { return node.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.text === name) }
 
-for (const page of ['RepoListPage', 'GistsPage', 'SettingsPage']) {
+for (const page of ['RepoListPage', 'NotificationsPage', 'GistsPage', 'SettingsPage']) {
   const source = fs.readFileSync(path.join(root, 'pages/' + page + '.tsx'), 'utf8')
   const ast = ts.createSourceFile(page + '.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   assert.ok(ast.statements.some((n) => ts.isImportDeclaration(n) && n.moduleSpecifier.text === '../constants/colors' && n.importClause?.namedBindings?.elements?.some((e) => e.name.text === 'COLOR_LABEL')))

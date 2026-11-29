@@ -105,8 +105,35 @@ export function resolveGitHubContentUrl(
   return sanitizeDisplayUrl(base + path)
 }
 
-function convertGitHubHtml(markdown: string): string {
+function extractImgMarkdown(tag: string): string {
+  const srcMatch = tag.match(/\bsrc=["']([^"']+)["']/i)
+  if (!srcMatch) return ""
+  const src = srcMatch[1]
+  const altMatch = tag.match(/\balt=["']([^"']*)["']/i)
+  const alt = altMatch ? altMatch[1] : ""
+  const widthMatch = tag.match(/\bwidth=["']?(\d+)(?:px)?["']?/i)
+  const widthNum = widthMatch ? Number(widthMatch[1]) : 0
+  if (widthNum >= 24 && widthNum <= 280) {
+    return `![${alt}](${src} "w=${widthNum}")`
+  }
+  return `![${alt}](${src})`
+}
+
+function dedentHtmlLines(markdown: string): string {
   return markdown
+    .split("\n")
+    .map((line) => {
+      // 保留有序/无序列表的嵌套缩进，仅清理 HTML 块残留的 4+ 空格前导缩进，避免被误判为缩进代码块
+      if (/^[ \t]{4,}/.test(line) && !/^[ \t]+(?:[-*+]|\d+[.)])\s/.test(line)) {
+        return line.trimStart()
+      }
+      return line
+    })
+    .join("\n")
+}
+
+function convertGitHubHtml(markdown: string): string {
+  const converted = markdown
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<source\b[^>]*\/?>/gi, "")
     .replace(/<\/?(?:picture|center|section|article|header|footer|figure|figcaption|main|nav|small|sub|sup|mark|font)\b[^>]*>/gi, "")
@@ -117,21 +144,20 @@ function convertGitHubHtml(markdown: string): string {
     .replace(/<(?:del|s|strike)(?:\s+[^>]*)?>([\s\S]*?)<\/(?:del|s|strike)>/gi, "~~$1~~")
     .replace(/<code(?:\s+[^>]*)?>([\s\S]*?)<\/code>/gi, "`$1`")
     .replace(/<kbd(?:\s+[^>]*)?>([\s\S]*?)<\/kbd>/gi, "`$1`")
-    .replace(/<img\s+[^>]*src=["']([^"']+)["'][^>]*alt=["']([^"']*)["'][^>]*\/?>/gi, "![$2]($1)")
-    .replace(/<img\s+[^>]*alt=["']([^"']*)["'][^>]*src=["']([^"']+)["'][^>]*\/?>/gi, "![$1]($2)")
-    .replace(/<img\s+[^>]*src=["']([^"']+)["'][^>]*\/?>/gi, "![]($1)")
-    .replace(/<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
+    .replace(/<img\b[^>]*\/?>/gi, (tag) => extractImgMarkdown(tag))
+    .replace(/<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, inner: string) => `[${inner.trim()}](${href})`)
     .replace(/<summary[^>]*>([\s\S]*?)<\/summary>/gi, "\n\n> **$1**\n>\n")
     .replace(/<\/?details[^>]*>/gi, "\n")
     .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_match, body: string) =>
-      `\n\n${body.trim().split("\n").map((line) => `> ${line}`).join("\n")}\n\n`
+      `\n\n${body.trim().split("\n").map((line) => `> ${line.trimStart()}`).join("\n")}\n\n`
     )
     .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_match, level: string, body: string) =>
       `\n\n${"#".repeat(Number(level))} ${body.trim()}\n\n`
     )
-    .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n\n$1\n\n")
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\n- $1")
+    .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_match, body: string) => `\n\n${body.trim()}\n\n`)
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_match, body: string) => `\n- ${body.trim()}`)
     .replace(/<\/?(?:ul|ol|div|span)[^>]*>/gi, "\n")
+  return dedentHtmlLines(converted)
 }
 
 function normalizeGitHubAlerts(markdown: string): string {
@@ -164,8 +190,10 @@ export function githubMarkdownForDisplay(
     .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, protect)
     .replace(/`+[^`\n]*`+/g, protect)
   result = normalizeGitHubAlerts(convertGitHubHtml(result))
-    .replace(/(!?)\[([^\]]*)\]\(([^)]+)\)/g, (_match, image: string, label: string, url: string) =>
-      `${image}[${label}](${resolveGitHubContentUrl(url, fullName, image === "!", ref)})`
+    .replace(
+      /(!?)\[([^\]]*)\]\(([^)\s]+)(\s+["'][^"']*["'])?\)/g,
+      (_match, image: string, label: string, url: string, title = "") =>
+        `${image}[${label}](${resolveGitHubContentUrl(url, fullName, image === "!", ref)}${title})`
     )
     .replace(/(^|[\s(])#(\d+)\b/g, `$1[#$2](https://github.com/${fullName}/issues/$2)`)
     .replace(/(^|[\s(])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![\w/-])/g, "$1[@$2](https://github.com/$2)")

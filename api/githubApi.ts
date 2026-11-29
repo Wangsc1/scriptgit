@@ -36,6 +36,7 @@ import type {
   GitHubReleaseAsset,
   GitHubGist,
   GitHubGistFile,
+  GitHubNotification,
 } from "../types/github"
 
 const API_BASE = "https://api.github.com"
@@ -1867,4 +1868,109 @@ export async function deleteGist(gistId: string): Promise<void> {
   const id = gistId.trim()
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
   await ghFetch(`/gists/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
+// ===== GitHub Notifications（消息通知 / 收件箱）API =====
+
+function mapNotification(data: any): GitHubNotification {
+  const repo = data.repository || {}
+  const subj = data.subject || {}
+  const fullName = String(repo.full_name || "")
+  return {
+    id: String(data.id || ""),
+    unread: !!data.unread,
+    reason: String(data.reason || ""),
+    updatedAt: String(data.updated_at || ""),
+    lastReadAt: data.last_read_at ? String(data.last_read_at) : null,
+    subject: {
+      title: String(subj.title || ""),
+      url: subj.url ? String(subj.url) : null,
+      latestCommentUrl: subj.latest_comment_url ? String(subj.latest_comment_url) : null,
+      type: String(subj.type || ""),
+    },
+    repository: {
+      fullName,
+      name: String(repo.name || fullName.split("/")[1] || ""),
+      ownerLogin: String(repo.owner?.login || fullName.split("/")[0] || ""),
+      ownerAvatarUrl: String(repo.owner?.avatar_url || ""),
+      private: !!repo.private,
+    },
+  }
+}
+
+export type NotificationRouteTarget =
+  | { kind: "issue_or_pr"; fullName: string; number: number; isPullRequest: boolean }
+  | { kind: "commit"; fullName: string; sha: string }
+  | { kind: "release"; fullName: string }
+  | { kind: "actions"; fullName: string }
+  | { kind: "repo"; fullName: string }
+
+/** 将通知的 subject.url + subject.type 解析为应用内跳转目标 */
+export function parseNotificationTarget(n: GitHubNotification): NotificationRouteTarget {
+  const fullName = n.repository.fullName
+  const url = n.subject.url || ""
+  const type = n.subject.type
+
+  const issueOrPr = url.match(/\/repos\/([^/]+\/[^/]+)\/(issues|pulls)\/(\d+)$/i)
+  if (issueOrPr) {
+    return {
+      kind: "issue_or_pr",
+      fullName: issueOrPr[1] || fullName,
+      number: Number(issueOrPr[3]),
+      isPullRequest: issueOrPr[2].toLowerCase() === "pulls" || type === "PullRequest",
+    }
+  }
+  const commitMatch = url.match(/\/repos\/([^/]+\/[^/]+)\/commits\/([0-9a-f]{7,40})$/i)
+  if (commitMatch) {
+    return { kind: "commit", fullName: commitMatch[1] || fullName, sha: commitMatch[2] }
+  }
+  if (type === "Release" || /\/releases\//i.test(url)) {
+    return { kind: "release", fullName }
+  }
+  if (type === "CheckSuite") {
+    return { kind: "actions", fullName }
+  }
+  return { kind: "repo", fullName }
+}
+
+/** 拉取 GitHub 消息通知（收件箱）列表 */
+export async function listNotifications(options?: {
+  all?: boolean
+  participating?: boolean
+  page?: number
+  perPage?: number
+}): Promise<{ notifications: GitHubNotification[]; hasMore: boolean }> {
+  const all = options?.all !== false
+  const participating = !!options?.participating
+  const page = Math.max(1, Math.floor(options?.page ?? 1))
+  const perPage = Math.min(50, Math.max(1, Math.floor(options?.perPage ?? 50)))
+  const qs = `all=${all ? "true" : "false"}&participating=${participating ? "true" : "false"}&per_page=${perPage}&page=${page}`
+  const data = await ghFetch(`/notifications?${qs}`)
+  if (!Array.isArray(data)) return { notifications: [], hasMore: false }
+  return {
+    notifications: data.map(mapNotification),
+    hasMore: data.length >= perPage,
+  }
+}
+
+/** 标记单条通知为已读 */
+export async function markNotificationRead(threadId: string): Promise<void> {
+  await ghFetch(`/notifications/threads/${encodeURIComponent(threadId)}`, {
+    method: "PATCH",
+  })
+}
+
+/** 将单条通知标为完成（从收件箱移除） */
+export async function markNotificationDone(threadId: string): Promise<void> {
+  await ghFetch(`/notifications/threads/${encodeURIComponent(threadId)}`, {
+    method: "DELETE",
+  })
+}
+
+/** 将全部通知标记为已读 */
+export async function markAllNotificationsRead(): Promise<void> {
+  await ghFetch(`/notifications`, {
+    method: "PUT",
+    body: { read: true },
+  })
 }

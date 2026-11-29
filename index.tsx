@@ -1,7 +1,7 @@
 /**
- * index.tsx - scriptgit v2.0 入口
+ * index.tsx - scriptgit v2.5 入口
  *
- * 纯远端 GitHub 客户端：底部三标签原生液态玻璃 TabView（仓库 / Gist / 设置）。
+ * 纯远端 GitHub 客户端：底部四标签原生液态玻璃 TabView（仓库 / 消息 / Gist / 设置）。
  */
 
 import {
@@ -13,6 +13,7 @@ import {
   useObservable,
 } from "scripting"
 import { RepoListPage } from "./pages/RepoListPage"
+import { NotificationsPage } from "./pages/NotificationsPage"
 import { GistsPage } from "./pages/GistsPage"
 import { SettingsPage } from "./pages/SettingsPage"
 
@@ -26,12 +27,17 @@ function View() {
           <RepoListPage />
         </NavigationStack>
       </Tab>
-      <Tab title="Gist" systemImage="doc.plaintext.fill" value={1}>
+      <Tab title="消息" systemImage="tray.fill" value={1}>
+        <NavigationStack>
+          <NotificationsPage />
+        </NavigationStack>
+      </Tab>
+      <Tab title="Gist" systemImage="doc.plaintext.fill" value={2}>
         <NavigationStack>
           <GistsPage />
         </NavigationStack>
       </Tab>
-      <Tab title="设置" systemImage="gearshape.fill" value={2}>
+      <Tab title="设置" systemImage="gearshape.fill" value={3}>
         <NavigationStack>
           <SettingsPage />
         </NavigationStack>

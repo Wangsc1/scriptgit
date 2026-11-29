@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.4')
+    assert.equal(pkg.version, '2.5')
   })
 
   // 2. utils/patchDiff.ts: unified diff patch -> FileDiff with word-level inline highlights
@@ -94,10 +94,13 @@ async function main() {
     assert.equal(rs.readCachedStarredRepos().length, 1)
     rs.writeCachedGists([{ id: 'g1', description: 'note', public: false, htmlUrl: 'https://gist.github.com/g1', createdAt: '', updatedAt: '', comments: 0, owner: { login: 'Wangsc1', avatarUrl: '' }, files: [] }])
     assert.equal(rs.readCachedGists().length, 1)
+    rs.writeCachedNotifications([{ id: 'n1', unread: true, reason: 'mention', updatedAt: '2026-11-29T00:00:00Z', lastReadAt: null, subject: { title: 'Bug', url: 'https://api.github.com/repos/OpenMinis/OpenMinis/issues/404', latestCommentUrl: null, type: 'Issue' }, repository: { fullName: 'OpenMinis/OpenMinis', name: 'OpenMinis', ownerLogin: 'OpenMinis', ownerAvatarUrl: '', private: false } }])
+    assert.equal(rs.readCachedNotifications().length, 1)
     rs.clearRemoteCaches()
     assert.equal(rs.readCachedRepos().repos.length, 0)
     assert.equal(rs.readCachedStarredRepos().length, 0)
     assert.equal(rs.readCachedGists().length, 0)
+    assert.equal(rs.readCachedNotifications().length, 0)
   })
 
   // 4. api/githubApi.ts: all new v2.0 endpoints (repos CRUD, README, files CRUD, branches, commits, compare, PR merge, releases, Gists CRUD)
@@ -137,6 +140,9 @@ async function main() {
       if (url.includes('/gists?')) return okJson([{ id: 'gist1', description: 'desc', public: false, html_url: 'https://gist.github.com/gist1', created_at: '', updated_at: '', comments: 0, owner: { login: 'Wangsc1', avatar_url: '' }, files: { 'a.txt': { filename: 'a.txt', type: 'text/plain', language: 'Text', raw_url: 'https://raw/a.txt', size: 5 } } }])
       if (url.endsWith('/gists/gist1') && opts.method === 'PATCH') return okJson({ id: 'gist1', description: 'updated', public: false, html_url: 'https://gist.github.com/gist1', created_at: '', updated_at: '', comments: 0, owner: { login: 'Wangsc1', avatar_url: '' }, files: { 'a.txt': { filename: 'a.txt', type: 'text/plain', language: 'Text', raw_url: 'https://raw/a.txt', size: 7, content: 'updated' } } })
       if (url.endsWith('/gists/gist1') && opts.method === 'DELETE') return okJson({}, 204)
+      if (url.includes('/notifications?')) return okJson([{ id: 't1', unread: true, reason: 'mention', updated_at: '2026-11-29T00:00:00Z', last_read_at: null, subject: { title: '上下文压缩后 400', url: 'https://api.github.com/repos/OpenMinis/OpenMinis/issues/404', latest_comment_url: null, type: 'Issue' }, repository: { full_name: 'OpenMinis/OpenMinis', name: 'OpenMinis', owner: { login: 'OpenMinis', avatar_url: '' }, private: false } }])
+      if (url.includes('/notifications/threads/t1') && (opts.method === 'PATCH' || opts.method === 'DELETE')) return okJson({}, 205)
+      if (url.endsWith('/notifications') && opts.method === 'PUT') return okJson({}, 202)
       if (url.endsWith('/repos/Wangsc1/scriptgit') && opts.method === 'PATCH') return okJson({ name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: '', private: true, description: 'edited', default_branch: 'main', updated_at: '', stargazers_count: 0, fork: false })
       return okJson({})
     }
@@ -190,6 +196,17 @@ async function main() {
     assert.equal(homeSummary.latestActionRun.conclusion, 'success')
     assert.equal(homeSummary.releasesCount, 7)
     assert.equal(homeSummary.latestRelease.tagName, 'v1.0.6')
+
+    const notifRes = await api.listNotifications({ all: true })
+    assert.equal(notifRes.notifications.length, 1)
+    assert.equal(notifRes.notifications[0].unread, true)
+    const route = api.parseNotificationTarget(notifRes.notifications[0])
+    assert.equal(route.kind, 'issue_or_pr')
+    assert.equal(route.fullName, 'OpenMinis/OpenMinis')
+    assert.equal(route.number, 404)
+    await api.markNotificationRead('t1')
+    await api.markNotificationDone('t1')
+    await api.markAllNotificationsRead()
   })
 
   // 5. Render smoke tests for all primary v2.0 UI pages
@@ -244,13 +261,34 @@ async function main() {
     hm.unmount()
 
     const splitBlocks = mdMod.splitMarkdownBlocks(
-      '[![Build](https://img.shields.io/badge/build-passing-green)](https://example.com)\n\n![Shot](https://example.com/shot.png)\n\n```md\n![InsideCode](https://example.com/code.png)\n```'
+      '[![Build](https://img.shields.io/badge/Platform-iOS%20%7C%20iPadOS%2016.0%2B-0A84FF?style=flat-square)](https://example.com)\n[![License](https://img.shields.io/badge/License-AGPL--3.0-red?style=flat-square)](#license)\n\n![Shot](https://example.com/shot.png)\n\n```md\n![InsideCode](https://example.com/code.png)\n```'
     )
-    assert.equal(splitBlocks.length, 3, 'keeps badge inline, extracts standalone screenshot, preserves code fence')
-    assert.equal(splitBlocks[0].type, 'markdown')
+    assert.equal(splitBlocks.length, 3, 'groups shields badges, extracts standalone screenshot, preserves code fence')
+    assert.equal(splitBlocks[0].type, 'badges')
+    assert.equal(splitBlocks[0].items.length, 2)
+    assert.equal(splitBlocks[0].items[0].label, 'Platform')
+    assert.equal(splitBlocks[0].items[0].message, 'iOS | iPadOS 16.0+')
+    assert.equal(splitBlocks[0].items[0].color, '#0A84FF')
+    assert.equal(splitBlocks[0].items[1].message, 'AGPL-3.0')
+    assert.equal(splitBlocks[0].items[1].color, '#e05d44')
     assert.equal(splitBlocks[1].type, 'image')
     assert.equal(splitBlocks[1].url, 'https://example.com/shot.png')
     assert.equal(splitBlocks[2].type, 'markdown')
+
+    const ghUtil = load('utils/github.ts')
+    const relocHtml = `<div align="center">\n  <img src="assets/icon.png" width="120" />\n  <h1>Reloc</h1>\n  <p>\n    基于 Swift 与 Objective-C 构建\n  </p>\n  <p>\n    <a href="#a"><img src="https://img.shields.io/badge/Stack-Swift%20%7C%20ObjC-F05138?style=flat-square" /></a>\n  </p>\n</div>`
+    const convertedReloc = ghUtil.githubMarkdownForDisplay(relocHtml, 'demo/Reloc', 'main')
+    assert.equal(convertedReloc.includes('\n    基于 Swift'), false, 'HTML 4-space indentation stripped so it never becomes a code block')
+    const relocBlocks = mdMod.splitMarkdownBlocks(convertedReloc)
+    assert.equal(relocBlocks[0].type, 'image')
+    assert.equal(relocBlocks[0].widthHint, 120)
+    assert.ok(relocBlocks.some((b) => b.type === 'badges' && b.items[0].label === 'Stack' && b.items[0].message === 'Swift | ObjC'))
+
+    const { NotificationsPage } = load('pages/NotificationsPage.tsx')
+    const hn = mount(NotificationsPage, {})
+    assert.equal(hn.tree.type, 'List')
+    assert.equal(hn.tree.props.navigationTitle, '消息')
+    hn.unmount()
 
     const filesMod = load('pages/GitHubFilesPage.tsx')
     const treeRowsCollapsed = filesMod.buildVisibleRemoteTreeRows(

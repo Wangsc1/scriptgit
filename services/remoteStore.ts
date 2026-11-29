@@ -9,7 +9,7 @@
  */
 
 import type { GitHubRepo } from "../types/git"
-import type { GitHubGist } from "../types/github"
+import type { GitHubGist, GitHubNotification } from "../types/github"
 
 const PREFIX = "gitgit.v2."
 
@@ -20,6 +20,7 @@ const KEYS = {
   cachedReposAt: PREFIX + "cachedReposAt",
   cachedStarredRepos: PREFIX + "cachedStarredRepos",
   cachedGists: PREFIX + "cachedGists",
+  cachedNotifications: PREFIX + "cachedNotifications",
 } as const
 
 export interface RemoteReposCache {
@@ -125,9 +126,21 @@ export function writeCachedGists(gists: GitHubGist[]): void {
   Storage.set(KEYS.cachedGists, gists)
 }
 
+// === 消息通知缓存 ===
+
+export function readCachedNotifications(): GitHubNotification[] {
+  const raw = Storage.get<GitHubNotification[]>(KEYS.cachedNotifications)
+  return Array.isArray(raw) ? raw : []
+}
+
+export function writeCachedNotifications(items: GitHubNotification[]): void {
+  Storage.set(KEYS.cachedNotifications, items)
+}
+
 export function clearRemoteCaches(): void {
   Storage.remove(KEYS.cachedRepos)
   Storage.remove(KEYS.cachedReposAt)
   Storage.remove(KEYS.cachedStarredRepos)
   Storage.remove(KEYS.cachedGists)
+  Storage.remove(KEYS.cachedNotifications)
 }

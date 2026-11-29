@@ -1,47 +1,199 @@
 /**
  * components/GitHubMarkdown.tsx - GitHub 风格 Markdown 渲染组件
  *
- * 采用 Scripting 原生 Markdown `theme="github"`（与 GitHub 官方客户端排版一致：
- * 标题分隔线、原生表格、语法高亮代码块、原生引用条与列表间距）。
- * 仅在代码块之外提取独立大图交给原生 Image 做圆角展示与点击全屏预览；
- * 徽章类小图（shields.io / badge.svg 等）保留行内排版，避免被拉伸撑满屏幕或拆碎链接语法。
+ * - 采用 Scripting 原生 Markdown `theme="github"`（与 GitHub 官方客户端一致的标题分隔线、表格、代码块与引用）
+ * - 支持将 shields.io 徽章渲染为原生双色胶囊并自动换行（解决 iOS 原生 Image 无法解码远程 SVG 徽章的问题）
+ * - 支持识别 HTML `<img width="120">` 尺寸提示，让仓库 Logo 居中定宽圆角展示，而非拉伸铺满屏幕
+ * - 独立截图/配图支持圆角与点击全屏查看；代码块内部完全保护不被拆分
  */
 
-import { Image, Markdown, VStack } from "scripting"
+import { HStack, Image, Markdown, RoundedRectangle, Text, VStack } from "scripting"
 import { githubMarkdownForDisplay } from "../utils/github"
 
+const IMAGE_TOKEN_RE =
+  /\[!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)\]\(([^)\s]+)\)|!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/g
+
 const STANDALONE_IMAGE_RE =
-  /^[ \t]*(?:\[!\[([^\]]*)\]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)\]\([^)\s]+\)|!\[([^\]]*)\]\(([^)\s]+)(?:\s+["'][^"']*["'])?\))[ \t]*$/
+  /^[ \t]*(?:\[!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)\]\([^)\s]+\)|!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\))[ \t]*$/
 
 const BADGE_URL_RE =
   /(?:img\.shields\.io|shields\.io\/|badgen\.net|badge\.fury\.io|codecov\.io\/.*badge|coveralls\.io\/repos|actions\/workflows\/[^/]+\/badge\.svg|\/badge(?:\.(?:svg|png))?(?:\?|$))/i
 
 const FENCE_RE = /^[ \t]*(```|~~~)/
 
-type Block =
+const NAMED_BADGE_COLORS: Record<string, string> = {
+  brightgreen: "#4c1",
+  green: "#34c759",
+  yellowgreen: "#a4a61d",
+  yellow: "#dfb317",
+  orange: "#fe7d37",
+  red: "#e05d44",
+  blue: "#007ec6",
+  lightgrey: "#9f9f9f",
+  lightgray: "#9f9f9f",
+  grey: "#555555",
+  gray: "#555555",
+  blueviolet: "#8a2be2",
+  purple: "#7a5af8",
+  ff69b4: "#ff69b4",
+  informational: "#007ec6",
+  important: "#fe7d37",
+  critical: "#e05d44",
+  success: "#34c759",
+  inactive: "#9f9f9f",
+}
+
+export interface ParsedBadge {
+  label: string
+  message: string
+  color: string
+  labelColor: string
+}
+
+export type MarkdownBlock =
   | { type: "markdown"; value: string }
-  | { type: "image"; url: string }
+  | { type: "image"; url: string; widthHint?: number }
+  | { type: "badges"; items: ParsedBadge[] }
 
 function isBadgeUrl(url: string): boolean {
   return BADGE_URL_RE.test(url)
 }
 
-/** 按代码块安全的方式，将独立非徽章图片行拆分出来交由原生 Image 渲染。 */
-export function splitMarkdownBlocks(markdown: string): Block[] {
+function normalizeBadgeColor(raw: string | undefined, fallback: string): string {
+  const clean = (raw || "").trim().replace(/^#/, "")
+  if (!clean) return fallback
+  const lower = clean.toLowerCase()
+  if (NAMED_BADGE_COLORS[lower]) return NAMED_BADGE_COLORS[lower]
+  if (/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i.test(clean)) return `#${clean}`
+  return fallback
+}
+
+function decodeShieldText(raw: string): string {
+  let text = raw
+  try {
+    text = decodeURIComponent(raw)
+  } catch {
+    // 保留原字符串
+  }
+  return text
+    .replace(/--/g, "\u0001")
+    .replace(/__/g, "\u0002")
+    .replace(/_/g, " ")
+    .replace(/\u0001/g, "-")
+    .replace(/\u0002/g, "_")
+    .trim()
+}
+
+/** 解析 shields.io 静态徽章 URL 为原生双色胶囊数据 */
+export function parseShieldsBadge(url: string, alt = ""): ParsedBadge | null {
+  const m = url.match(/shields\.io\/badge\/([^?#]+)(?:\?([^#]*))?/i)
+  if (!m) {
+    if (!isBadgeUrl(url)) return null
+    const cleanAlt = alt.trim()
+    if (!cleanAlt) return null
+    return { label: "", message: cleanAlt, color: "#007ec6", labelColor: "#555555" }
+  }
+  const spec = m[1]
+  const queryStr = m[2] || ""
+  const params: Record<string, string> = {}
+  for (const part of queryStr.split("&")) {
+    const eq = part.indexOf("=")
+    if (eq > 0) {
+      const k = part.slice(0, eq).toLowerCase()
+      const v = part.slice(eq + 1)
+      try {
+        params[k] = decodeURIComponent(v.replace(/\+/g, " "))
+      } catch {
+        params[k] = v
+      }
+    }
+  }
+
+  // 把转义的 `--` 暂存后再按单 `-` 切分
+  const masked = spec.replace(/--/g, "\u0001")
+  const parts = masked.split("-").map((p) => p.replace(/\u0001/g, "--"))
+
+  let label = ""
+  let message = ""
+  let color = "#007ec6"
+  if (parts.length >= 3) {
+    color = normalizeBadgeColor(parts[parts.length - 1], "#007ec6")
+    label = decodeShieldText(parts[0])
+    message = decodeShieldText(parts.slice(1, -1).join("--"))
+  } else if (parts.length === 2) {
+    color = normalizeBadgeColor(parts[1], "#007ec6")
+    message = decodeShieldText(parts[0])
+  } else if (parts.length === 1) {
+    message = decodeShieldText(parts[0])
+  }
+
+  if (params.label) label = params.label
+  if (params.message) message = params.message
+  if (params.color) color = normalizeBadgeColor(params.color, color)
+  const labelColor = normalizeBadgeColor(params.labelcolor, "#555555")
+
+  if (!label && !message) return null
+  return { label, message, color, labelColor }
+}
+
+function parseWidthHint(title?: string): number | undefined {
+  if (!title) return undefined
+  const m = title.match(/\bw=(\d+)\b/)
+  if (!m) return undefined
+  const n = Number(m[1])
+  return Number.isFinite(n) && n >= 24 && n <= 280 ? n : undefined
+}
+
+function extractBadgesFromLine(line: string): ParsedBadge[] | null {
+  const trimmed = line.trim()
+  if (!trimmed) return null
+  IMAGE_TOKEN_RE.lastIndex = 0
+  const items: ParsedBadge[] = []
+  let remainder = ""
+  let cursor = 0
+  let match: RegExpExecArray | null
+  while ((match = IMAGE_TOKEN_RE.exec(trimmed)) !== null) {
+    remainder += trimmed.slice(cursor, match.index)
+    const alt = match[1] ?? match[5] ?? ""
+    const url = match[2] ?? match[6] ?? ""
+    if (!isBadgeUrl(url)) return null
+    const parsed = parseShieldsBadge(url, alt)
+    if (parsed) items.push(parsed)
+    cursor = match.index + match[0].length
+  }
+  remainder += trimmed.slice(cursor)
+  // 若该行除徽章和空白/分隔符外还有其他正文，则不按纯徽章行拆分
+  if (items.length === 0 || remainder.replace(/[\s·|•,/]+/g, "").length > 0) {
+    return null
+  }
+  return items
+}
+
+/** 按代码块安全的方式，将独立徽章行与非徽章图片行拆分为结构化渲染块。 */
+export function splitMarkdownBlocks(markdown: string): MarkdownBlock[] {
   const lines = markdown.split("\n")
-  const blocks: Block[] = []
+  const blocks: MarkdownBlock[] = []
   let buffer: string[] = []
+  let pendingBadges: ParsedBadge[] = []
   let activeFence: string | null = null
 
-  const flush = () => {
+  const flushText = () => {
     const text = buffer.join("\n").trim()
     if (text) blocks.push({ type: "markdown", value: text })
     buffer = []
   }
 
+  const flushBadges = () => {
+    if (pendingBadges.length > 0) {
+      blocks.push({ type: "badges", items: pendingBadges })
+      pendingBadges = []
+    }
+  }
+
   for (const line of lines) {
     const fenceMatch = line.match(FENCE_RE)
     if (fenceMatch) {
+      flushBadges()
       const marker = fenceMatch[1]
       if (!activeFence) activeFence = marker
       else if (activeFence === marker) activeFence = null
@@ -50,11 +202,24 @@ export function splitMarkdownBlocks(markdown: string): Block[] {
     }
 
     if (!activeFence) {
+      const badges = extractBadgesFromLine(line)
+      if (badges) {
+        flushText()
+        pendingBadges.push(...badges)
+        continue
+      }
+      if (!line.trim() && pendingBadges.length > 0) {
+        // 允许连续徽章行之间隔空行合并展示
+        continue
+      }
+      flushBadges()
+
       const imgMatch = line.match(STANDALONE_IMAGE_RE)
-      const url = imgMatch ? imgMatch[2] || imgMatch[4] : ""
+      const url = imgMatch ? imgMatch[2] || imgMatch[5] : ""
+      const title = imgMatch ? imgMatch[3] || imgMatch[6] : undefined
       if (url && !isBadgeUrl(url)) {
-        flush()
-        blocks.push({ type: "image", url })
+        flushText()
+        blocks.push({ type: "image", url, widthHint: parseWidthHint(title) })
         continue
       }
     }
@@ -62,17 +227,105 @@ export function splitMarkdownBlocks(markdown: string): Block[] {
     buffer.push(line)
   }
 
-  flush()
+  flushText()
+  flushBadges()
   return blocks
+}
+
+/** 按文本估算宽度把徽章拆分为多行居中展示（对齐 GitHub 官方客户端排版） */
+function packBadgeRows(items: ParsedBadge[]): ParsedBadge[][] {
+  const rows: ParsedBadge[][] = []
+  let current: ParsedBadge[] = []
+  let currentWeight = 0
+  for (const item of items) {
+    const weight = (item.label.length + item.message.length) + (item.label ? 6 : 4)
+    if (current.length > 0 && currentWeight + weight > 42) {
+      rows.push(current)
+      current = []
+      currentWeight = 0
+    }
+    current.push(item)
+    currentWeight += weight
+  }
+  if (current.length > 0) rows.push(current)
+  return rows
+}
+
+function BadgePill({ badge }: { badge: ParsedBadge }) {
+  return (
+    <HStack
+      alignment="center"
+      spacing={0}
+      clipShape={{ type: "rect", cornerRadius: 4, style: "continuous" }}
+      fixedSize
+    >
+      {badge.label ? (
+        <Text
+          font={11}
+          fontWeight="medium"
+          foregroundStyle="white"
+          padding={{ horizontal: 7, vertical: 3.5 }}
+          background={<RoundedRectangle cornerRadius={0} fill={badge.labelColor as any} />}
+          lineLimit={1}
+        >
+          {badge.label}
+        </Text>
+      ) : null}
+      <Text
+        font={11}
+        fontWeight="semibold"
+        foregroundStyle="white"
+        padding={{ horizontal: 7, vertical: 3.5 }}
+        background={<RoundedRectangle cornerRadius={0} fill={badge.color as any} />}
+        lineLimit={1}
+      >
+        {badge.message}
+      </Text>
+    </HStack>
+  )
+}
+
+function BadgeGroup({ items }: { items: ParsedBadge[] }) {
+  const rows = packBadgeRows(items)
+  return (
+    <VStack alignment="center" spacing={6} frame={{ maxWidth: "infinity", alignment: "center" }}>
+      {rows.map((row, rowIdx) => (
+        <HStack key={`brow-${rowIdx}`} alignment="center" spacing={6}>
+          {row.map((badge, i) => (
+            <BadgePill key={`b-${rowIdx}-${i}`} badge={badge} />
+          ))}
+        </HStack>
+      ))}
+    </VStack>
+  )
 }
 
 function MarkdownImage({
   url,
+  widthHint,
   onTap,
 }: {
   url: string
+  widthHint?: number
   onTap?: (url: string) => void
 }) {
+  if (widthHint) {
+    const cornerRadius = widthHint <= 150 ? Math.round(widthHint * 0.22) : 12
+    return (
+      <HStack alignment="center" frame={{ maxWidth: "infinity", alignment: "center" }}>
+        <Image
+          imageUrl={url}
+          resizable={true}
+          scaleToFit={true}
+          aspectRatio={{ value: null, contentMode: "fit" }}
+          frame={{ width: widthHint, height: widthHint }}
+          clipShape={{ type: "rect", cornerRadius, style: "continuous" }}
+          placeholder={<></>}
+          onTapGesture={onTap ? () => onTap(url) : undefined}
+        />
+      </HStack>
+    )
+  }
   return (
     <Image
       imageUrl={url}
@@ -114,8 +367,15 @@ export function GitHubMarkdown({
       frame={{ maxWidth: "infinity", alignment: "leading" }}
     >
       {blocks.map((block, index) =>
-        block.type === "image" ? (
-          <MarkdownImage key={`img-${index}`} url={block.url} onTap={onImageTap} />
+        block.type === "badges" ? (
+          <BadgeGroup key={`badges-${index}`} items={block.items} />
+        ) : block.type === "image" ? (
+          <MarkdownImage
+            key={`img-${index}`}
+            url={block.url}
+            widthHint={block.widthHint}
+            onTap={onImageTap}
+          />
         ) : (
           <Markdown
             key={`md-${index}`}
