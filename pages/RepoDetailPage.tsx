@@ -473,15 +473,13 @@ export function RepoDetailPage({
             }
           : undefined
       }
-      fullScreenCover={
-        previewImageUrl
-          ? {
-              isPresented: true,
-              onChanged: (presented: boolean) => { if (!presented) setPreviewImageUrl(null) },
-              content: <ImageViewer key={previewImageUrl} url={previewImageUrl} onClose={() => setPreviewImageUrl(null)} />,
-            }
-          : undefined
-      }
+      fullScreenCover={{
+        isPresented: previewImageUrl !== null,
+        onChanged: (presented: boolean) => { if (!presented) setPreviewImageUrl(null) },
+        content: previewImageUrl ? (
+          <ImageViewer key={previewImageUrl} url={previewImageUrl} onClose={() => setPreviewImageUrl(null)} />
+        ) : <></>,
+      }}
       alert={{
         title: "永久删除 GitHub 仓库？",
         message: <Text>将不可逆地删除「{fullName}」及其全部分支、提交、Issues、PR 与 Releases。</Text>,

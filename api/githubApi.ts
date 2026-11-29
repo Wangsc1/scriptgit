@@ -1383,15 +1383,15 @@ export async function renameRepoFile(
   })
 }
 
-/** 读取远端图片为 data URL（用于私有仓库或大图的 ImageViewer 预览） */
+/** 读取远端图片为 data URL（>1MB 时自动回退 Git Blobs API，兼容私有仓库与 SVG/大图预览） */
 export async function loadRepoImageDataUrl(
   fullName: string,
   branch: string,
   path: string
 ): Promise<string> {
   const data = await readContents(fullName, branch, path)
-  if (!data || typeof data.content !== "string") {
-    throw new Error("图片过大或无法通过 API 直接读取")
+  if (!data || typeof data !== "object") {
+    throw new Error("无法读取远端图片信息")
   }
   const ext = path.split(".").pop()?.toLowerCase() || "png"
   const mime =
@@ -1403,8 +1403,38 @@ export async function loadRepoImageDataUrl(
           ? "image/webp"
           : ext === "svg"
             ? "image/svg+xml"
-            : "image/png"
-  return `data:${mime};base64,${data.content.replace(/\s/g, "")}`
+            : ext === "bmp"
+              ? "image/bmp"
+              : ext === "ico"
+                ? "image/x-icon"
+                : ext === "heic"
+                  ? "image/heic"
+                  : ext === "heif"
+                    ? "image/heif"
+                    : ext === "tif" || ext === "tiff"
+                      ? "image/tiff"
+                      : ext === "avif"
+                        ? "image/avif"
+                        : "image/png"
+
+  let base64 = typeof data.content === "string" ? data.content.replace(/\s/g, "") : ""
+  // GitHub Contents API 对超过 1MB 的文件返回空 content，改走 Git Blobs API（支持私有仓且上限 100MB）
+  if (!base64 && typeof data.sha === "string" && data.sha) {
+    const blob = await ghFetch(
+      `/repos/${encodeRepo(fullName)}/git/blobs/${encodeURIComponent(data.sha)}`,
+      { requireToken: false }
+    )
+    if (blob && typeof blob.content === "string") {
+      base64 = blob.content.replace(/\s/g, "")
+    }
+  }
+  if (base64) {
+    return `data:${mime};base64,${base64}`
+  }
+  if (typeof data.download_url === "string" && /^https?:\/\//i.test(data.download_url)) {
+    return data.download_url
+  }
+  throw new Error("图片内容为空或无法通过 API 读取")
 }
 
 /** 列出远端分支详情（含最新提交 SHA 与保护标记） */

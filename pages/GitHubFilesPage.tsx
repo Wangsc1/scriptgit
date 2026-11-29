@@ -71,7 +71,8 @@ export function GitHubFilesPage({
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ file: RemoteTextFile; isNew: boolean } | null>(null)
-  const [previewImage, setPreviewImage] = useState<string | null>(null)
+  const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
+  const previewSeqRef = useRef(0)
 
   const aliveRef = useRef(true)
   const reqRef = useRef(0)
@@ -142,11 +143,15 @@ export function GitHubFilesPage({
       setBusyMessage(`正在加载图片 ${entry.name}…`)
       try {
         const dataUrl = await loadRepoImageDataUrl(fullName, branch, entry.path)
-        if (aliveRef.current) setPreviewImage(dataUrl)
+        if (aliveRef.current) {
+          setBusyMessage(null)
+          setPreviewImage({ id: ++previewSeqRef.current, url: dataUrl })
+        }
       } catch (e: any) {
-        if (aliveRef.current) showToast("加载图片失败：" + String(e?.message || e), "error")
-      } finally {
-        if (aliveRef.current) setBusyMessage(null)
+        if (aliveRef.current) {
+          setBusyMessage(null)
+          showToast("加载图片失败：" + String(e?.message || e), "error")
+        }
       }
       return
     }
@@ -326,15 +331,18 @@ export function GitHubFilesPage({
           />
         ) : <Text />,
       }}
-      fullScreenCover={
-        previewImage
-          ? {
-              isPresented: true,
-              onChanged: (presented: boolean) => { if (!presented) setPreviewImage(null) },
-              content: <ImageViewer key={previewImage} url={previewImage} onClose={() => setPreviewImage(null)} />,
-            }
-          : undefined
-      }
+      fullScreenCover={{
+        isPresented: previewImage !== null,
+        onChanged: (presented: boolean) => { if (!presented) setPreviewImage(null) },
+        content: previewImage ? (
+          <ImageViewer
+            key={previewImage.id}
+            sessionId={previewImage.id}
+            url={previewImage.url}
+            onClose={() => setPreviewImage(null)}
+          />
+        ) : <></>,
+      }}
       toolbar={{
         topBarTrailing: branch ? (
           <Menu title="新建" systemImage="plus">
@@ -416,7 +424,6 @@ export function GitHubFilesPage({
             return (
               <Button
                 key={entry.path}
-                buttonStyle="plain"
                 frame={{ maxWidth: Infinity, alignment: "leading" }}
                 action={() => void handleTapFile(entry)}
                 trailingSwipeActions={{
@@ -443,7 +450,13 @@ export function GitHubFilesPage({
                   ],
                 }}
               >
-                <HStack alignment="center" spacing={10} padding={{ vertical: 2 }} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+                <HStack
+                  alignment="center"
+                  spacing={10}
+                  padding={{ vertical: 2 }}
+                  frame={{ maxWidth: Infinity, alignment: "leading" }}
+                  contentShape={{ kind: "interaction", shape: "rect" }}
+                >
                   <Image
                     systemName={isImage ? "photo" : "doc.text"}
                     font={15}

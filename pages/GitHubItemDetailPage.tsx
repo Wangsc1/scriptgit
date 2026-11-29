@@ -206,15 +206,13 @@ export function GitHubItemDetailPage({
             }
           : undefined
       }
-      fullScreenCover={
-        previewUrl
-          ? {
-              isPresented: true,
-              onChanged: (isPresented: boolean) => { if (!isPresented) setPreviewUrl(null) },
-              content: <ImageViewer key={previewUrl} url={previewUrl} onClose={() => setPreviewUrl(null)} />,
-            }
-          : undefined
-      }
+      fullScreenCover={{
+        isPresented: previewUrl !== null,
+        onChanged: (isPresented: boolean) => { if (!isPresented) setPreviewUrl(null) },
+        content: previewUrl ? (
+          <ImageViewer key={previewUrl} url={previewUrl} onClose={() => setPreviewUrl(null)} />
+        ) : <></>,
+      }}
       toolbar={{
         topBarTrailing: item ? (
           <Menu title="操作" systemImage="ellipsis.circle">

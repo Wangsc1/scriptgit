@@ -20,7 +20,7 @@ export function isSafeImageViewerUrl(url: string): boolean {
   const value = String(url || "").trim()
   if (!value) return false
   if (/^https?:\/\/[^\s"'<>]+$/i.test(value)) return true
-  return /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|x-icon|vnd\.microsoft\.icon|heic|heif|tiff|avif|jp2);base64,[A-Za-z0-9+/=_-]+$/i.test(
+  return /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|svg\+xml|x-icon|vnd\.microsoft\.icon|heic|heif|tiff|avif|jp2);base64,[A-Za-z0-9+/=_-]+$/i.test(
     value
   )
 }
@@ -148,8 +148,8 @@ export function buildHTML(url: string, compactImage: boolean): string {
     photo.classList.add("ready")
   }
 
-  // 缓存命中时 load 可能已错过，靠 complete 补一次
-  if (photo.complete && photo.naturalWidth > 0) {
+  // 缓存命中或 SVG 已就绪时 load 可能已错过，靠 complete 补一次
+  if (photo.complete && (photo.naturalWidth > 0 || /^data:image\/svg\+xml/i.test(photo.src))) {
     showPhoto()
   } else {
     photo.addEventListener("load", showPhoto)

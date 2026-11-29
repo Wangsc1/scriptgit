@@ -95,15 +95,13 @@ export function ReleasesPage({ fullName }: { fullName: string }) {
             }
           : undefined
       }
-      fullScreenCover={
-        previewImage
-          ? {
-              isPresented: true,
-              onChanged: (presented: boolean) => { if (!presented) setPreviewImage(null) },
-              content: <ImageViewer key={previewImage} url={previewImage} onClose={() => setPreviewImage(null)} />,
-            }
-          : undefined
-      }
+      fullScreenCover={{
+        isPresented: previewImage !== null,
+        onChanged: (presented: boolean) => { if (!presented) setPreviewImage(null) },
+        content: previewImage ? (
+          <ImageViewer key={previewImage} url={previewImage} onClose={() => setPreviewImage(null)} />
+        ) : <></>,
+      }}
     >
       {error ? (
         <Section>
