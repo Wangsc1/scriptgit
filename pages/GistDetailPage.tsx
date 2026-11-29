@@ -511,10 +511,19 @@ export function GistDetailPage({
     })
     const clean = (next || "").trim()
     if (!clean || clean === file.filename) return
+    if (clean.includes("/")) {
+      showToast("Gist 文件名不能包含斜杠 /", "warning")
+      return
+    }
+    if (gist.files.some((f) => f.filename !== file.filename && f.filename.toLowerCase() === clean.toLowerCase())) {
+      showToast(`已存在同名文件「${clean}」`, "warning")
+      return
+    }
     setBusyMessage("正在重命名…")
     try {
+      // 仅传新 filename、不传 content，让 GitHub 原样保留远端完整内容（避免大文件 truncated 截断覆盖）
       const updated = await updateGist(gist.id, {
-        files: { [file.filename]: { filename: clean, content: file.content } },
+        files: { [file.filename]: { filename: clean } },
       })
       if (!aliveRef.current) return
       setGist(updated)

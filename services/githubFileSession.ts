@@ -24,6 +24,13 @@ export class GitHubFileSession {
 
   isDirty(text: string): boolean { return text !== this.original }
 
+  /** 新建远端文件首次提交成功后，同步更新会话 SHA 与原文基线 */
+  markSaved(sha: string, text: string): void {
+    if (!sha) throw new Error("保存响应缺少文件 SHA，请重新加载并核对远端状态")
+    this.sha = sha
+    this.original = text
+  }
+
   async save(text: string, message: string, write: (input: {
     path: string; branch: string; sha: string; text: string; message: string
   }) => Promise<string>): Promise<void> {

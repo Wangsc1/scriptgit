@@ -18,6 +18,7 @@ import {
   VStack,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "scripting"
 import { getRepoCommit } from "../api/githubApi"
@@ -58,19 +59,27 @@ export function CommitDetailPage({
   const [detail, setDetail] = useState<GitHubCommitDetail | null>(null)
   const [mode, setMode] = useState<"changes" | "files">("changes")
   const [error, setError] = useState<string | null>(null)
+  const aliveRef = useRef(true)
+  const seqRef = useRef(0)
 
   async function load() {
+    const seq = ++seqRef.current
     setError(null)
     try {
       const next = await getRepoCommit(fullName, sha)
-      setDetail(next)
+      if (aliveRef.current && seq === seqRef.current) setDetail(next)
     } catch (e: any) {
-      setError(String(e?.message || e))
+      if (aliveRef.current && seq === seqRef.current) setError(String(e?.message || e))
     }
   }
 
   useEffect(() => {
+    aliveRef.current = true
     void load()
+    return () => {
+      aliveRef.current = false
+      seqRef.current++
+    }
   }, [fullName, sha])
 
   const parsedDiffs = useMemo(

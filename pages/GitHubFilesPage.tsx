@@ -30,6 +30,7 @@ import {
   listRepoContents,
   loadRepoImageDataUrl,
   loadRepoTextFile,
+  probeRepoFileSha,
   renameRepoFile,
   uploadRepoBinaryFile,
   type GitHubContentEntry,
@@ -180,6 +181,10 @@ export function GitHubFilesPage({
     const clean = (name || "").trim().replace(/^\/+|\/+$/g, "")
     if (!clean) return
     const targetPath = dirPath ? `${dirPath}/${clean}` : clean
+    if (entries.some((e) => e.path === targetPath)) {
+      showToast(`「${clean}」已存在，请直接点击该文件编辑`, "warning")
+      return
+    }
     setEditing({
       file: { path: targetPath, sha: "", text: "" },
       isNew: true,
@@ -219,10 +224,25 @@ export function GitHubFilesPage({
         filename = filePath.split("/").pop() || `file-${Date.now()}`
       }
       const targetPath = dirPath ? `${dirPath}/${filename}` : filename
+
+      // 检测是否与远端已有文件同名：存在时询问确认并附带原文件 SHA 以免触发 422
+      let existingSha = entries.find((e) => e.type === "file" && e.path === targetPath)?.sha || null
+      if (!existingSha && filename.includes("/")) {
+        existingSha = await probeRepoFileSha(fullName, branch, targetPath)
+      }
+      if (existingSha) {
+        const overwrite = await Dialog.confirm({
+          title: "覆盖远端同名文件？",
+          message: `分支 ${branch} 上已存在「${targetPath}」，继续上传将覆盖原文件并创建新提交。`,
+          confirmLabel: "覆盖上传",
+        })
+        if (overwrite !== true) return
+      }
+
       const msg = await Dialog.prompt({
         title: "上传提交消息",
         message: `提交到 ${branch} · ${targetPath}`,
-        defaultValue: `chore: upload ${filename}`,
+        defaultValue: existingSha ? `chore: update ${filename}` : `chore: upload ${filename}`,
         confirmLabel: "上传提交",
         cancelLabel: "取消",
       })
@@ -232,6 +252,7 @@ export function GitHubFilesPage({
         path: targetPath,
         branch,
         base64Content: base64,
+        sha: existingSha || undefined,
         message: msg.trim(),
       })
       if (!aliveRef.current) return

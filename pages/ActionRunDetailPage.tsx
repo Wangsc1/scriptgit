@@ -93,9 +93,11 @@ function stepIcon(
 export function ActionRunDetailPage({
   fullName,
   runId,
+  canWrite = true,
 }: {
   fullName: string
   runId: number
+  canWrite?: boolean
 }) {
   const [run, setRun] = useState<ActionRun | null>(null)
   const [jobs, setJobs] = useState<ActionJob[]>([])
@@ -338,27 +340,29 @@ export function ActionRunDetailPage({
     ? statusVisual(run.status, run.conclusion)
     : null
 
-  /** 右上角菜单：重新运行（未结束时置灰）+ 在 GitHub 打开 */
+  /** 右上角菜单：有写权限时提供重新运行（未结束时置灰）+ 在 GitHub 打开 */
   function renderMenu(current: ActionRun) {
     const rerun = rerunAvailability(current)
     return (
       <Menu title="更多" systemImage={rerunning ? "hourglass" : "ellipsis.circle"}>
-        {rerun.canRerunAll ? (
-          <Button
-            title={rerunModeLabel("all")}
-            systemImage="arrow.clockwise"
-            action={() => handleRerun("all")}
-            disabled={rerunning}
-          />
-        ) : (
-          <Button
-            title={rerun.reason || "当前不可重新运行"}
-            systemImage="clock"
-            action={() => {}}
-            disabled
-          />
-        )}
-        {rerun.canRerunFailed ? (
+        {canWrite ? (
+          rerun.canRerunAll ? (
+            <Button
+              title={rerunModeLabel("all")}
+              systemImage="arrow.clockwise"
+              action={() => handleRerun("all")}
+              disabled={rerunning}
+            />
+          ) : (
+            <Button
+              title={rerun.reason || "当前不可重新运行"}
+              systemImage="clock"
+              action={() => {}}
+              disabled
+            />
+          )
+        ) : null}
+        {canWrite && rerun.canRerunFailed ? (
           <Button
             title={rerunModeLabel("failed")}
             systemImage="arrow.clockwise.circle"

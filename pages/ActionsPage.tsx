@@ -389,6 +389,7 @@ export function ActionsPage({
             key={`${fullName}-${selectedRunId}`}
             fullName={fullName}
             runId={selectedRunId}
+            canWrite={canWrite}
           />
         ) : (
           <Text>加载中…</Text>

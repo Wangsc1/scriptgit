@@ -51,6 +51,7 @@ import {
   isPreloadFresh,
   isPreloadInFlight,
   markChannelSynced,
+  subscribeCacheReset,
   subscribePreload,
 } from "../services/preloader"
 import { AvatarView } from "../components/AvatarView"
@@ -186,12 +187,21 @@ export function NotificationsPage() {
 
   useEffect(() => {
     aliveRef.current = true
-    const unsub = subscribePreload("notifications", () => {
+    const syncFromStore = () => {
       if (!aliveRef.current) return
       setItems(readCachedNotifications())
       setActivities(readCachedNotificationActivities())
+      setError(null)
+    }
+    const unsub = subscribePreload("notifications", () => {
+      syncFromStore()
       setLoading(false)
       lastRefreshRef.current = Date.now()
+    })
+    const unsubReset = subscribeCacheReset(() => {
+      syncFromStore()
+      setHasMore(false)
+      lastRefreshRef.current = 0
     })
     if (!isPreloadInFlight("notifications") && !isPreloadFresh("notifications")) {
       void loadPage(1, false, items.length > 0)
@@ -200,6 +210,7 @@ export function NotificationsPage() {
       aliveRef.current = false
       seqRef.current++
       unsub()
+      unsubReset()
     }
   }, [])
 

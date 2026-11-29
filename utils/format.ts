@@ -2,16 +2,14 @@
  * utils/format.ts - 纯工具格式化函数（无副作用）
  */
 
-import type { FileChange } from "../types/git"
-
 /** oid 截短为前 7 位（类 GitHub 风格） */
 export function shortOid(oid: string): string {
   return oid ? oid.substring(0, 7) : ""
 }
 
-/** ISO 时间 → 相对时间描述（如 "3 分钟前"） */
-export function relativeTime(iso: string): string {
-  if (!iso) return ""
+/** ISO 时间字符串或毫秒时间戳 → 相对时间描述（如 "3 分钟前"） */
+export function relativeTime(iso: string | number): string {
+  if (iso === "" || iso == null) return ""
   const d = new Date(iso)
   const ts = d.getTime()
   if (!Number.isFinite(ts)) return ""
@@ -40,20 +38,6 @@ export function commitBody(message: string): string {
   return text.slice(idx + 1).trim()
 }
 
-/** 截断过长路径，中间用 … 省略 */
-export function truncatePath(path: string, max = 40): string {
-  if (path.length <= max) return path
-  return path.substring(0, max - 1) + "…"
-}
-
-/** 从 Git URL 提取仓库目录名（去掉 .git） */
-export function repoNameFromUrl(url: string): string {
-  const cleaned = url.trim().replace(/\/+$/, "").replace(/\.git$/i, "")
-  const raw = cleaned.split("/").filter(Boolean).pop() || "repo"
-  const name = raw.replace(/[^a-zA-Z0-9._-]/g, "_")
-  return name || "repo"
-}
-
 /** 字节 → 人类可读大小（可空/负数返回空串，供列表元数据使用） */
 export function formatBytes(bytes?: number): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return ""
@@ -78,53 +62,10 @@ export function formatByteSize(bytes: number): string {
   return `${text} ${units[unit]}`
 }
 
-/** 时间戳 → 短日期（列表用）：今天/昨天/月/日/年 */
-export function formatDate(ms?: number): string {
-  if (ms == null || !Number.isFinite(ms)) return ""
-  const date = new Date(ms)
-  if (!Number.isFinite(date.getTime())) return ""
-  const now = new Date()
-  const isToday = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()
-  if (isToday) return "今天"
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
-  const isYesterday = date.getFullYear() === yesterday.getFullYear() && date.getMonth() === yesterday.getMonth() && date.getDate() === yesterday.getDate()
-  if (isYesterday) return "昨天"
-  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}/${date.getDate()}`
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`
-}
-
 /** ISO 8601 时间 → 美式短日期 M/D/YY（远端文件列表用） */
 export function formatISODate(iso?: string): string {
   if (!iso) return ""
   const date = new Date(iso)
   if (isNaN(date.getTime())) return ""
   return `${date.getMonth() + 1}/${date.getDate()}/${String(date.getFullYear()).slice(-2)}`
-}
-
-/** 根据已暂存文件生成 GitHub 风格的提交标题 */
-export function suggestCommitTitle(changes: FileChange[]): string {
-  const staged = changes.filter((change) => change.staged)
-  if (staged.length === 0) return ""
-  if (staged.length > 1) return `更新 ${staged.length} 个文件`
-
-  const change = staged[0]
-  const action = change.status.includes("added")
-    ? "新增"
-    : change.status.includes("deleted")
-      ? "删除"
-      : "更新"
-  return `${action} ${change.filepath}`
-}
-
-/** 推送会提交全部改动：按改动顺序取第一项的文件名或顶层文件夹名。 */
-export function suggestPushTitle(changes: FileChange[]): string {
-  return changes[0]?.filepath.split("/").filter(Boolean)[0] || ""
-}
-
-/** 组装 GitHub 风格提交信息：标题 + 可选描述 */
-export function buildCommitMessage(title: string, description?: string): string {
-  const head = title.trim()
-  const body = (description || "").trim()
-  if (!body) return head
-  return `${head}\n\n${body}`
 }

@@ -57,6 +57,7 @@ const channelStates: Record<PreloadChannel, ChannelState> = {
 }
 
 const listeners = new Map<PreloadChannel, Set<() => void>>()
+const resetListeners = new Set<() => void>()
 let startedToken: string | null = null
 let runSeq = 0
 
@@ -97,6 +98,13 @@ export function markChannelSynced(channel: PreloadChannel): void {
   channelStates[channel].completedAt = Date.now()
 }
 
+export function subscribeCacheReset(listener: () => void): () => void {
+  resetListeners.add(listener)
+  return () => {
+    resetListeners.delete(listener)
+  }
+}
+
 export function resetPreloadState(): void {
   runSeq++
   startedToken = null
@@ -104,6 +112,13 @@ export function resetPreloadState(): void {
   channelStates.gists = { inFlight: false, completedAt: 0 }
   channelStates.notifications = { inFlight: false, completedAt: 0 }
   clearDetailCaches()
+  for (const fn of resetListeners) {
+    try {
+      fn()
+    } catch {
+      // 忽略单个监听异常
+    }
+  }
 }
 
 async function warmTopRepos(

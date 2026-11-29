@@ -198,9 +198,8 @@ export function GitHubFileEditor({
           message: msg,
         })
         if (!aliveRef.current) return
+        session.markSaved(sha, text)
         setCreatedSha(sha)
-        ;(session as any).sha = sha
-        ;(session as any).baseText = text
         baselineTextRef.current = text
         setStatus("已创建并提交到 GitHub")
       } else {

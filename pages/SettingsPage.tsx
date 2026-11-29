@@ -117,11 +117,13 @@ export function SettingsPage() {
       showAlert("scriptgit", "请输入 Token")
       return
     }
+    clearGitHubApiCaches()
+    clearRemoteCaches()
     setVerifying(true)
     const seq = ++tokenCheckSeq.current
     try {
       setToken(trimmed)
-      clearGitHubApiCaches()
+      resetPreloadState()
       if (!aliveRef.current || seq !== tokenCheckSeq.current) return
       setTokenConfigured(true)
       setTokenState("")

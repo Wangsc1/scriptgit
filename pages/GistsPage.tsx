@@ -57,6 +57,7 @@ import {
   isPreloadFresh,
   isPreloadInFlight,
   markChannelSynced,
+  subscribeCacheReset,
   subscribePreload,
 } from "../services/preloader"
 import { BusyOverlay } from "../components/BusyOverlay"
@@ -347,14 +348,23 @@ export function GistsPage() {
 
   useEffect(() => {
     aliveRef.current = true
-    const unsub = subscribePreload("gists", () => {
+    const syncFromStore = () => {
       if (!aliveRef.current) return
       setMyGists(readCachedGists())
       setStarredGists(readCachedStarredGists())
       setBookmarked(readBookmarkedGists())
       setPinned(readPinnedGists())
+      setError(null)
+    }
+    const unsub = subscribePreload("gists", () => {
+      syncFromStore()
       setLoading(false)
       lastRefreshAtRef.current = Date.now()
+    })
+    const unsubReset = subscribeCacheReset(() => {
+      syncFromStore()
+      setHasMore(false)
+      lastRefreshAtRef.current = 0
     })
     if (!isPreloadInFlight("gists") && !isPreloadFresh("gists")) {
       void refreshGists(myGists.length > 0 || starredGists.length > 0)
@@ -363,6 +373,7 @@ export function GistsPage() {
       aliveRef.current = false
       reqRef.current++
       unsub()
+      unsubReset()
     }
   }, [])
 

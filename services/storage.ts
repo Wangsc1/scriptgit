@@ -1,151 +1,22 @@
 /**
- * services/storage.ts - 持久化键值存储封装
+ * services/storage.ts - 已验证 GitHub 用户缓存存储封装
  *
- * 基于 Scripting 的 Storage API（轻量 KV 存储），
- * 集中管理 gitgit 的「设置 / 元数据 / 快照」类数据。
- *
- * 设计要点：
- *  - 使用 private 域（默认，无 shared 选项）。widget 与主脚本同属一个脚本，
- *    共享同一 private 域，因此 widget 也能读到主脚本写入的快照。
- *  - 统一键名前缀，避免与其他脚本冲突
- *  - 支持的值类型：string / number / boolean / JSON（自动序列化）
- *
- * 注意：真正的 Git 内部文件（.git 目录、工作区文件）仍走 FileManager（见 gitCore / gitService），
- *      这里只负责应用层的「设置数据」与「路径书签等元数据」。
+ * 基于 Scripting 的 Storage API（private 域），与小组件共享同一脚本域。
+ * 键名前缀保持兼容，升级后自动保留已有登录缓存。
  */
 
-import type {
-  RepoMeta,
-  RepoSnapshot,
-  GitIdentity,
-  VerifiedGithubUser,
-} from "../types/git"
+import type { VerifiedGithubUser } from "../types/git"
 
-/** 统一键名前缀，避免污染 shared 域命名空间 */
 const PREFIX = "gitgit."
 
-/** 所有持久化键集中定义，杜绝散落的魔法字符串 */
 export const STORAGE_KEYS = {
-  /** 仓库列表 */
-  repos: PREFIX + "repos",
-  /** 全部仓库的同步快照（Widget / 通知读取） */
-  snapshots: PREFIX + "snapshots",
-  /** Git 提交身份（user.name / user.email） */
-  identity: PREFIX + "identity",
-  /** 操作完成本地通知开关（默认 true） */
-  notifyEnabled: PREFIX + "notifyEnabled",
-  /** 操作失败本地通知开关（默认 false，避免过多打扰） */
-  errorNotifyEnabled: PREFIX + "errorNotifyEnabled",
   /** Token 验证成功的 GitHub 用户（非敏感缓存；token 变更时作废） */
   githubUser: PREFIX + "githubUser",
 } as const
 
-// private 域（widget 与主脚本同属一个脚本，共享同一 private 域）
-// 高频读取的仓库列表与快照使用进程内写穿缓存，避免列表刷新/状态扫描反复反序列化；
-// 绑定当前 Storage 对象引用，若宿主或测试替换了全局 Storage 实例则自动失效。
-let cachedStorageRef: unknown = null
-let cachedRepos: RepoMeta[] | null = null
-let cachedSnapshots: Record<string, RepoSnapshot> | null = null
-
-function syncStorageRef(): void {
-  const current = typeof Storage !== "undefined" ? Storage : null
-  if (current !== cachedStorageRef) {
-    cachedStorageRef = current
-    cachedRepos = null
-    cachedSnapshots = null
-  }
-}
-
-/** 显式清空内存读缓存（测试或外部直接修改 Storage 后使用） */
-export function clearStorageCache(): void {
-  cachedRepos = null
-  cachedSnapshots = null
-}
-
-function cloneRepoMeta(repo: RepoMeta): RepoMeta {
-  return {
-    ...repo,
-    ...(repo.lastPulledAtByBranch
-      ? { lastPulledAtByBranch: { ...repo.lastPulledAtByBranch } }
-      : {}),
-  }
-}
-
-function cloneSnapshots(
-  snaps: Record<string, RepoSnapshot>
-): Record<string, RepoSnapshot> {
-  const out: Record<string, RepoSnapshot> = {}
-  for (const [key, value] of Object.entries(snaps)) {
-    if (value && typeof value === "object") {
-      out[key] = { ...value }
-    }
-  }
-  return out
-}
-
-// === 仓库列表 ===
-
-/** 读取仓库列表（无数据返回空数组） */
-export function readRepos(): RepoMeta[] {
-  syncStorageRef()
-  if (cachedRepos === null) {
-    const loaded: RepoMeta[] = Storage.get<RepoMeta[]>(STORAGE_KEYS.repos) ?? []
-    cachedRepos = loaded.map(cloneRepoMeta)
-  }
-  return cachedRepos.map(cloneRepoMeta)
-}
-
-/** 写入整个仓库列表 */
-export function writeRepos(repos: RepoMeta[]): void {
-  syncStorageRef()
-  if (!Storage.set(STORAGE_KEYS.repos, repos)) {
-    throw new Error("仓库路径保存失败")
-  }
-  cachedRepos = repos.map(cloneRepoMeta)
-}
-
-// === 快照 ===
-
-/** 读取全部仓库的同步快照 */
-export function readSnapshots(): Record<string, RepoSnapshot> {
-  syncStorageRef()
-  if (cachedSnapshots === null) {
-    const loaded: Record<string, RepoSnapshot> =
-      Storage.get<Record<string, RepoSnapshot>>(STORAGE_KEYS.snapshots) ?? {}
-    cachedSnapshots = cloneSnapshots(loaded)
-  }
-  return cloneSnapshots(cachedSnapshots)
-}
-
-/** 写入全部快照 */
-export function writeSnapshots(snaps: Record<string, RepoSnapshot>): void {
-  syncStorageRef()
-  if (!Storage.set(STORAGE_KEYS.snapshots, snaps)) {
-    throw new Error("仓库快照保存失败")
-  }
-  cachedSnapshots = cloneSnapshots(snaps)
-}
-
-// === Git 身份 ===
-
-/** 读取已保存的 Git 身份（未配置返回 null） */
-export function readIdentity(): GitIdentity | null {
-  return Storage.get<GitIdentity>(STORAGE_KEYS.identity)
-}
-
-/** 保存 Git 身份 */
-export function writeIdentity(identity: GitIdentity): void {
-  if (!Storage.set(STORAGE_KEYS.identity, identity)) {
-    throw new Error("Git 身份保存失败")
-  }
-}
-
-// === GitHub 已验证用户 ===
-
 /** 读取 Token 上次验证成功的 GitHub 用户（未验证过返回 null）；兼容旧版纯用户名缓存 */
 export function readGithubUser(): VerifiedGithubUser | null {
   const raw = Storage.get<unknown>(STORAGE_KEYS.githubUser)
-  // 旧缓存是纯字符串登录名，不含头像
   if (typeof raw === "string") {
     return raw ? { login: raw, avatarUrl: "" } : null
   }
@@ -154,7 +25,9 @@ export function readGithubUser(): VerifiedGithubUser | null {
     if (!login) return null
     return {
       login,
-      id: Number.isSafeInteger((raw as VerifiedGithubUser).id) ? (raw as VerifiedGithubUser).id : undefined,
+      id: Number.isSafeInteger((raw as VerifiedGithubUser).id)
+        ? (raw as VerifiedGithubUser).id
+        : undefined,
       avatarUrl: String((raw as VerifiedGithubUser).avatarUrl || ""),
     }
   }
@@ -169,35 +42,5 @@ export function writeGithubUser(user: VerifiedGithubUser | null): void {
   }
   if (!Storage.set(STORAGE_KEYS.githubUser, user)) {
     throw new Error("GitHub 用户保存失败")
-  }
-}
-
-// === 通知偏好 ===
-
-/** 是否发送操作完成通知；未配置时默认开启 */
-export function readNotifyEnabled(): boolean {
-  const v = Storage.get<boolean>(STORAGE_KEYS.notifyEnabled)
-  return v !== false
-}
-
-/** 保存通知开关 */
-export function writeNotifyEnabled(enabled: boolean): void {
-  if (!Storage.set(STORAGE_KEYS.notifyEnabled, enabled)) {
-    throw new Error("通知设置保存失败")
-  }
-}
-
-// === 错误通知偏好 ===
-
-/** 是否发送操作失败通知；未配置时默认关闭（避免过多打扰） */
-export function readErrorNotifyEnabled(): boolean {
-  const v = Storage.get<boolean>(STORAGE_KEYS.errorNotifyEnabled)
-  return v === true
-}
-
-/** 保存错误通知开关 */
-export function writeErrorNotifyEnabled(enabled: boolean): void {
-  if (!Storage.set(STORAGE_KEYS.errorNotifyEnabled, enabled)) {
-    throw new Error("错误通知设置保存失败")
   }
 }

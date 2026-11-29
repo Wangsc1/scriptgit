@@ -58,6 +58,7 @@ import {
   isPreloadFresh,
   isPreloadInFlight,
   markChannelSynced,
+  subscribeCacheReset,
   subscribePreload,
 } from "../services/preloader"
 import { BusyOverlay } from "../components/BusyOverlay"
@@ -365,14 +366,22 @@ export function RepoListPage() {
 
   useEffect(() => {
     aliveRef.current = true
-    const unsub = subscribePreload("repos", () => {
+    const syncFromStore = () => {
       if (!aliveRef.current) return
       setMyRepos(readCachedRepos().repos)
       setStarredRepos(readCachedStarredRepos())
       setBookmarked(readBookmarkedRepos())
       setPinned(readPinnedRepos())
+      setError(null)
+    }
+    const unsub = subscribePreload("repos", () => {
+      syncFromStore()
       setLoading(false)
       lastRefreshAtRef.current = Date.now()
+    })
+    const unsubReset = subscribeCacheReset(() => {
+      syncFromStore()
+      lastRefreshAtRef.current = 0
     })
     if (!isPreloadInFlight("repos") && !isPreloadFresh("repos")) {
       void refreshRepos(myRepos.length > 0 || starredRepos.length > 0)
@@ -381,6 +390,7 @@ export function RepoListPage() {
       aliveRef.current = false
       loadSeqRef.current++
       unsub()
+      unsubReset()
     }
   }, [])
 

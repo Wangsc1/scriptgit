@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.15')
+    assert.equal(pkg.version, '2.16')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -498,6 +498,216 @@ async function main() {
       assert.equal(h.tree.type, 'List', exportName + ' renders List root')
       h.unmount()
     }
+  })
+
+  // 11. v2.16 代码审查全项回归测试
+  await test('v2.16 code review fixes: safe renameRepoFile (>1MB & collision), GitHubFileSession.markSaved, Gist rename without truncation, anonymous browsing, permissions, PullFiles pagination & cache reset broadcast', async () => {
+    const kcMap = new Map()
+    global.Keychain = {
+      contains: (k) => kcMap.has(k),
+      get: (k) => kcMap.get(k) ?? null,
+      set: (k, v) => { kcMap.set(k, v); return true },
+      remove: (k) => { kcMap.delete(k); return true },
+    }
+    const auth = load('services/authStore.ts')
+    const api = load('api/githubApi.ts')
+    const { GitHubFileSession } = load('services/githubFileSession.ts')
+    const fmt = load('utils/format.ts')
+    const preloader = load('services/preloader.ts')
+
+    // (a) relativeTime 支持 string 与 number 时间戳
+    assert.equal(fmt.relativeTime(Date.now() - 5000), '刚刚')
+    assert.equal(fmt.relativeTime(''), '')
+
+    // (b) GitHubFileSession.markSaved 正确同步新建文件首次保存后的 original 基线与 sha
+    const sess = new GitHubFileSession({ path: 'docs/new.md', sha: '', text: '' }, 'main')
+    sess.markSaved('sha-new-1', 'hello world\n')
+    assert.equal(sess.isDirty('hello world\n'), false, 'saved new file is no longer dirty')
+    await assert.rejects(() => sess.save('hello world\n', 'msg', async () => 'x'), /没有修改/)
+    let savedClearInput = null
+    await sess.save('', 'chore: clear file', async (input) => {
+      savedClearInput = input
+      return 'sha-new-2'
+    })
+    assert.equal(savedClearInput.sha, 'sha-new-1')
+    assert.equal(savedClearInput.text, '', 'clearing a newly created file after first save is recognized as a valid edit')
+    assert.equal(sess.isDirty(''), false)
+
+    // (c) renameRepoFile：拦截目标已存在冲突；>1MB 文件自动走 Git Blobs 校验完整字节数，缺失/截断时绝不 PUT/DELETE
+    auth.setToken('ghp_test_token')
+    const calls = []
+    const largeBytes = Buffer.alloc(1200, 0x61)
+    global.fetch = async (url, init = {}) => {
+      const method = init.method || 'GET'
+      calls.push({ method, url })
+      if (url.includes('/contents/moved-bad.zip') || url.includes('/contents/moved-ok.zip') || url.includes('/contents/dst.ts')) {
+        if (method === 'GET') {
+          return { ok: false, status: 404, headers: new Map(), json: async () => ({ message: 'Not Found' }) }
+        }
+      }
+      if (url.includes('/contents/large-bad.zip')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({ type: 'file', sha: 'sha-large-bad', size: 2_000_000, encoding: 'none', content: '' }),
+        }
+      }
+      if (url.includes('/git/blobs/sha-large-bad')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({ encoding: 'none', content: '' }),
+        }
+      }
+      if (url.includes('/contents/large-ok.zip') && method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({ type: 'file', sha: 'sha-large-ok', size: largeBytes.length, encoding: 'none', content: '' }),
+        }
+      }
+      if (url.includes('/git/blobs/sha-large-ok')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({ encoding: 'base64', content: largeBytes.toString('base64') }),
+        }
+      }
+      if (url.includes('/contents/existing.ts')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({ type: 'file', sha: 'sha-exist', size: 11, encoding: 'base64', content: Buffer.from('const a = 1').toString('base64') }),
+        }
+      }
+      if (url.includes('/contents/src.ts') && method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({ type: 'file', sha: 'sha-src', size: 11, encoding: 'base64', content: Buffer.from('const x = 1').toString('base64') }),
+        }
+      }
+      if (method === 'PUT' || method === 'DELETE') {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ content: { sha: 'sha-dst' } }) }
+      }
+      throw new Error('Unexpected fetch: ' + method + ' ' + url)
+    }
+
+    await assert.rejects(
+      () => api.renameRepoFile('Wangsc1/scriptgit', { oldPath: 'large-bad.zip', newPath: 'moved-bad.zip', branch: 'main', message: 'mv' }),
+      /无法完整读取原文件内容/
+    )
+    assert.equal(calls.some((c) => c.method === 'PUT' || c.method === 'DELETE'), false, 'never writes 0 bytes or deletes unreadable >1MB file')
+
+    await assert.rejects(
+      () => api.renameRepoFile('Wangsc1/scriptgit', { oldPath: 'src.ts', newPath: 'existing.ts', branch: 'main', message: 'mv' }),
+      /已存在，未执行覆盖/
+    )
+    assert.equal(calls.some((c) => c.method === 'PUT' || c.method === 'DELETE'), false, 'never overwrites existing target file')
+
+    await api.renameRepoFile('Wangsc1/scriptgit', { oldPath: 'large-ok.zip', newPath: 'moved-ok.zip', branch: 'main', message: 'chore: move large file' })
+    assert.equal(calls.filter((c) => c.method === 'PUT').length, 1, 'renames >1MB file safely via Git Blobs API when byte size matches')
+    assert.equal(calls.filter((c) => c.method === 'DELETE').length, 1)
+
+    // (d) listPullFiles 自动分页拉全超过 100 个改动文件的 PR
+    let prPages = 0
+    global.fetch = async (url) => {
+      prPages++
+      const page = url.includes('page=2') ? 2 : 1
+      const count = page === 1 ? 100 : 25
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        json: async () => Array.from({ length: count }, (_, idx) => ({
+          filename: `f-${page}-${idx}.ts`,
+          status: 'modified',
+          additions: 1,
+          deletions: 0,
+          changes: 1,
+        })),
+      }
+    }
+    const allPrFiles = await api.listPullFiles('Wangsc1/scriptgit', 42)
+    assert.equal(prPages, 2)
+    assert.equal(allPrFiles.length, 125, 'listPullFiles paginates all pages')
+
+    // (e) 未配置 Token 匿名态浏览全部公开只读接口不抛「未配置 GitHub Token」
+    auth.clearToken()
+    global.fetch = async (url) => {
+      if (url.includes('/gists/')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ id: 'g1', description: '', public: true, html_url: '', created_at: '', updated_at: '', comments: 0, owner: { login: 'u', avatar_url: '' }, files: {} }) }
+      }
+      if (url.includes('/search/issues')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ total_count: 0, items: [] }) }
+      }
+      if (url.includes('/issues/1/comments') || url.includes('/branches') || url.includes('/contents/') || url.includes('/check-runs/')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => [] }
+      }
+      if (url.includes('/issues/1')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ number: 1, title: 't', body: '', state: 'open', user: { login: 'u', avatar_url: '' }, labels: [], comments: 0, created_at: '', updated_at: '', closed_at: null, html_url: '' }) }
+      }
+      if (url.includes('/actions/workflows')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ workflows: [] }) }
+      }
+      if (url.includes('/actions/runs') && url.includes('/jobs')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ jobs: [] }) }
+      }
+      if (url.includes('/actions/runs') && url.includes('/artifacts')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ total_count: 0, artifacts: [] }) }
+      }
+      if (url.includes('/actions/runs/')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ id: 9, name: 'CI', status: 'completed', conclusion: 'success', head_branch: 'main', head_sha: '1234567', event: 'push', created_at: '', updated_at: '', html_url: 'https://github.com/o/r/actions/runs/9', actor: { login: 'u', avatar_url: '' } }) }
+      }
+      if (url.includes('/actions/runs')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ total_count: 0, workflow_runs: [] }) }
+      }
+      throw new Error('Unhandled anon url: ' + url)
+    }
+    await api.getGist('g1')
+    await api.listRepoBranches('crhywun/g1-acq')
+    await api.listRepoContents('crhywun/g1-acq', 'main', '')
+    await api.listIssuesOrPulls('crhywun/g1-acq', 'issue', 'open')
+    await api.getIssueOrPull('crhywun/g1-acq', 1)
+    await api.listIssueComments('crhywun/g1-acq', 1)
+    await api.listWorkflowRuns('crhywun/g1-acq')
+    await api.getWorkflowRun('crhywun/g1-acq', 9)
+    await api.listWorkflowJobs('crhywun/g1-acq', 9)
+    await api.getJobAnnotations('crhywun/g1-acq', 9)
+    await api.listWorkflows('crhywun/g1-acq')
+    await api.listArtifacts('crhywun/g1-acq', 9)
+    await api.countRunArtifacts('crhywun/g1-acq', 9)
+
+    // (f) 匿名态 GitHubWorkPage 隐藏「新建 Issue」，ActionRunDetailPage 在 canWrite=false 时隐藏重跑菜单
+    const { GitHubWorkPage } = load('pages/GitHubWorkPage.tsx')
+    const hwAnon = mount(GitHubWorkPage, { fullName: 'crhywun/g1-acq', initialKind: 0 })
+    assert.equal(hwAnon.tree.props.toolbar.topBarTrailing, undefined, 'anonymous user does not see 新建 Issue button')
+    hwAnon.unmount()
+
+    const { ActionRunDetailPage } = load('pages/ActionRunDetailPage.tsx')
+    const runPage = mount(ActionRunDetailPage, { fullName: 'crhywun/g1-acq', runId: 9, canWrite: false })
+    await tick()
+    await tick()
+    runPage.render({ fullName: 'crhywun/g1-acq', runId: 9, canWrite: false })
+    const runMenuJson = JSON.stringify(expand(runPage.tree.props.toolbar.topBarTrailing))
+    assert.equal(runMenuJson.includes('重新运行'), false, 'read-only user hides rerun in ActionRunDetailPage menu')
+    assert.ok(runMenuJson.includes('在 GitHub 打开'), 'read-only user still sees open in GitHub')
+    runPage.unmount()
+
+    // (g) GistDetailPage 重命名仅传 { filename } 不传截断 content，且 subscribeCacheReset 能收到广播
+    const gistSrc = fs.readFileSync(path.join(root, 'pages/GistDetailPage.tsx'), 'utf8')
+    assert.match(gistSrc, /\[file\.filename\]: \{ filename: clean \}/, 'Gist rename omits content to avoid truncating >1MB files')
+    let resetNotified = 0
+    const unsubReset = preloader.subscribeCacheReset(() => { resetNotified++ })
+    preloader.resetPreloadState()
+    unsubReset()
+    assert.equal(resetNotified, 1, 'resetPreloadState broadcasts cache reset to resident tabs')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

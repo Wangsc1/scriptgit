@@ -25,6 +25,7 @@ import type { GitHubComment, GitHubCommitFile, GitHubIssueItem } from "../types/
 import {
   addIssueComment,
   getIssueOrPull,
+  getRepo,
   listIssueComments,
   listPullFiles,
   mergePullRequest,
@@ -38,7 +39,9 @@ import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
-import { getVerifiedUser } from "../services/authStore"
+import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getRepoSnapshot } from "../services/detailCache"
+import { canWriteRepo } from "../utils/github"
 import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
 import { relativeTime } from "../utils/format"
 import {
@@ -68,6 +71,12 @@ export function GitHubItemDetailPage({
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [resolvedCanWrite, setResolvedCanWrite] = useState<boolean | undefined>(() => {
+    if (canWrite !== undefined) return canWrite
+    const snap = getRepoSnapshot(fullName)
+    if (snap) return canWriteRepo(snap.repo, fullName, getVerifiedUser()?.login || "")
+    return undefined
+  })
   const aliveRef = useRef(true)
 
   async function load() {
@@ -80,6 +89,15 @@ export function GitHubItemDetailPage({
       if (!aliveRef.current) return
       setItem(nextItem)
       setComments(nextComments)
+      if (canWrite === undefined && resolvedCanWrite === undefined && hasToken()) {
+        void getRepo(fullName)
+          .then((repo) => {
+            if (aliveRef.current) {
+              setResolvedCanWrite(canWriteRepo(repo, fullName, getVerifiedUser()?.login || ""))
+            }
+          })
+          .catch(() => {})
+      }
       if (nextItem.isPullRequest && prTab === "files") {
         const files = await listPullFiles(fullName, number)
         if (aliveRef.current) {
@@ -219,11 +237,19 @@ export function GitHubItemDetailPage({
       toolbar={{
         topBarTrailing: item ? (
           <Menu title="操作" systemImage="ellipsis.circle">
-            <Button title="发表评论" systemImage="bubble.left" action={() => void handleComment()} />
+            {hasToken() ? (
+              <Button title="发表评论" systemImage="bubble.left" action={() => void handleComment()} />
+            ) : null}
             {(() => {
+              if (!hasToken()) return null
               const me = (getVerifiedUser()?.login || "").toLowerCase()
               const owner = (fullName.split("/")[0] || "").toLowerCase()
-              const allowRepoWrite = canWrite !== undefined ? canWrite : Boolean(me && me === owner)
+              const allowRepoWrite =
+                canWrite !== undefined
+                  ? canWrite
+                  : resolvedCanWrite !== undefined
+                    ? resolvedCanWrite
+                    : Boolean(me && me === owner)
               const isAuthor = Boolean(me && item.author.login.toLowerCase() === me)
               return (
                 <>

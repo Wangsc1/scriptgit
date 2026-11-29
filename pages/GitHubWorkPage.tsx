@@ -17,6 +17,7 @@ import type {
   GitHubIssueItem,
 } from "../types/github"
 import { createIssue, listIssuesOrPulls } from "../api/githubApi"
+import { hasToken } from "../services/authStore"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import { AvatarView } from "../components/AvatarView"
 import { toastContent } from "../components/Toast"
@@ -214,7 +215,7 @@ export function GitHubWorkPage({
       tabBarVisibility="hidden"
       refreshable={() => load(true)}
       toolbar={{
-        topBarTrailing: kind === 0 ? (
+        topBarTrailing: kind === 0 && hasToken() ? (
           <Button
             title="新建 Issue"
             systemImage="plus"

@@ -334,6 +334,28 @@ export function RepoDetailPage({
     }
   }
 
+  function persistSnapshot(overrides?: Partial<{
+    repo: GitHubRepo
+    branch: string
+    summary: RepoHomeSummary | null
+    readme: { path: string; content: string } | null
+    readmeLoaded: boolean
+    starred: boolean
+  }>) {
+    const activeRepo = overrides?.repo ?? repo
+    if (!activeRepo) return
+    const activeBranch = overrides?.branch ?? branchRef.current
+    saveRepoSnapshot(fullName, {
+      repo: activeRepo,
+      branches: branches.length > 0 ? branches : activeBranch ? [{ name: activeBranch, sha: "", protected: false }] : [],
+      branch: activeBranch,
+      summary: overrides && "summary" in overrides ? (overrides.summary ?? null) : summary,
+      readme: overrides && "readme" in overrides ? (overrides.readme ?? null) : readme,
+      readmeLoaded: overrides?.readmeLoaded ?? readmeLoadedRef.current,
+      starred: overrides?.starred ?? starred,
+    })
+  }
+
   async function handleBranchChange(nextBranch: string) {
     if (!nextBranch || nextBranch === branch) return
     setBranch(nextBranch)
@@ -343,24 +365,32 @@ export function RepoDetailPage({
       getRepoReadme(fullName, nextBranch),
     ])
     if (!aliveRef.current) return
-    if (commitRes.status === "fulfilled") {
-      setSummary((prev) =>
-        prev
-          ? {
-              ...prev,
-              commitsCount: commitRes.value.commitsCount,
-              latestCommit: commitRes.value.latestCommit,
-            }
-          : null
-      )
+    let nextSummary = summary
+    if (commitRes.status === "fulfilled" && summary) {
+      nextSummary = {
+        ...summary,
+        commitsCount: commitRes.value.commitsCount,
+        latestCommit: commitRes.value.latestCommit,
+      }
+      setSummary(nextSummary)
     }
+    let nextReadme: { path: string; content: string } | null = null
+    let nextReadmeLoaded = readmeLoadedRef.current
     if (readmeRes.status === "fulfilled") {
       const rm = readmeRes.value
-      setReadme(rm ? { path: rm.path, content: rm.content } : null)
+      nextReadme = rm ? { path: rm.path, content: rm.content } : null
+      nextReadmeLoaded = true
+      setReadme(nextReadme)
       setReadmeLoaded(true)
     } else {
       setReadme(null)
     }
+    persistSnapshot({
+      branch: nextBranch,
+      summary: nextSummary,
+      readme: nextReadme,
+      readmeLoaded: nextReadmeLoaded,
+    })
     setReadmeLoading(false)
   }
 
@@ -391,7 +421,10 @@ export function RepoDetailPage({
         : undefined
       if (nextRepo) {
         setRepo(nextRepo)
+        persistSnapshot({ repo: nextRepo, starred: target })
         onRepoUpdated?.(nextRepo)
+      } else {
+        persistSnapshot({ starred: target })
       }
       onStarChanged?.(fullName, target, nextRepo)
       showToast(target ? "已添加星标" : "已取消星标", "success")
@@ -431,6 +464,7 @@ export function RepoDetailPage({
       if (repo) {
         const nextRepo = { ...repo, forksCount: (repo.forksCount || 0) + 1 }
         setRepo(nextRepo)
+        persistSnapshot({ repo: nextRepo })
         onRepoUpdated?.(nextRepo)
       }
       showToast(`已 Fork 为 ${forked.fullName}`, "success")
@@ -456,6 +490,7 @@ export function RepoDetailPage({
       const updated = await updateRepoSettings(repo.fullName, { description: descDraft.trim() })
       if (!aliveRef.current) return
       setRepo(updated)
+      persistSnapshot({ repo: updated })
       onRepoUpdated?.(updated)
       setShowEditDesc(false)
       showToast("简介已更新", "success")
@@ -482,6 +517,7 @@ export function RepoDetailPage({
       const updated = await updateRepoSettings(repo.fullName, { private: targetPrivate })
       if (!aliveRef.current) return
       setRepo(updated)
+      persistSnapshot({ repo: updated })
       onRepoUpdated?.(updated)
       showToast(`已设为${updated.private ? "私有" : "公开"}`, "success")
     } catch (e: any) {

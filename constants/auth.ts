@@ -11,9 +11,3 @@ export const KC_USERNAME_KEY = "isomorphic_git_username"
 
 // GitHub PAT 用户名约定（细粒度 token 用仓库 owner，经典 token 用 x-access-token）
 export const GITHUB_DEFAULT_USERNAME = "x-access-token"
-
-/** 未配置 user.name / user.email 时的默认提交身份 */
-export const DEFAULT_GIT_IDENTITY = {
-  name: "scriptgit",
-  email: "scriptgit@local",
-} as const
