@@ -1,43 +1,49 @@
-/* Structure only: native Liquid Glass appearance needs device verification. */
+/* Structure only: native iOS 26 Liquid Glass press-and-drag physics needs device verification. */
 const assert=require('node:assert/strict')
 const {load,mount,ui}=require('./remoteFiles.test.cjs')
-const Control=load('components/FilledSegmentedControl.tsx',{scripting:ui,'../constants/colors':{COLOR_ACCENT:'systemBlue'}}).FilledSegmentedControl
+const Control=load('components/FilledSegmentedControl.tsx',{scripting:ui}).FilledSegmentedControl
 const options=[{value:0,title:'文件'},{value:1,title:'Stash'},{value:2,title:'状态'}]
 
-// 1. iOS 26+: Liquid Glass capsule surface
-global.Device={systemVersion:'26.0'}
-global.UIGlass={regular:()=>({interactive:v=>({kind:'regular',interactive:v})})}
 let value=0;const seen=[]
 for(let sel=0;sel<3;sel++){
  const h=mount(Control,{value:sel,options,onChanged:v=>{value=v;seen.push(v)}})
- const outer=h.tree;assert.equal(outer.type,'HStack')
- assert.deepEqual(outer.props.glassEffect,{glass:{kind:'regular',interactive:true},shape:'capsule'},'iOS 26+ uses regular interactive Liquid Glass capsule')
- assert.equal(outer.props.listRowBackground.type,'Rectangle');assert.equal(outer.props.listRowBackground.props.fill,'clear')
- assert.deepEqual(outer.props.listRowInsets,{top:0,bottom:0,leading:0,trailing:0})
- assert.equal(outer.props.listRowSeparator,'hidden')
- const row=outer.children[0];assert.equal(row.type,'HStack');assert.equal(row.props.padding,5);assert.equal(row.children.length,3)
- row.children.forEach((b,i)=>{
-  const text=b.children[0]
-  assert.equal(b.type,'Button');assert.deepEqual(b.props.frame,{maxWidth:'infinity'});assert.equal(text.type,'Text');assert.deepEqual(text.children,[options[i].title])
-  assert.equal(text.props.frame.maxWidth,'infinity');assert.equal(text.props.frame.alignment,'center');assert.equal(text.props.frame.minHeight,38)
-  if(i===sel){assert.equal(text.props.background.type,'Capsule');assert.equal(text.props.foregroundStyle,'systemBlue')}
-  else{assert.equal(text.props.background,undefined);assert.equal(text.props.foregroundStyle,'label')}
-  const before=seen.length;b.props.action();assert.equal(seen.length,before+(i===sel?0:1))
+ const picker=h.tree
+ assert.equal(picker.type,'Picker')
+ assert.equal(picker.props.pickerStyle,'segmented','uses native segmented Picker for iOS 26 Liquid Glass press-and-drag')
+ assert.equal(picker.props.value,sel)
+ assert.equal(picker.props.listRowBackground.type,'Rectangle')
+ assert.equal(picker.props.listRowBackground.props.fill,'clear')
+ assert.deepEqual(picker.props.listRowInsets,{top:0,bottom:0,leading:0,trailing:0})
+ assert.equal(picker.props.listRowSeparator,'hidden')
+ assert.equal(picker.children.length,3)
+ picker.children.forEach((opt,i)=>{
+  assert.equal(opt.type,'Text')
+  assert.equal(opt.props.tag,options[i].value)
+  assert.deepEqual(opt.children,[options[i].title])
  })
+ const before=seen.length
+ picker.props.onChanged(sel)
+ assert.equal(seen.length,before,'selecting active option is a no-op')
+ const next=(sel+1)%3
+ picker.props.onChanged(next)
+ assert.equal(seen.length,before+1)
+ assert.equal(value,next)
  h.unmount()
 }
 
-// 2. iOS < 26: graceful ultraThinMaterial capsule fallback
-global.Device={systemVersion:'18.4'}
-const legacy=mount(Control,{value:0,options,onChanged:()=>{}})
-assert.equal(legacy.tree.props.glassEffect,undefined)
-assert.deepEqual(legacy.tree.props.background,{style:'ultraThinMaterial',shape:'capsule'})
-assert.equal(legacy.tree.props.clipShape,'capsule')
-legacy.unmount()
-delete global.Device;delete global.UIGlass
+// String-valued options (CommitDetailPage: 更改 / 文件)
+let mode='changes'
+const str=mount(Control,{value:mode,options:[{value:'changes',title:'更改'},{value:'files',title:'文件'}],onChanged:v=>{mode=v}})
+assert.equal(str.tree.props.pickerStyle,'segmented')
+str.tree.props.onChanged('files')
+assert.equal(mode,'files')
+str.unmount()
 
-// 3. Disabled guard
-let changed=0;const off=mount(Control,{value:0,options,onChanged:()=>changed++,disabled:true})
-off.tree.children[0].children.forEach(b=>{assert.equal(b.props.disabled,true);b.props.action()});assert.equal(changed,0)
+// Disabled guard
+let changed=0
+const off=mount(Control,{value:0,options,onChanged:()=>changed++,disabled:true})
+assert.equal(off.tree.props.disabled,true)
+off.tree.props.onChanged(1)
+assert.equal(changed,0)
 off.unmount()
-console.log('PASS Liquid Glass segmented control: iOS 26+ regular interactive glass capsule, clear list row background, Capsule selected pill, iOS < 26 material fallback, disabled guard')
+console.log('PASS native segmented Picker control: clear list row background, number/string tags, deduped onChanged, disabled guard')
