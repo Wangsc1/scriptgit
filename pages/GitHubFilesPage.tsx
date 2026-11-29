@@ -42,6 +42,7 @@ import { FileTypeIcon } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFileEditor } from "./GitHubFileEditor"
+import { RepoCodeSearchPage } from "./RepoCodeSearchPage"
 import { rawFileUrl } from "../utils/rawFileUrl"
 import { formatBytes, formatISODate } from "../utils/format"
 import {
@@ -378,17 +379,30 @@ export function GitHubFilesPage({
         ) : undefined,
       }}
     >
-      {isRoot && branches.length > 0 ? (
+      {isRoot && branch ? (
         <Section>
-          <Picker
-            title="分支"
-            value={branch}
-            onChanged={(next: string) => void reloadDir(next, false)}
+          {branches.length > 0 ? (
+            <Picker
+              title="分支"
+              value={branch}
+              onChanged={(next: string) => void reloadDir(next, false)}
+            >
+              {branches.map((name) => (
+                <Text key={name} tag={name}>{name}</Text>
+              ))}
+            </Picker>
+          ) : null}
+          <NavigationLink
+            destination={
+              <RepoCodeSearchPage fullName={fullName} branch={branch} canWrite={canWrite} />
+            }
           >
-            {branches.map((name) => (
-              <Text key={name} tag={name}>{name}</Text>
-            ))}
-          </Picker>
+            <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+              <Image systemName="magnifyingglass" font={15} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
+              <Text font={15} foregroundStyle={COLOR_LABEL}>搜索文件名与代码</Text>
+              <Spacer />
+            </HStack>
+          </NavigationLink>
         </Section>
       ) : null}
 

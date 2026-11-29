@@ -12,15 +12,23 @@ import {
   Section,
   Spacer,
   Text,
+  Toggle,
   VStack,
   ZStack,
   useEffect,
   useRef,
   useState,
 } from "scripting"
-import { listRepoReleases } from "../api/githubApi"
+import {
+  createRepoRelease,
+  generateReleaseNotes,
+  listRepoReleases,
+} from "../api/githubApi"
 import type { GitHubRelease } from "../types/github"
+import { hasToken } from "../services/authStore"
 import { AvatarView } from "../components/AvatarView"
+import { FormRow } from "../components/FormRow"
+import { FormSheet } from "../components/FormSheet"
 import { GitHubMarkdown } from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
@@ -51,12 +59,33 @@ function ReleaseBadge({ text, fgColor, bgColor }: { text: string; fgColor: strin
   )
 }
 
-export function ReleasesPage({ fullName }: { fullName: string }) {
+export function ReleasesPage({
+  fullName,
+  canWrite = false,
+  defaultBranch = "main",
+}: {
+  fullName: string
+  canWrite?: boolean
+  defaultBranch?: string
+}) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [releases, setReleases] = useState<GitHubRelease[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<string | null>(null)
+
+  // 发布新 Release 表单
+  const [showCreate, setShowCreate] = useState(false)
+  const [tagName, setTagName] = useState("")
+  const [targetBranch, setTargetBranch] = useState(defaultBranch || "main")
+  const [relName, setRelName] = useState("")
+  const [relBody, setRelBody] = useState("")
+  const [isPrerelease, setIsPrerelease] = useState(false)
+  const [isDraft, setIsDraft] = useState(false)
+  const [generatingNotes, setGeneratingNotes] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
+
   const aliveRef = useRef(true)
 
   async function load() {
@@ -78,12 +107,118 @@ export function ReleasesPage({ fullName }: { fullName: string }) {
     return () => { aliveRef.current = false }
   }, [fullName])
 
+  async function handleGenerateNotes() {
+    if (!tagName.trim() || generatingNotes) return
+    setGeneratingNotes(true)
+    setCreateError(null)
+    try {
+      const notes = await generateReleaseNotes(fullName, {
+        tagName: tagName.trim(),
+        targetCommitish: targetBranch.trim() || undefined,
+      })
+      if (!aliveRef.current) return
+      if (!relName.trim() && notes.name) setRelName(notes.name)
+      setRelBody(notes.body)
+      showToast("已生成更新日志", "success")
+    } catch (e: any) {
+      if (aliveRef.current) setCreateError("生成日志失败：" + String(e?.message || e))
+    } finally {
+      if (aliveRef.current) setGeneratingNotes(false)
+    }
+  }
+
+  async function handleCreateRelease() {
+    if (!tagName.trim() || creating) return
+    setCreating(true)
+    setCreateError(null)
+    try {
+      const created = await createRepoRelease(fullName, {
+        tagName: tagName.trim(),
+        targetCommitish: targetBranch.trim() || undefined,
+        name: relName.trim() || undefined,
+        body: relBody,
+        draft: isDraft,
+        prerelease: isPrerelease,
+      })
+      if (!aliveRef.current) return
+      setShowCreate(false)
+      setTagName("")
+      setRelName("")
+      setRelBody("")
+      setIsDraft(false)
+      setIsPrerelease(false)
+      showToast(`已发布 ${created.tagName}`, "success")
+      await load()
+    } catch (e: any) {
+      if (aliveRef.current) setCreateError("发布失败：" + String(e?.message || e))
+    } finally {
+      if (aliveRef.current) setCreating(false)
+    }
+  }
+
   return (
     <List
       navigationTitle="Releases"
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
       refreshable={load}
+      toolbar={{
+        topBarTrailing: canWrite && hasToken() ? (
+          <Button
+            title="发布 Release"
+            systemImage="plus"
+            action={() => {
+              setTargetBranch(defaultBranch || "main")
+              setCreateError(null)
+              setShowCreate(true)
+            }}
+          />
+        ) : undefined,
+      }}
+      sheet={{
+        isPresented: showCreate,
+        onChanged: (presented: boolean) => {
+          if (!presented && !creating) {
+            setShowCreate(false)
+            setCreateError(null)
+          }
+        },
+        content: (
+          <FormSheet
+            navigationTitle="发布新 Release"
+            confirmTitle={creating ? "发布中…" : isDraft ? "保存草稿" : "发布"}
+            confirmDisabled={creating || !tagName.trim()}
+            error={createError}
+            onCancel={() => { setShowCreate(false); setCreateError(null) }}
+            onConfirm={() => void handleCreateRelease()}
+          >
+            <Section header={<Text>版本与目标</Text>}>
+              <FormRow label="Tag 版本" value={tagName} onChanged={setTagName} prompt="例如 v1.0.0" />
+              <FormRow label="目标分支" value={targetBranch} onChanged={setTargetBranch} prompt="例如 main" />
+              <FormRow label="标题" value={relName} onChanged={setRelName} prompt="留空默认使用 Tag" />
+            </Section>
+            <Section header={<Text>更新说明</Text>}>
+              <Button
+                title={generatingNotes ? "正在生成更新日志…" : "一键自动生成更新日志"}
+                systemImage="sparkles"
+                disabled={generatingNotes || !tagName.trim()}
+                action={() => void handleGenerateNotes()}
+              />
+              <FormRow
+                label="内容"
+                value={relBody}
+                onChanged={setRelBody}
+                prompt="支持 Markdown"
+                multiline
+              />
+            </Section>
+            <Section>
+              <Toggle title="标记为预发布（Pre-release）" value={isPrerelease} onChanged={setIsPrerelease} />
+              <Toggle title="存为草稿（Draft）" value={isDraft} onChanged={setIsDraft} />
+            </Section>
+          </FormSheet>
+        ),
+      }}
       toast={
         toastState
           ? {

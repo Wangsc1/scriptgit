@@ -272,6 +272,54 @@ export interface GitHubRepoLicense {
   htmlUrl: string
 }
 
+export interface GitHubForkStatus {
+  aheadBy: number
+  behindBy: number
+  status: string
+}
+
+export interface GitHubTreeItem {
+  path: string
+  type: "blob" | "tree"
+  size?: number
+  sha: string
+}
+
+export interface GitHubCodeSearchHit {
+  name: string
+  path: string
+  sha: string
+  htmlUrl: string
+  textMatches: string[]
+}
+
+export type GitHubSubscriptionLevel = "all" | "participating" | "ignored"
+
+export type GitHubReactionContent =
+  | "+1"
+  | "-1"
+  | "laugh"
+  | "confused"
+  | "heart"
+  | "hooray"
+  | "rocket"
+  | "eyes"
+
+export interface GitHubReaction {
+  id: number
+  content: GitHubReactionContent
+  userLogin: string
+}
+
+export interface CreateGitHubReleaseInput {
+  tagName: string
+  targetCommitish?: string
+  name?: string
+  body?: string
+  draft?: boolean
+  prerelease?: boolean
+}
+
 export interface GitHubRelease {
   id: number
   tagName: string

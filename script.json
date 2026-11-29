@@ -8,7 +8,7 @@
     "pt" : "",
     "it" : "",
     "en" : "",
-    "zh" : "面向 iPhone Scripting 的纯远端 GitHub 管理客户端：仓库、星标、代码在线编辑与实时差异、Issues/PR、Actions、Releases、Gist 与消息通知。",
+    "zh" : "面向 iPhone Scripting 的纯远端 GitHub 客户端：支持仓库/人员/组织搜索、Fork 同步上游、仓内文件与代码搜索、在线编辑与 Diff、Issues/PR 标签与表情回应、Actions、手机端发布 Release、Gist、消息通知及 iOS 分享直达。",
     "ru" : "",
     "es" : "",
     "ja" : "",
@@ -16,7 +16,7 @@
     "de" : ""
   },
   "entry" : "index.tsx",
-  "version" : "2.24",
+  "version" : "2.25",
   "localizedNames" : {
     "de" : "",
     "es" : "",
@@ -31,7 +31,7 @@
   "contributors" : [
 
   ],
-  "description" : "面向 iPhone Scripting 的纯远端 GitHub 管理客户端：仓库、星标、代码在线编辑与实时差异、Issues/PR、Actions、Releases、Gist 与消息通知。",
+  "description" : "面向 iPhone Scripting 的纯远端 GitHub 客户端：支持仓库/人员/组织搜索、Fork 同步上游、仓内文件与代码搜索、在线编辑与 Diff、Issues/PR 标签与表情回应、Actions、手机端发布 Release、Gist、消息通知及 iOS 分享直达。",
   "icon" : "point.topleft.down.to.point.bottomright.curvepath",
   "permissions" : null,
   "iconImage" : "https://raw.githubusercontent.com/Wangsc1/scriptgit/main/icon-white.png",
@@ -42,6 +42,7 @@
   },
   "name" : "scriptgit",
   "intentInputTypes" : [
-
+    "Text",
+    "URLs"
   ]
 }

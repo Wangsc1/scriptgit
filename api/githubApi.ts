@@ -10,10 +10,18 @@ import { setLruEntry } from "../utils/lru"
 import type { GitHubUser, GitHubRepo } from "../types/git"
 import type {
   CreateGitHubIssueInput,
+  CreateGitHubReleaseInput,
   GitHubComment,
+  GitHubCodeSearchHit,
+  GitHubForkStatus,
   GitHubIssueFilter,
   GitHubIssueItem,
   GitHubIssuePage,
+  GitHubLabel,
+  GitHubReaction,
+  GitHubReactionContent,
+  GitHubSubscriptionLevel,
+  GitHubTreeItem,
   CommitCheckState,
   CommitCheckStatusMap,
   ActionRun,
@@ -124,6 +132,9 @@ function mapRepo(data: any): GitHubRepo {
       data.subscribers_count != null ? Number(data.subscribers_count) : undefined,
     openIssuesCount: Number(data.open_issues_count || 0),
     language: data.language ?? null,
+    topics: Array.isArray(data.topics)
+      ? data.topics.map((t: any) => String(t || "").trim()).filter(Boolean)
+      : undefined,
     license:
       data.license && typeof data.license === "object"
         ? {
@@ -207,7 +218,7 @@ function mapComment(data: any): GitHubComment {
 /** 默认要求认证；仅明确标记的公开 GET 可匿名，已有 Token 失败绝不降级。 */
 async function githubFetch(
   url: string,
-  options?: { method?: string; body?: unknown; requireToken?: boolean }
+  options?: { method?: string; body?: unknown; requireToken?: boolean; accept?: string }
 ): Promise<any> {
   const token = getToken()
   const method = options?.method || "GET"
@@ -215,7 +226,7 @@ async function githubFetch(
     throw new Error("未配置 GitHub Token")
   }
   const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
+    Accept: options?.accept || "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
   }
   if (token) headers.Authorization = `Bearer ${token}`
@@ -278,7 +289,7 @@ async function githubFetch(
 
 async function ghFetch(
   path: string,
-  options?: { method?: string; body?: unknown; requireToken?: boolean }
+  options?: { method?: string; body?: unknown; requireToken?: boolean; accept?: string }
 ): Promise<any> {
   return await githubFetch(API_BASE + path, options)
 }
@@ -2387,4 +2398,355 @@ export async function fetchNotificationActivities(
   }
 
   return result
+}
+
+// ===== v2.25 增强能力：Sync Fork、仓内搜索、关注/订阅、标签/编辑/Reactions、发布 Release、Stargazers =====
+
+/** 对比 Fork 仓库当前分支与上游默认分支的领先/落后状态 */
+export async function compareForkWithUpstream(
+  fullName: string,
+  branch: string,
+  parentFullName: string,
+  parentBranch: string
+): Promise<GitHubForkStatus> {
+  const parentOwner = parentFullName.split("/")[0] || ""
+  if (!parentOwner || !branch || !parentBranch) {
+    return { aheadBy: 0, behindBy: 0, status: "identical" }
+  }
+  const base = `${encodeURIComponent(parentOwner)}:${encodeURIComponent(parentBranch)}`
+  const head = encodeURIComponent(branch)
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/compare/${base}...${head}`,
+    { requireToken: false }
+  )
+  return {
+    aheadBy: Math.max(0, Number(data?.ahead_by || 0)),
+    behindBy: Math.max(0, Number(data?.behind_by || 0)),
+    status: String(data?.status || "identical"),
+  }
+}
+
+/** 将 Fork 仓库指定分支与上游同步（POST /repos/:owner/:repo/merge-upstream） */
+export async function syncForkBranch(
+  fullName: string,
+  branch: string
+): Promise<{ message: string; mergeType: string }> {
+  const target = branch.trim()
+  if (!target) throw new Error("请先选择要同步的分支")
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/merge-upstream`, {
+    method: "POST",
+    body: { branch: target },
+  })
+  return {
+    message: String(data?.message || "已与上游同步"),
+    mergeType: String(data?.merge_type || "fast-forward"),
+  }
+}
+
+/** 递归获取仓库某分支的文件树（用于仓内按文件名快速定位） */
+export async function listRepoTree(
+  fullName: string,
+  branch: string
+): Promise<{ items: GitHubTreeItem[]; truncated: boolean }> {
+  if (!branch) return { items: [], truncated: false }
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+    { requireToken: false }
+  )
+  const raw = Array.isArray(data?.tree) ? data.tree : []
+  const items: GitHubTreeItem[] = raw
+    .filter((t: any) => t && (t.type === "blob" || t.type === "tree") && t.path)
+    .map((t: any) => ({
+      path: String(t.path),
+      type: t.type === "tree" ? ("tree" as const) : ("blob" as const),
+      size: t.size != null ? Number(t.size) : undefined,
+      sha: String(t.sha || ""),
+    }))
+  return { items, truncated: !!data?.truncated }
+}
+
+/** 在指定仓库内搜索代码片段（支持 text-match 片段提取） */
+export async function searchRepoCode(
+  fullName: string,
+  query: string,
+  page = 1,
+  perPage = 30
+): Promise<{ items: GitHubCodeSearchHit[]; total: number; hasMore: boolean }> {
+  const q = query.trim()
+  if (!q) return { items: [], total: 0, hasMore: false }
+  const safePage = Math.max(1, Math.min(34, Math.floor(page)))
+  const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const fullQ = `${q} repo:${fullName}`
+  const data = await ghFetch(
+    `/search/code?q=${encodeURIComponent(fullQ)}&per_page=${safePerPage}&page=${safePage}`,
+    { accept: "application/vnd.github.text-match+json" }
+  )
+  const raw = Array.isArray(data?.items) ? data.items : []
+  const total = Math.max(0, Number(data?.total_count || 0))
+  const items: GitHubCodeSearchHit[] = raw
+    .map((item: any) => ({
+      name: String(item.name || ""),
+      path: String(item.path || ""),
+      sha: String(item.sha || ""),
+      htmlUrl: String(item.html_url || ""),
+      textMatches: Array.isArray(item.text_matches)
+        ? item.text_matches
+            .map((m: any) => String(m?.fragment || "").trim())
+            .filter(Boolean)
+        : [],
+    }))
+    .filter((i: GitHubCodeSearchHit) => i.path)
+  return {
+    items,
+    total,
+    hasMore: safePage * safePerPage < Math.min(total, 1000) && raw.length >= safePerPage,
+  }
+}
+
+/** 检查当前用户是否已关注目标用户 */
+export async function isFollowingUser(login: string): Promise<boolean> {
+  const clean = login.trim()
+  if (!clean || !getToken()) return false
+  try {
+    await ghFetch(`/user/following/${encodeURIComponent(clean)}`)
+    return true
+  } catch (e: any) {
+    if (e?.status === 404) return false
+    throw e
+  }
+}
+
+/** 关注指定 GitHub 用户 */
+export async function followUser(login: string): Promise<void> {
+  const clean = login.trim()
+  if (!clean) throw new Error("用户名不能为空")
+  await ghFetch(`/user/following/${encodeURIComponent(clean)}`, { method: "PUT" })
+}
+
+/** 取消关注指定 GitHub 用户 */
+export async function unfollowUser(login: string): Promise<void> {
+  const clean = login.trim()
+  if (!clean) throw new Error("用户名不能为空")
+  await ghFetch(`/user/following/${encodeURIComponent(clean)}`, { method: "DELETE" })
+}
+
+/** 读取当前用户对仓库的通知订阅状态（Watch 铃铛） */
+export async function getRepoSubscription(fullName: string): Promise<GitHubSubscriptionLevel> {
+  if (!getToken()) return "participating"
+  try {
+    const data = await ghFetch(`/repos/${encodeRepo(fullName)}/subscription`)
+    if (data?.ignored === true) return "ignored"
+    if (data?.subscribed === true) return "all"
+    return "participating"
+  } catch (e: any) {
+    if (e?.status === 404) return "participating"
+    throw e
+  }
+}
+
+/** 设置当前用户对仓库的通知订阅级别（all=全部动态 / participating=仅参与与提及 / ignored=忽略） */
+export async function setRepoSubscription(
+  fullName: string,
+  level: GitHubSubscriptionLevel
+): Promise<void> {
+  if (level === "participating") {
+    try {
+      await ghFetch(`/repos/${encodeRepo(fullName)}/subscription`, { method: "DELETE" })
+    } catch (e: any) {
+      if (e?.status !== 404) throw e
+    }
+    return
+  }
+  await ghFetch(`/repos/${encodeRepo(fullName)}/subscription`, {
+    method: "PUT",
+    body: {
+      subscribed: level === "all",
+      ignored: level === "ignored",
+    },
+  })
+}
+
+/** 获取仓库的全部可用标签列表 */
+export async function listRepoLabels(fullName: string): Promise<GitHubLabel[]> {
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/labels?per_page=100`, {
+    requireToken: false,
+  })
+  if (!Array.isArray(data)) return []
+  return data
+    .map((l: any) => ({
+      name: String(l?.name || ""),
+      color: String(l?.color || "6e7781"),
+    }))
+    .filter((l: GitHubLabel) => l.name)
+}
+
+/** 更新 Issue / PR 的标题、正文或标签列表 */
+export async function updateIssueItem(
+  fullName: string,
+  number: number,
+  patch: { title?: string; body?: string; labels?: string[] }
+): Promise<GitHubIssueItem> {
+  const body: Record<string, unknown> = {}
+  if (patch.title !== undefined) {
+    const cleanTitle = patch.title.trim()
+    if (!cleanTitle) throw new Error("标题不能为空")
+    body.title = cleanTitle
+  }
+  if (patch.body !== undefined) body.body = patch.body
+  if (patch.labels !== undefined) body.labels = patch.labels
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}`, {
+    method: "PATCH",
+    body,
+  })
+  return mapIssue(data)
+}
+
+function mapReaction(data: any): GitHubReaction {
+  return {
+    id: Number(data?.id || 0),
+    content: String(data?.content || "+1") as GitHubReactionContent,
+    userLogin: String(data?.user?.login || ""),
+  }
+}
+
+/** 读取 Issue / PR 主体的表情回应列表 */
+export async function listIssueReactions(
+  fullName: string,
+  number: number
+): Promise<GitHubReaction[]> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}/reactions?per_page=100`,
+    { requireToken: false }
+  )
+  return Array.isArray(data) ? data.map(mapReaction) : []
+}
+
+/** 给 Issue / PR 主体添加表情回应 */
+export async function addIssueReaction(
+  fullName: string,
+  number: number,
+  content: GitHubReactionContent
+): Promise<GitHubReaction> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}/reactions`,
+    { method: "POST", body: { content } }
+  )
+  return mapReaction(data)
+}
+
+/** 取消 Issue / PR 主体的表情回应 */
+export async function deleteIssueReaction(
+  fullName: string,
+  number: number,
+  reactionId: number
+): Promise<void> {
+  await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}/reactions/${Math.floor(reactionId)}`,
+    { method: "DELETE" }
+  )
+}
+
+/** 读取评论的表情回应列表 */
+export async function listCommentReactions(
+  fullName: string,
+  commentId: number
+): Promise<GitHubReaction[]> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/comments/${Math.floor(commentId)}/reactions?per_page=100`,
+    { requireToken: false }
+  )
+  return Array.isArray(data) ? data.map(mapReaction) : []
+}
+
+/** 给评论添加表情回应 */
+export async function addCommentReaction(
+  fullName: string,
+  commentId: number,
+  content: GitHubReactionContent
+): Promise<GitHubReaction> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/comments/${Math.floor(commentId)}/reactions`,
+    { method: "POST", body: { content } }
+  )
+  return mapReaction(data)
+}
+
+/** 取消评论的表情回应 */
+export async function deleteCommentReaction(
+  fullName: string,
+  commentId: number,
+  reactionId: number
+): Promise<void> {
+  await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/comments/${Math.floor(commentId)}/reactions/${Math.floor(reactionId)}`,
+    { method: "DELETE" }
+  )
+}
+
+/** 调用 GitHub 自动生成 Release 更新日志 */
+export async function generateReleaseNotes(
+  fullName: string,
+  input: { tagName: string; targetCommitish?: string }
+): Promise<{ name: string; body: string }> {
+  const tag = input.tagName.trim()
+  if (!tag) throw new Error("请先输入 Tag 版本号（如 v1.0.0）")
+  const payload: Record<string, string> = { tag_name: tag }
+  if (input.targetCommitish?.trim()) payload.target_commitish = input.targetCommitish.trim()
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/releases/generate-notes`, {
+    method: "POST",
+    body: payload,
+  })
+  return {
+    name: String(data?.name || tag),
+    body: String(data?.body || ""),
+  }
+}
+
+/** 发布新的 GitHub Release */
+export async function createRepoRelease(
+  fullName: string,
+  input: CreateGitHubReleaseInput
+): Promise<GitHubRelease> {
+  const tag = input.tagName.trim()
+  if (!tag) throw new Error("Tag 版本号不能为空")
+  const body: Record<string, unknown> = {
+    tag_name: tag,
+    name: (input.name || "").trim() || tag,
+    body: input.body ?? "",
+    draft: !!input.draft,
+    prerelease: !!input.prerelease,
+  }
+  if (input.targetCommitish?.trim()) {
+    body.target_commitish = input.targetCommitish.trim()
+  }
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/releases`, {
+    method: "POST",
+    body,
+  })
+  return mapRelease(data)
+}
+
+/** 分页获取给仓库点过星标的用户列表（Stargazers） */
+export async function listRepoStargazers(
+  fullName: string,
+  page = 1,
+  perPage = 30
+): Promise<{ items: GitHubAccountSummary[]; hasMore: boolean }> {
+  const safePage = Math.max(1, Math.floor(page))
+  const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
+  const { data, link } = await ghFetchWithLink(
+    `/repos/${encodeRepo(fullName)}/stargazers?per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { items: [], hasMore: false }
+  const items: GitHubAccountSummary[] = data
+    .map((item: any) => ({
+      login: String(item.login || ""),
+      avatarUrl: String(item.avatar_url || ""),
+      type: item.type === "Organization" ? ("Organization" as const) : ("User" as const),
+      htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
+    }))
+    .filter((a: GitHubAccountSummary) => a.login)
+  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  return { items, hasMore }
 }

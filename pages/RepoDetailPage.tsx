@@ -31,6 +31,7 @@ import {
 } from "scripting"
 import type { GitHubRepo } from "../types/git"
 import {
+  compareForkWithUpstream,
   deleteRepo,
   forkRepo,
   getBranchCommitStats,
@@ -38,14 +39,22 @@ import {
   getRepoContributorsCount,
   getRepoHomeSummary,
   getRepoReadme,
+  getRepoSubscription,
   isRepoStarred,
   listRepoBranchDetails,
+  setRepoSubscription,
   starRepo,
+  syncForkBranch,
   unstarRepo,
   updateRepoSettings,
   type RepoHomeSummary,
 } from "../api/githubApi"
-import type { ActionRun, GitHubBranch } from "../types/github"
+import type {
+  ActionRun,
+  GitHubBranch,
+  GitHubForkStatus,
+  GitHubSubscriptionLevel,
+} from "../types/github"
 import { getVerifiedUser, hasToken } from "../services/authStore"
 import { isRepoPinned, readCachedRepos, togglePinnedRepo, writeCachedRepos } from "../services/remoteStore"
 import { deleteRepoSnapshot, getRepoSnapshot, saveRepoSnapshot } from "../services/detailCache"
@@ -64,7 +73,14 @@ import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { GitHubWorkPage } from "./GitHubWorkPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
-import { MemberProfilePage, RepoContributorsPage, RepoLicensePage, RepoWatchersPage } from "./RepoMorePages"
+import {
+  MemberProfilePage,
+  RepoContributorsPage,
+  RepoLicensePage,
+  RepoStargazersPage,
+  RepoWatchersPage,
+  TopicSearchReposPage,
+} from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
 import { CARD_BORDER, SOFT_BG } from "../constants/theme"
 import {
@@ -203,6 +219,7 @@ export function RepoDetailPage({
           ...cachedSnap.repo,
           ...initialRepo,
           parent: initialRepo.parent ?? cachedSnap.repo.parent,
+          topics: initialRepo.topics ?? cachedSnap.repo.topics,
           subscribersCount: initialRepo.subscribersCount ?? cachedSnap.repo.subscribersCount,
           license: initialRepo.license !== undefined ? initialRepo.license : cachedSnap.repo.license,
         }
@@ -239,11 +256,16 @@ export function RepoDetailPage({
   const [navTarget, setNavTarget] = useState<
     | { kind: "repo"; fullName: string }
     | { kind: "owner"; login: string; avatarUrl?: string }
+    | { kind: "topic"; topic: string }
     | null
   >(null)
   const [moreExpanded, setMoreExpanded] = useState(false)
   const [contributorsCount, setContributorsCount] = useState<number | null>(null)
   const contributorsLoadedRef = useRef(false)
+  const [forkStatus, setForkStatus] = useState<GitHubForkStatus | null>(null)
+  const [syncingFork, setSyncingFork] = useState(false)
+  const [subscription, setSubscription] = useState<GitHubSubscriptionLevel>("participating")
+  const [subBusy, setSubBusy] = useState(false)
 
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
@@ -284,10 +306,11 @@ export function RepoDetailPage({
     setRefreshing(true)
     setError(null)
     try {
-      const [detailRes, branchesRes, starRes] = await Promise.allSettled([
+      const [detailRes, branchesRes, starRes, subRes] = await Promise.allSettled([
         getRepo(fullName),
         listRepoBranchDetails(fullName),
         isRepoStarred(fullName),
+        hasToken() ? getRepoSubscription(fullName) : Promise.resolve("participating" as GitHubSubscriptionLevel),
       ])
       if (!aliveRef.current || seq !== loadSeqRef.current) return
       let activeRepo = repo
@@ -302,6 +325,9 @@ export function RepoDetailPage({
       if (starRes.status === "fulfilled") {
         setStarred(starRes.value)
       }
+      if (subRes.status === "fulfilled") {
+        setSubscription(subRes.value)
+      }
 
       const branchList = branchesRes.status === "fulfilled" ? branchesRes.value : []
       setBranches(branchList)
@@ -314,6 +340,21 @@ export function RepoDetailPage({
             : defaultName
       setBranch(nextBranch)
       setLoading(false)
+
+      if (activeRepo?.fork && activeRepo.parent?.fullName && nextBranch) {
+        void compareForkWithUpstream(
+          fullName,
+          nextBranch,
+          activeRepo.parent.fullName,
+          activeRepo.parent.defaultBranch || "main"
+        )
+          .then((st) => {
+            if (aliveRef.current && seq === loadSeqRef.current) setForkStatus(st)
+          })
+          .catch(() => {})
+      } else {
+        setForkStatus(null)
+      }
 
       const [summaryRes, readmeRes] = await Promise.allSettled([
         getRepoHomeSummary(fullName, nextBranch || undefined, activeRepo?.openIssuesCount),
@@ -571,6 +612,56 @@ export function RepoDetailPage({
     }
   }
 
+  async function handleSyncFork() {
+    if (!repo?.fork || syncingFork) return
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token", "warning")
+      return
+    }
+    const targetBranch = branch || repo.defaultBranch || "main"
+    setSyncingFork(true)
+    setBusyMessage(`正在将 ${targetBranch} 与上游同步…`)
+    try {
+      const res = await syncForkBranch(fullName, targetBranch)
+      if (!aliveRef.current) return
+      setForkStatus((prev) => (prev ? { ...prev, behindBy: 0, status: "identical" } : null))
+      showToast(res.message || "已与上游同步", "success")
+      await loadAll(targetBranch, false)
+    } catch (e: any) {
+      if (aliveRef.current) showToast("同步上游失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) {
+        setSyncingFork(false)
+        setBusyMessage(null)
+      }
+    }
+  }
+
+  async function handleChangeSubscription(level: GitHubSubscriptionLevel) {
+    if (subBusy || level === subscription) return
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token", "warning")
+      return
+    }
+    setSubBusy(true)
+    try {
+      await setRepoSubscription(fullName, level)
+      if (!aliveRef.current) return
+      setSubscription(level)
+      const label =
+        level === "all"
+          ? "已订阅全部动态"
+          : level === "ignored"
+            ? "已忽略此仓库通知"
+            : "已切换为仅接收参与与提及"
+      showToast(label, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("订阅设置失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setSubBusy(false)
+    }
+  }
+
   function handleExpandMore() {
     setMoreExpanded(true)
     if (!contributorsLoadedRef.current) {
@@ -682,6 +773,12 @@ export function RepoDetailPage({
             key={navTarget.login}
             login={navTarget.login}
             initialAvatarUrl={navTarget.avatarUrl}
+            renderRepoDestination={renderMemberRepoDestination}
+          />
+        ) : navTarget?.kind === "topic" ? (
+          <TopicSearchReposPage
+            key={navTarget.topic}
+            topic={navTarget.topic}
             renderRepoDestination={renderMemberRepoDestination}
           />
         ) : <Text />,
@@ -856,20 +953,43 @@ export function RepoDetailPage({
           </HStack>
 
           {repo?.fork && repo.parent?.fullName ? (
-            <Button
-              buttonStyle="plain"
-              action={() => setNavTarget({ kind: "repo", fullName: repo.parent!.fullName })}
-            >
-              <HStack alignment="center" spacing={4}>
-                <ForkIcon size={11} />
-                <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                  复刻自
-                </Text>
-                <Text font={13} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
-                  {repo.parent.fullName}
-                </Text>
-              </HStack>
-            </Button>
+            <HStack alignment="center" spacing={8}>
+              <Button
+                buttonStyle="plain"
+                action={() => setNavTarget({ kind: "repo", fullName: repo.parent!.fullName })}
+              >
+                <HStack alignment="center" spacing={4}>
+                  <ForkIcon size={11} />
+                  <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                    复刻自
+                  </Text>
+                  <Text font={13} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                    {repo.parent.fullName}
+                  </Text>
+                </HStack>
+              </Button>
+              <Spacer minLength={4} />
+              {canWrite && hasToken() && forkStatus && forkStatus.behindBy > 0 ? (
+                <Button
+                  buttonStyle="plain"
+                  disabled={syncingFork}
+                  action={() => void handleSyncFork()}
+                >
+                  <HStack
+                    alignment="center"
+                    spacing={4}
+                    padding={{ horizontal: 9, vertical: 4 }}
+                    background={<Capsule fill={BADGE_BG.blue} />}
+                    fixedSize
+                  >
+                    <Image systemName="arrow.triangle.2.circlepath" font={10} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
+                    <Text font={11} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} lineLimit={1}>
+                      {syncingFork ? "同步中…" : `同步上游 (${forkStatus.behindBy})`}
+                    </Text>
+                  </HStack>
+                </Button>
+              ) : null}
+            </HStack>
           ) : null}
 
           {repo?.description ? (
@@ -878,7 +998,52 @@ export function RepoDetailPage({
             </Text>
           ) : null}
 
-          <HStack alignment="center" spacing={10} padding={{ top: 2 }} frame={{ maxWidth: Infinity }}>
+          {repo?.topics && repo.topics.length > 0 ? (() => {
+            const rows: string[][] = []
+            let cur: string[] = []
+            let units = 0
+            for (const topic of repo.topics.slice(0, 12)) {
+              const u = topic.length + 4
+              if (cur.length > 0 && units + u > 34) {
+                rows.push(cur)
+                cur = [topic]
+                units = u
+              } else {
+                cur.push(topic)
+                units += u
+              }
+            }
+            if (cur.length > 0) rows.push(cur)
+            return (
+              <VStack alignment="leading" spacing={6}>
+                {rows.map((row, rIdx) => (
+                  <HStack key={`topic-row-${rIdx}`} alignment="center" spacing={6}>
+                    {row.map((topic) => (
+                      <Button
+                        key={topic}
+                        buttonStyle="plain"
+                        action={() => setNavTarget({ kind: "topic", topic })}
+                      >
+                        <ZStack alignment="center" background={<Capsule fill={BADGE_BG.blue} />} fixedSize>
+                          <Text
+                            font={11}
+                            fontWeight="medium"
+                            foregroundStyle={COLOR_ACCENT}
+                            lineLimit={1}
+                            padding={{ horizontal: 8, vertical: 3 }}
+                          >
+                            {topic}
+                          </Text>
+                        </ZStack>
+                      </Button>
+                    ))}
+                  </HStack>
+                ))}
+              </VStack>
+            )
+          })() : null}
+
+          <HStack alignment="center" spacing={8} padding={{ top: 2 }} frame={{ maxWidth: Infinity }}>
             <Button
               buttonStyle="plain"
               frame={{ maxWidth: Infinity }}
@@ -887,7 +1052,7 @@ export function RepoDetailPage({
               <HStack
                 alignment="center"
                 spacing={6}
-                padding={{ horizontal: 12, vertical: 9 }}
+                padding={{ horizontal: 10, vertical: 9 }}
                 frame={{ maxWidth: Infinity }}
                 background={
                   <RoundedRectangle
@@ -932,7 +1097,7 @@ export function RepoDetailPage({
               <HStack
                 alignment="center"
                 spacing={6}
-                padding={{ horizontal: 12, vertical: 9 }}
+                padding={{ horizontal: 10, vertical: 9 }}
                 frame={{ maxWidth: Infinity }}
                 background={<RoundedRectangle cornerRadius={11} fill={BADGE_BG.pillIdle} />}
                 overlay={
@@ -953,6 +1118,68 @@ export function RepoDetailPage({
                 <Spacer minLength={0} />
               </HStack>
             </Button>
+
+            {hasToken() ? (
+              <Menu
+                label={
+                  <ZStack
+                    alignment="center"
+                    frame={{ width: 38, height: 36 }}
+                    background={
+                      <RoundedRectangle
+                        cornerRadius={11}
+                        fill={subscription === "all" ? BADGE_BG.blue : BADGE_BG.pillIdle}
+                      />
+                    }
+                    overlay={
+                      <RoundedRectangle
+                        cornerRadius={11}
+                        stroke={{
+                          shapeStyle:
+                            subscription === "all"
+                              ? { light: "rgba(0, 122, 255, 0.45)", dark: "rgba(10, 132, 255, 0.58)" }
+                              : BADGE_BG.pillBorderIdle,
+                          strokeStyle: { lineWidth: 1 },
+                        }}
+                      />
+                    }
+                    fixedSize
+                  >
+                    <Image
+                      systemName={
+                        subscription === "all"
+                          ? "bell.badge.fill"
+                          : subscription === "ignored"
+                            ? "bell.slash"
+                            : "bell"
+                      }
+                      font={14}
+                      fontWeight="semibold"
+                      foregroundStyle={subscription === "all" ? COLOR_ACCENT : COLOR_LABEL}
+                    />
+                  </ZStack>
+                }
+              >
+                <Button
+                  title={subscription === "all" ? "✓ 接收全部动态" : "接收全部动态"}
+                  systemImage="bell.badge"
+                  disabled={subBusy}
+                  action={() => void handleChangeSubscription("all")}
+                />
+                <Button
+                  title={subscription === "participating" ? "✓ 仅参与和提及" : "仅参与和提及"}
+                  systemImage="bell"
+                  disabled={subBusy}
+                  action={() => void handleChangeSubscription("participating")}
+                />
+                <Button
+                  title={subscription === "ignored" ? "✓ 忽略此仓库" : "忽略此仓库"}
+                  systemImage="bell.slash"
+                  disabled={subBusy}
+                  action={() => void handleChangeSubscription("ignored")}
+                />
+              </Menu>
+            ) : null}
           </HStack>
 
           <HStack alignment="center" spacing={10}>
@@ -1016,7 +1243,15 @@ export function RepoDetailPage({
           />
         </NavigationLink>
 
-        <NavigationLink destination={<ReleasesPage fullName={fullName} />}>
+        <NavigationLink
+          destination={
+            <ReleasesPage
+              fullName={fullName}
+              canWrite={canWrite}
+              defaultBranch={branch || repo?.defaultBranch || "main"}
+            />
+          }
+        >
           <NavItemRow
             icon="tag.fill"
             title="Releases"
@@ -1063,6 +1298,25 @@ export function RepoDetailPage({
               icon="person.2.fill"
               title="贡献者"
               trailing={contributorsCount != null ? String(contributorsCount) : undefined}
+              fgColor={COLOR_ORANGE}
+              bgColor={BADGE_BG.orange}
+            />
+          </NavigationLink>
+        ) : null}
+
+        {moreExpanded ? (
+          <NavigationLink
+            destination={
+              <RepoStargazersPage
+                fullName={fullName}
+                renderRepoDestination={renderMemberRepoDestination}
+              />
+            }
+          >
+            <NavItemRow
+              icon="star.fill"
+              title="星标用户"
+              trailing={repo?.stargazersCount != null ? String(repo.stargazersCount) : undefined}
               fgColor={COLOR_ORANGE}
               bgColor={BADGE_BG.orange}
             />

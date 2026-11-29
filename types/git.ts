@@ -45,6 +45,7 @@ export interface GitHubRepo {
   subscribersCount?: number
   openIssuesCount?: number
   language?: string | null
+  topics?: string[]
   license?: {
     key: string
     name: string

@@ -29,14 +29,19 @@ import {
 import type { GitHubRepo } from "../types/git"
 import type { GitHubContributor, GitHubRepoLicense } from "../types/github"
 import {
+  followUser,
   getGitHubProfile,
   getRepoLicense,
+  isFollowingUser,
   listAccountRepos,
   listAllMyRepos,
   listRepoContributors,
+  listRepoStargazers,
   listRepoWatchers,
   listUserFollowers,
   listUserFollowing,
+  searchRepositories,
+  unfollowUser,
   type GitHubAccountSummary,
   type GitHubProfile,
 } from "../api/githubApi"
@@ -218,6 +223,8 @@ export function MemberProfilePage({
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [openRelation, setOpenRelation] = useState<"followers" | "following" | null>(null)
+  const [following, setFollowing] = useState(false)
+  const [followBusy, setFollowBusy] = useState(false)
   const aliveRef = useRef(true)
 
   const currentLogin = getVerifiedUser()?.login || ""
@@ -227,9 +234,13 @@ export function MemberProfilePage({
     setLoading(true)
     setError(null)
     try {
-      const prof = await getGitHubProfile(login)
+      const [prof, followRes] = await Promise.all([
+        getGitHubProfile(login),
+        !isSelf && hasToken() ? isFollowingUser(login).catch(() => false) : Promise.resolve(false),
+      ])
       if (!aliveRef.current) return
       setProfile(prof)
+      setFollowing(Boolean(followRes))
       const nextKind: "user" | "org" =
         kind ?? (prof.type === "Organization" ? "org" : "user")
       setResolvedKind(nextKind)
@@ -273,6 +284,32 @@ export function MemberProfilePage({
       if (aliveRef.current) showToast("加载更多失败：" + String(e?.message || e), "error")
     } finally {
       if (aliveRef.current) setLoadingMore(false)
+    }
+  }
+
+  async function handleToggleFollow() {
+    if (followBusy || isSelf || isOrg) return
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token", "warning")
+      return
+    }
+    const target = !following
+    setFollowBusy(true)
+    try {
+      if (target) await followUser(profile?.login || login)
+      else await unfollowUser(profile?.login || login)
+      if (!aliveRef.current) return
+      setFollowing(target)
+      setProfile((prev) =>
+        prev
+          ? { ...prev, followers: Math.max(0, prev.followers + (target ? 1 : -1)) }
+          : prev
+      )
+      showToast(target ? `已关注 @${profile?.login || login}` : `已取消关注 @${profile?.login || login}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("操作失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setFollowBusy(false)
     }
   }
 
@@ -358,20 +395,67 @@ export function MemberProfilePage({
               </Text>
             </VStack>
             <Spacer />
-            <ZStack
-              alignment="center"
-              background={<Capsule fill={isOrg ? SOFT_BG.purple : SOFT_BG.blue} />}
-              fixedSize
-            >
-              <Text
-                font={11}
-                fontWeight="semibold"
-                foregroundStyle={isOrg ? COLOR_PURPLE : COLOR_ACCENT}
-                padding={{ horizontal: 8, vertical: 3 }}
+            {!isOrg && !isSelf && hasToken() ? (
+              <Button
+                buttonStyle="plain"
+                disabled={followBusy}
+                action={() => void handleToggleFollow()}
               >
-                {isOrg ? "组织" : "人员"}
-              </Text>
-            </ZStack>
+                <HStack
+                  alignment="center"
+                  spacing={4}
+                  padding={{ horizontal: 11, vertical: 6 }}
+                  background={
+                    <RoundedRectangle
+                      cornerRadius={9}
+                      fill={following ? SOFT_BG.pillIdle : SOFT_BG.blue}
+                    />
+                  }
+                  overlay={
+                    <RoundedRectangle
+                      cornerRadius={9}
+                      stroke={{
+                        shapeStyle: following
+                          ? CARD_BORDER.pillIdle
+                          : { light: "rgba(0, 122, 255, 0.42)", dark: "rgba(10, 132, 255, 0.55)" },
+                        strokeStyle: { lineWidth: 1 },
+                      }}
+                    />
+                  }
+                  fixedSize
+                >
+                  <Image
+                    systemName={following ? "checkmark" : "person.badge.plus"}
+                    font={11}
+                    fontWeight="semibold"
+                    foregroundStyle={following ? COLOR_LABEL : COLOR_ACCENT}
+                  />
+                  <Text
+                    font={12}
+                    fontWeight="semibold"
+                    foregroundStyle={following ? COLOR_LABEL : COLOR_ACCENT}
+                    lineLimit={1}
+                  >
+                    {followBusy ? "处理中…" : following ? "已关注" : "关注"}
+                  </Text>
+                </HStack>
+              </Button>
+            ) : (
+              <ZStack
+                alignment="center"
+                background={<Capsule fill={isOrg ? SOFT_BG.purple : SOFT_BG.blue} />}
+                fixedSize
+              >
+                <Text
+                  font={11}
+                  fontWeight="semibold"
+                  foregroundStyle={isOrg ? COLOR_PURPLE : COLOR_ACCENT}
+                  padding={{ horizontal: 8, vertical: 3 }}
+                >
+                  {isOrg ? "组织" : "人员"}
+                </Text>
+              </ZStack>
+            )}
           </HStack>
 
           {profile?.bio ? (
@@ -901,6 +985,280 @@ export function RepoLicensePage({
           ) : null}
         </>
       )}
+    </List>
+  )
+}
+
+/** 仓库星标用户列表页（Stargazers） */
+export function RepoStargazersPage({
+  fullName,
+  renderRepoDestination,
+}: {
+  fullName: string
+  renderRepoDestination?: RepoDestinationBuilder
+}) {
+  const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
+  const [items, setItems] = useState<GitHubAccountSummary[]>([])
+  const [page, setPage] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const aliveRef = useRef(true)
+
+  async function loadPage(targetPage: number, append: boolean) {
+    if (append) setLoadingMore(true)
+    else setLoading(true)
+    setError(null)
+    try {
+      const res = await listRepoStargazers(fullName, targetPage, 30)
+      if (!aliveRef.current) return
+      setItems((prev) =>
+        append
+          ? prev.concat(res.items.filter((a) => !prev.some((p) => p.login === a.login)))
+          : res.items
+      )
+      setPage(targetPage)
+      setHasMore(res.hasMore)
+    } catch (e: any) {
+      if (!aliveRef.current) return
+      if (append) showToast("加载更多失败：" + String(e?.message || e), "error")
+      else setError(String(e?.message || e))
+    } finally {
+      if (aliveRef.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    aliveRef.current = true
+    void loadPage(1, false)
+    return () => { aliveRef.current = false }
+  }, [fullName])
+
+  return (
+    <List
+      navigationTitle="星标用户"
+      navigationBarTitleDisplayMode="inline"
+      tabBarVisibility="hidden"
+      refreshable={() => loadPage(1, false)}
+      toast={
+        toastState
+          ? {
+              isPresented: toastPresented,
+              onChanged: handleToastChanged,
+              content: toastContent(toastState.message, toastState.type),
+              duration: toastState.duration,
+              position: "top",
+            }
+          : undefined
+      }
+    >
+      {error ? (
+        <Section>
+          <Text foregroundStyle={COLOR_RED}>加载失败：{error}</Text>
+        </Section>
+      ) : null}
+
+      <Section>
+        {loading && items.length === 0 ? (
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载星标用户…</Text>
+          </HStack>
+        ) : items.length === 0 ? (
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无星标用户</Text>
+        ) : (
+          items.map((account) => (
+            <NavigationLink
+              key={account.login}
+              destination={
+                <MemberProfilePage
+                  login={account.login}
+                  kind={account.type === "Organization" ? "org" : "user"}
+                  initialAvatarUrl={account.avatarUrl}
+                  renderRepoDestination={renderRepoDestination}
+                />
+              }
+            >
+              <HStack alignment="center" spacing={10} padding={{ vertical: 3 }}>
+                <AvatarView url={account.avatarUrl} size={34} />
+                <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                  {account.login}
+                </Text>
+                <Spacer />
+              </HStack>
+            </NavigationLink>
+          ))
+        )}
+
+        {hasMore ? (
+          <Button
+            title={loadingMore ? "加载中…" : "加载更多"}
+            action={() => void loadPage(page + 1, true)}
+            disabled={loadingMore}
+          />
+        ) : null}
+      </Section>
+    </List>
+  )
+}
+
+/** 按 Topic 主题探索同类开源仓库 */
+export function TopicSearchReposPage({
+  topic,
+  renderRepoDestination,
+}: {
+  topic: string
+  renderRepoDestination?: RepoDestinationBuilder
+}) {
+  const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
+  const [repos, setRepos] = useState<GitHubRepo[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const aliveRef = useRef(true)
+
+  async function loadPage(targetPage: number, append: boolean) {
+    if (append) setLoadingMore(true)
+    else setLoading(true)
+    setError(null)
+    try {
+      const res = await searchRepositories(`topic:${topic}`, targetPage, 30)
+      if (!aliveRef.current) return
+      setRepos((prev) =>
+        append
+          ? prev.concat(res.repos.filter((r) => !prev.some((p) => p.fullName === r.fullName)))
+          : res.repos
+      )
+      setTotal(res.total)
+      setPage(targetPage)
+      setHasMore(res.hasMore)
+    } catch (e: any) {
+      if (!aliveRef.current) return
+      if (append) showToast("加载更多失败：" + String(e?.message || e), "error")
+      else setError(String(e?.message || e))
+    } finally {
+      if (aliveRef.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    aliveRef.current = true
+    void loadPage(1, false)
+    return () => { aliveRef.current = false }
+  }, [topic])
+
+  return (
+    <List
+      navigationTitle={`#${topic}`}
+      navigationBarTitleDisplayMode="inline"
+      tabBarVisibility="hidden"
+      refreshable={() => loadPage(1, false)}
+      toast={
+        toastState
+          ? {
+              isPresented: toastPresented,
+              onChanged: handleToastChanged,
+              content: toastContent(toastState.message, toastState.type),
+              duration: toastState.duration,
+              position: "top",
+            }
+          : undefined
+      }
+    >
+      {error ? (
+        <Section>
+          <Text foregroundStyle={COLOR_RED}>搜索失败：{error}</Text>
+        </Section>
+      ) : null}
+
+      <Section
+        header={
+          <HStack alignment="center">
+            <Text>主题相关仓库</Text>
+            <Spacer />
+            {total > 0 ? (
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                共 {formatCompactCount(total)} 个
+              </Text>
+            ) : null}
+          </HStack>
+        }
+      >
+        {loading && repos.length === 0 ? (
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在搜索同类仓库…</Text>
+          </HStack>
+        ) : repos.length === 0 ? (
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无相关仓库</Text>
+        ) : (
+          repos.map((repo) => {
+            const row = (
+              <HStack alignment="top" spacing={11} padding={{ vertical: 4 }}>
+                <AvatarView url={repo.ownerAvatarUrl} size={34} />
+                <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+                  <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                    {repo.fullName}
+                  </Text>
+                  {repo.description ? (
+                    <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={2}>
+                      {repo.description}
+                    </Text>
+                  ) : null}
+                  <HStack alignment="center" spacing={10}>
+                    {repo.language ? <LanguageDot language={repo.language} fontSize={11} dotSize={7} /> : null}
+                    {repo.stargazersCount > 0 ? (
+                      <HStack alignment="center" spacing={3} fixedSize>
+                        <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
+                        <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                          {formatCompactCount(repo.stargazersCount)}
+                        </Text>
+                      </HStack>
+                    ) : null}
+                    <Spacer />
+                    {repo.updatedAt ? (
+                      <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL}>
+                        {relativeTime(repo.updatedAt)}
+                      </Text>
+                    ) : null}
+                  </HStack>
+                </VStack>
+              </HStack>
+            )
+            return renderRepoDestination ? (
+              <NavigationLink key={repo.fullName} destination={renderRepoDestination(repo)}>
+                {row}
+              </NavigationLink>
+            ) : (
+              <Button
+                key={repo.fullName}
+                buttonStyle="plain"
+                action={() => openExternalUrl(repo.htmlUrl || `https://github.com/${repo.fullName}`)}
+              >
+                {row}
+              </Button>
+            )
+          })
+        )}
+
+        {hasMore ? (
+          <Button
+            title={loadingMore ? "加载中…" : "加载更多"}
+            action={() => void loadPage(page + 1, true)}
+            disabled={loadingMore}
+          />
+        ) : null}
+      </Section>
     </List>
   )
 }

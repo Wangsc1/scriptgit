@@ -41,7 +41,8 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.24')
+    assert.equal(pkg.version, '2.25')
+    assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -876,6 +877,153 @@ async function main() {
     )
     assert.ok(pillsTree.includes('"Capsule"') && pillsTree.includes('"bug"') && pillsTree.includes('"fixed"'))
     assert.equal(pillsTree.includes('#bug'), false, 'label pills do not prepend # prefix')
+  })
+
+  // 12. v2.25 全部 7 项新功能自动化测试
+  await test('v2.25 all 7 new features: Sync Fork, repo file/code search, follow & watch subscription, issue labels/edit/reactions, create Release, Share Sheet URL router, Topics & Stargazers', async () => {
+    const kcMap = new Map()
+    global.Keychain = {
+      contains: (k) => kcMap.has(k),
+      get: (k) => kcMap.get(k) ?? null,
+      set: (k, v) => { kcMap.set(k, v); return true },
+      remove: (k) => { kcMap.delete(k); return true },
+    }
+    const auth = load('services/authStore.ts')
+    auth.setToken('ghp_v225_token')
+    auth.saveVerifiedUser({ login: 'Wangsc1', id: 26079238, avatarUrl: '' })
+    const api = load('api/githubApi.ts')
+
+    // (1) Share Sheet URL 路由解析覆盖全部链接类型
+    const router = load('utils/githubUrlRouter.ts')
+    assert.deepEqual(router.parseGitHubShareInput('https://github.com/Wangsc1/scriptgit'), { kind: 'repo', fullName: 'Wangsc1/scriptgit' })
+    assert.deepEqual(router.parseGitHubShareInput('看看这个 https://github.com/OpenMinis/OpenMinis/issues/404!'), { kind: 'issue_or_pr', fullName: 'OpenMinis/OpenMinis', number: 404 })
+    assert.deepEqual(router.parseGitHubShareInput('https://github.com/danger-dream/openbear/pull/22'), { kind: 'issue_or_pr', fullName: 'danger-dream/openbear', number: 22 })
+    assert.deepEqual(router.parseGitHubShareInput('https://github.com/Wangsc1/scriptgit/commit/1d15311'), { kind: 'commit', fullName: 'Wangsc1/scriptgit', sha: '1d15311' })
+    assert.deepEqual(router.parseGitHubShareInput('https://github.com/Wangsc1/scriptgit/releases'), { kind: 'releases', fullName: 'Wangsc1/scriptgit' })
+    assert.deepEqual(router.parseGitHubShareInput('https://github.com/Wangsc1/scriptgit/actions'), { kind: 'actions', fullName: 'Wangsc1/scriptgit' })
+    assert.deepEqual(router.parseGitHubShareInput('https://gist.github.com/Wangsc1/abcdef1234567890'), { kind: 'gist', gistId: 'abcdef1234567890' })
+    assert.deepEqual(router.parseGitHubShareInput('https://github.com/danger-dream'), { kind: 'profile', login: 'danger-dream' })
+    assert.deepEqual(router.parseGitHubShareInput('https://github.com/topics/swift'), { kind: 'topic', topic: 'swift' })
+    assert.equal(router.parseGitHubShareInput('https://github.com/settings'), null)
+    assert.deepEqual(router.parseGitHubShareInput('Wangsc1/scriptgit'), { kind: 'repo', fullName: 'Wangsc1/scriptgit' })
+
+    // (2) Mock 所有 v2.25 新增 GitHub REST API 并断言请求与映射
+    const reqs = []
+    global.fetch = async (url, init = {}) => {
+      const method = init.method || 'GET'
+      reqs.push({ method, url, accept: init.headers?.Accept, body: init.body ? JSON.parse(init.body) : undefined })
+      const ok = (data, status = 200) => ({ ok: true, status, headers: new Map(), json: async () => data })
+      if (url.includes('/compare/danger-dream:main...main')) return ok({ status: 'behind', ahead_by: 0, behind_by: 5 })
+      if (url.endsWith('/merge-upstream') && method === 'POST') return ok({ message: 'Successfully fetched and fast-forwarded from upstream.', merge_type: 'fast-forward' })
+      if (url.includes('/git/trees/main?recursive=1')) return ok({ truncated: false, tree: [{ path: 'index.tsx', type: 'blob', size: 1200, sha: 's1' }, { path: 'pages', type: 'tree', sha: 's2' }] })
+      if (url.includes('/search/code?')) return ok({ total_count: 1, items: [{ name: 'RepoDetailPage.tsx', path: 'pages/RepoDetailPage.tsx', sha: 's3', html_url: '', text_matches: [{ fragment: 'handleSyncFork()' }] }] })
+      if (url.includes('/user/following/danger-dream') && method === 'GET') return ok(null, 204)
+      if (url.includes('/user/following/danger-dream') && (method === 'PUT' || method === 'DELETE')) return ok(null, 204)
+      if (url.endsWith('/subscription') && method === 'GET') return ok({ subscribed: true, ignored: false })
+      if (url.endsWith('/subscription') && (method === 'PUT' || method === 'DELETE')) return ok({ subscribed: false, ignored: true }, method === 'DELETE' ? 204 : 200)
+      if (url.includes('/labels?per_page=100')) return ok([{ name: 'bug', color: 'd73a4a' }, { name: 'enhancement', color: 'a2eeef' }])
+      if (url.endsWith('/issues/404') && method === 'PATCH') return ok({ number: 404, title: 'Updated Title', body: 'New body', state: 'open', user: { login: 'Wangsc1', avatar_url: '' }, labels: [{ name: 'bug', color: 'd73a4a' }], comments: 0, created_at: '', updated_at: '', closed_at: null, html_url: '' })
+      if (url.includes('/issues/404/reactions') && method === 'GET') return ok([{ id: 10, content: '+1', user: { login: 'Wangsc1' } }])
+      if (url.includes('/issues/404/reactions') && method === 'POST') return ok({ id: 11, content: 'rocket', user: { login: 'Wangsc1' } }, 201)
+      if (url.includes('/issues/404/reactions/10') && method === 'DELETE') return ok(null, 204)
+      if (url.includes('/issues/comments/88/reactions') && method === 'GET') return ok([{ id: 20, content: 'heart', user: { login: 'other' } }])
+      if (url.includes('/issues/comments/88/reactions') && method === 'POST') return ok({ id: 21, content: 'heart', user: { login: 'Wangsc1' } }, 201)
+      if (url.includes('/issues/comments/88/reactions/21') && method === 'DELETE') return ok(null, 204)
+      if (url.endsWith('/releases/generate-notes') && method === 'POST') return ok({ name: 'v2.25', body: '## What\'s Changed\n- feat' })
+      if (url.endsWith('/releases') && method === 'POST') return ok({ id: 99, tag_name: 'v2.25', name: 'v2.25', body: 'notes', draft: false, prerelease: false, published_at: '', created_at: '', html_url: '', author: { login: 'Wangsc1', avatar_url: '' }, assets: [] }, 201)
+      if (url.includes('/stargazers?')) return ok([{ login: 'star-fan', avatar_url: '', type: 'User', html_url: '' }])
+      if (url.endsWith('/repos/Wangsc1/openbear')) return ok({ name: 'openbear', full_name: 'Wangsc1/openbear', clone_url: '', private: false, default_branch: 'main', stargazers_count: 10, forks_count: 2, topics: ['ai', 'agent'], fork: true, parent: { full_name: 'danger-dream/openbear', clone_url: '', default_branch: 'main' } })
+      return ok([])
+    }
+
+    const forkCmp = await api.compareForkWithUpstream('Wangsc1/openbear', 'main', 'danger-dream/openbear', 'main')
+    assert.equal(forkCmp.behindBy, 5)
+    const synced = await api.syncForkBranch('Wangsc1/openbear', 'main')
+    assert.equal(synced.mergeType, 'fast-forward')
+
+    const tree = await api.listRepoTree('Wangsc1/scriptgit', 'main')
+    assert.equal(tree.items.length, 2)
+    const codeRes = await api.searchRepoCode('Wangsc1/scriptgit', 'handleSyncFork')
+    assert.equal(codeRes.items[0].path, 'pages/RepoDetailPage.tsx')
+    assert.equal(codeRes.items[0].textMatches[0], 'handleSyncFork()')
+    assert.ok(reqs.some((r) => r.url.includes('/search/code') && r.accept === 'application/vnd.github.text-match+json'))
+
+    assert.equal(await api.isFollowingUser('danger-dream'), true)
+    await api.followUser('danger-dream')
+    await api.unfollowUser('danger-dream')
+
+    assert.equal(await api.getRepoSubscription('Wangsc1/scriptgit'), 'all')
+    await api.setRepoSubscription('Wangsc1/scriptgit', 'ignored')
+    await api.setRepoSubscription('Wangsc1/scriptgit', 'participating')
+
+    const lbls = await api.listRepoLabels('Wangsc1/scriptgit')
+    assert.equal(lbls.length, 2)
+    const patchedIssue = await api.updateIssueItem('Wangsc1/scriptgit', 404, { title: 'Updated Title', labels: ['bug'] })
+    assert.equal(patchedIssue.title, 'Updated Title')
+    assert.equal((await api.listIssueReactions('Wangsc1/scriptgit', 404))[0].content, '+1')
+    assert.equal((await api.addIssueReaction('Wangsc1/scriptgit', 404, 'rocket')).id, 11)
+    await api.deleteIssueReaction('Wangsc1/scriptgit', 404, 10)
+    assert.equal((await api.listCommentReactions('Wangsc1/scriptgit', 88))[0].content, 'heart')
+    assert.equal((await api.addCommentReaction('Wangsc1/scriptgit', 88, 'heart')).id, 21)
+    await api.deleteCommentReaction('Wangsc1/scriptgit', 88, 21)
+
+    const genNotes = await api.generateReleaseNotes('Wangsc1/scriptgit', { tagName: 'v2.25', targetCommitish: 'main' })
+    assert.ok(genNotes.body.includes('What\'s Changed'))
+    const createdRel = await api.createRepoRelease('Wangsc1/scriptgit', { tagName: 'v2.25', body: genNotes.body })
+    assert.equal(createdRel.tagName, 'v2.25')
+
+    const stars = await api.listRepoStargazers('Wangsc1/scriptgit')
+    assert.equal(stars.items[0].login, 'star-fan')
+    const mappedRepo = await api.getRepo('Wangsc1/openbear')
+    assert.deepEqual(mappedRepo.topics, ['ai', 'agent'])
+
+    // (3) 新页面与增强页面挂载校验（RepoCodeSearchPage、RepoStargazersPage、TopicSearchReposPage、ReleasesPage 发版按钮、Topics 渲染）
+    const { RepoCodeSearchPage } = load('pages/RepoCodeSearchPage.tsx')
+    const hSearch = mount(RepoCodeSearchPage, { fullName: 'Wangsc1/scriptgit', branch: 'main', canWrite: true })
+    assert.equal(hSearch.tree.type, 'List')
+    hSearch.unmount()
+
+    const moreMod2 = load('pages/RepoMorePages.tsx')
+    for (const [Comp, props] of [
+      [moreMod2.RepoStargazersPage, { fullName: 'Wangsc1/scriptgit' }],
+      [moreMod2.TopicSearchReposPage, { topic: 'swift' }],
+    ]) {
+      const hm = mount(Comp, props)
+      assert.equal(hm.tree.type, 'List')
+      hm.unmount()
+    }
+
+    const { ReleasesPage } = load('pages/ReleasesPage.tsx')
+    const hRelWrite = mount(ReleasesPage, { fullName: 'Wangsc1/scriptgit', canWrite: true, defaultBranch: 'main' })
+    assert.ok(hRelWrite.tree.props.toolbar.topBarTrailing, 'ReleasesPage shows publish button when canWrite=true')
+    hRelWrite.unmount()
+    const hRelRead = mount(ReleasesPage, { fullName: 'crhywun/g1-acq', canWrite: false, defaultBranch: 'main' })
+    assert.equal(hRelRead.tree.props.toolbar.topBarTrailing, undefined, 'ReleasesPage hides publish button when canWrite=false')
+    hRelRead.unmount()
+
+    const { RepoDetailPage: RepoDetail225 } = load('pages/RepoDetailPage.tsx')
+    const hTopics = mount(RepoDetail225, {
+      fullName: 'Wangsc1/openbear',
+      initialRepo: {
+        name: 'openbear',
+        fullName: 'Wangsc1/openbear',
+        ownerLogin: 'Wangsc1',
+        url: '',
+        private: false,
+        description: 'console',
+        defaultBranch: 'main',
+        updatedAt: '2026-11-29T00:00:00Z',
+        stargazersCount: 10,
+        forksCount: 2,
+        topics: ['ai', 'agent'],
+        fork: true,
+        parent: { fullName: 'danger-dream/openbear', url: '', defaultBranch: 'main' },
+      },
+    })
+    const topicTree = JSON.stringify(expand(hTopics.tree))
+    assert.ok(topicTree.includes('"ai"') && topicTree.includes('"agent"'), 'RepoDetailPage renders topic pills')
+    assert.ok(topicTree.includes('bell'), 'RepoDetailPage renders watch subscription bell menu')
+    hTopics.unmount()
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)
