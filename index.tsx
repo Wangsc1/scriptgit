@@ -1,8 +1,7 @@
 /**
- * index.tsx - scriptgit 入口
+ * index.tsx - scriptgit v2.0 入口
  *
- * TabView：仓库列表 + 设置。
- * present 后 exit 的有限生命周期：关闭页面后释放实例。
+ * 纯远端 GitHub 客户端：底部三标签原生液态玻璃 TabView（仓库 / Gist / 设置）。
  */
 
 import {
@@ -14,6 +13,7 @@ import {
   useObservable,
 } from "scripting"
 import { RepoListPage } from "./pages/RepoListPage"
+import { GistsPage } from "./pages/GistsPage"
 import { SettingsPage } from "./pages/SettingsPage"
 
 function View() {
@@ -26,7 +26,12 @@ function View() {
           <RepoListPage />
         </NavigationStack>
       </Tab>
-      <Tab title="设置" systemImage="gearshape.fill" value={1}>
+      <Tab title="Gist" systemImage="doc.plaintext.fill" value={1}>
+        <NavigationStack>
+          <GistsPage />
+        </NavigationStack>
+      </Tab>
+      <Tab title="设置" systemImage="gearshape.fill" value={2}>
         <NavigationStack>
           <SettingsPage />
         </NavigationStack>
@@ -37,7 +42,6 @@ function View() {
 
 async function run() {
   await Navigation.present({ element: <View />, modalPresentationStyle: "fullScreen" })
-  // 页面关闭后终止实例，释放资源
   Script.exit()
 }
 

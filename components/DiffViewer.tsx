@@ -17,7 +17,7 @@ import {
   type Color,
   type ShapeStyle,
 } from "scripting"
-import type { DiffLine, FileDiff, InlineSegment } from "../services/diffService"
+import type { DiffLine, FileDiff, InlineSegment } from "../utils/patchDiff"
 import { wrapSegments } from "../utils/inlineDiff"
 import { ImageDiffPreview } from "./ImageDiffPreview"
 

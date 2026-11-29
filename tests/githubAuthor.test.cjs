@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict')
 const fs=require('node:fs')
-const {load}=require('./remoteFiles.test.cjs')
+const {load}=require('./testHarness.cjs')
 const keys=load('constants/auth.ts')
 let token='token-a',user=null,requests=0
 const keychain=new Map([[keys.KC_TOKEN_KEY,token]])

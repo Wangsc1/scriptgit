@@ -1,152 +1,138 @@
-import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
+/**
+ * pages/CommitDetailPage.tsx - 远端单次提交详情与逐文件 Diff（v2.0）
+ *
+ * 使用原生 iOS 26 液态玻璃分段栏切换「更改 / 文件」，
+ * 复用 DiffViewer 渲染 GitHub REST API 返回的 unified diff patch。
+ */
+
 import {
-  List,
-  Section,
-  Text,
+  Button,
   HStack,
+  Image,
+  List,
+  Menu,
+  ProgressView,
+  Section,
+  Spacer,
+  Text,
+  VStack,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "scripting"
-import type { CommitDetail } from "../types/git"
-import { buildFileTree } from "../utils/fileTree"
-import { getCommitDetail } from "../services/gitService"
-import { CommitFileTreeNode } from "../components/CommitFileTree"
-import { CommitChangesSections } from "../components/CommitChangesView"
-import { ImageViewer } from "../components/ImageViewer"
-import { getCommitFileDiff } from "../services/diffService"
-import { CommitChangesLoader } from "../utils/commitChanges"
+import { getRepoCommit } from "../api/githubApi"
+import type { GitHubCommitDetail, GitHubCommitFile } from "../types/github"
+import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
+import { DiffViewer } from "../components/DiffViewer"
 import { AvatarView } from "../components/AvatarView"
+import { toastContent } from "../components/Toast"
+import { useToast } from "../hooks/useToast"
+import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
+import { commitBody, commitTitle, shortOid } from "../utils/format"
 import { resolvedGitAuthorAvatarUrl } from "../utils/github"
-import { getCommitAvatarUrls } from "../api/githubApi"
-import { shortOid, commitTitle, commitBody } from "../utils/format"
 import {
+  COLOR_GREEN,
   COLOR_LABEL,
+  COLOR_ORANGE,
+  COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
 
+function fileStatusMeta(status: GitHubCommitFile["status"]): { label: string; color: any } {
+  switch (status) {
+    case "added": return { label: "新增", color: COLOR_GREEN }
+    case "removed": return { label: "删除", color: COLOR_RED }
+    case "renamed": return { label: "重命名", color: COLOR_ORANGE }
+    default: return { label: "修改", color: COLOR_ORANGE }
+  }
+}
+
 export function CommitDetailPage({
-  bookmarkName,
-  oid,
-  title = "提交详情",
-  githubFullName = null,
+  fullName,
+  sha,
 }: {
-  bookmarkName: string
-  oid: string
-  /** 导航栏标题，Stash 详情可传「Stash 详情」 */
-  title?: string
-  githubFullName?: string | null
+  fullName: string
+  sha: string
 }) {
-  const [detail, setDetail] = useState<CommitDetail | null>(null)
-  const [githubAvatarUrl, setGithubAvatarUrl] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  // 默认打开「更改」；「文件」树保持原有展示
+  const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
+  const [detail, setDetail] = useState<GitHubCommitDetail | null>(null)
   const [mode, setMode] = useState<"changes" | "files">("changes")
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const loaderRef = useRef<CommitChangesLoader | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
-  const detailToken = useRef<{ cancelled: boolean } | null>(null)
-  const refreshing = useRef(false)
-
-  async function loadDetail(token: { cancelled: boolean }) {
-    try {
-      const next = await getCommitDetail(bookmarkName, oid, token)
-      if (!token.cancelled) { setError(null); setDetail(next) }
-    } catch (e: any) {
-      if (!token.cancelled) setError(String(e?.message || e))
-    }
-  }
-
-  // 必须随 oid 变化重新拉取；导航 content 复用时 [] 会一直显示首次打开的提交
-  useEffect(() => {
-    const token = { cancelled: false }
-    detailToken.current = token
-    setDetail(null)
+  async function load() {
     setError(null)
-    setMode("changes")
-    void loadDetail(token)
-    return () => {
-      token.cancelled = true
-      if (detailToken.current === token) detailToken.current = null
-      // 离开或切换提交：释放旧加载器，迟到的 diff 结果不再写入
-      loaderRef.current?.dispose()
-      loaderRef.current = null
-    }
-  }, [bookmarkName, oid])
-
-  const loader = useMemo(() => {
-    loaderRef.current?.dispose()
-    loaderRef.current = null
-    if (!detail) return null
-    const next = new CommitChangesLoader(
-      detail.files.map((file) => file.filepath),
-      (filepath) => getCommitFileDiff(bookmarkName, detail.oid, detail.parentOid, filepath)
-    )
-    loaderRef.current = next
-    return next
-  }, [detail, bookmarkName])
-
-  useEffect(() => {
-    setGithubAvatarUrl("")
-    if (!githubFullName) return
-    let cancelled = false
-    getCommitAvatarUrls(githubFullName, [oid])
-      .then((avatars) => {
-        if (!cancelled) setGithubAvatarUrl(avatars[oid.toLowerCase()] || "")
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [githubFullName, oid])
-
-  // 顶部继续下拉会触发弹出页面的系统关闭；用下拉刷新接管。提交内容不可变，已加载内容不重算。
-  async function handleRefresh() {
-    if (refreshing.current) return
-    refreshing.current = true
     try {
-      if (!detail || error) {
-        const token = detailToken.current
-        if (token) { setError(null); await loadDetail(token) }
-      } else {
-        loaderRef.current?.retry()
-      }
-    } finally { refreshing.current = false }
+      const next = await getRepoCommit(fullName, sha)
+      setDetail(next)
+    } catch (e: any) {
+      setError(String(e?.message || e))
+    }
   }
 
-  const changeTree = detail
-    ? buildFileTree(detail.files.map((file) => file.filepath))
-    : []
-  // 提交补充说明（首行标题之后的正文）
-  const body = detail ? commitBody(detail.message) : ""
-  const statusByPath = new Map(
-    detail?.files.map((file) => [file.filepath, file.status] as const) || []
+  useEffect(() => {
+    void load()
+  }, [fullName, sha])
+
+  const parsedDiffs = useMemo(
+    () => (detail ? detail.files.map((f) => ({ file: f, diff: parseUnifiedPatchToFileDiff(f) })) : []),
+    [detail]
   )
+
+  const body = detail ? commitBody(detail.message) : ""
 
   return (
     <List
-      navigationTitle={title}
+      navigationTitle="提交详情"
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={handleRefresh}
-      fullScreenCover={{
-        isPresented: previewUrl != null,
-        onChanged: (isPresented: boolean) => {
-          if (!isPresented) setPreviewUrl(null)
-        },
-        content: previewUrl ? (
-          <ImageViewer key={previewUrl} url={previewUrl} onClose={() => setPreviewUrl(null)} />
-        ) : <></>,
+      refreshable={load}
+      toast={
+        toastState
+          ? {
+              isPresented: toastPresented,
+              onChanged: handleToastChanged,
+              content: toastContent(toastState.message, toastState.type),
+              duration: toastState.duration,
+              position: "top",
+            }
+          : undefined
+      }
+      toolbar={{
+        topBarTrailing: detail ? (
+          <Menu title="更多" systemImage="ellipsis.circle">
+            <Button
+              title="复制完整 SHA"
+              systemImage="doc.on.doc"
+              action={async () => {
+                await Pasteboard.setString(detail.sha)
+                showToast("已复制 " + shortOid(detail.sha), "success")
+              }}
+            />
+            {detail.htmlUrl ? (
+              <Button
+                title="在浏览器中打开"
+                systemImage="safari"
+                action={() => {
+                  if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+                    void Safari.openURL(detail.htmlUrl)
+                  }
+                }}
+              />
+            ) : null}
+          </Menu>
+        ) : undefined,
       }}
     >
       {error ? (
         <Section>
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>加载失败：{error}</Text>
+          <Text foregroundStyle={COLOR_RED}>加载失败：{error}</Text>
         </Section>
       ) : !detail ? (
         <Section>
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>加载中…</Text>
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载提交详情…</Text>
+          </HStack>
         </Section>
       ) : (
         <>
@@ -160,60 +146,99 @@ export function CommitDetailPage({
               </Text>
             ) : null}
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-              完整 ID：{detail.oid}
+              完整 ID：{detail.sha}
             </Text>
-            <HStack alignment="center" spacing={4}>
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                作者：
-              </Text>
+            <HStack alignment="center" spacing={5}>
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>作者：</Text>
               <AvatarView
-                url={resolvedGitAuthorAvatarUrl(
-                  detail.author.email,
-                  githubAvatarUrl
-                )}
-                size={14}
+                url={resolvedGitAuthorAvatarUrl(detail.authorEmail, detail.authorAvatarUrl)}
+                size={15}
               />
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {detail.author.name || "unknown"}{" "}
-                {detail.author.email ? `<${detail.author.email}>` : ""}
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                {detail.authorLogin || detail.authorName}
+                {detail.authorEmail ? ` <${detail.authorEmail}>` : ""}
               </Text>
             </HStack>
-            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-              时间：{new Date(detail.date).toLocaleString()} · 父提交：
-              {detail.parentOid ? shortOid(detail.parentOid) : "根提交"}
-            </Text>
+            <HStack alignment="center" spacing={8}>
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                {detail.date ? new Date(detail.date).toLocaleString() : ""}
+              </Text>
+              <Spacer />
+              <Text font="caption" fontWeight="semibold" foregroundStyle={COLOR_GREEN}>
+                +{detail.stats.additions}
+              </Text>
+              <Text font="caption" fontWeight="semibold" foregroundStyle={COLOR_RED}>
+                -{detail.stats.deletions}
+              </Text>
+            </HStack>
           </Section>
+
           <Section>
-            <FilledSegmentedControl value={mode} options={[{ value: "changes", title: "更改" }, { value: "files", title: "文件" }]}
-              onChanged={(value: string) => setMode(value === "changes" ? "changes" : "files")} />
-          </Section>
-          {mode === "changes" && loader ? (
-            <CommitChangesSections
-              key={detail.oid}
-              loader={loader}
-              bookmarkName={bookmarkName}
-              oid={detail.oid}
-              parentOid={detail.parentOid}
-              onOpenImage={setPreviewUrl}
+            <FilledSegmentedControl
+              value={mode}
+              options={[
+                { value: "changes" as const, title: "更改" },
+                { value: "files" as const, title: "文件" },
+              ]}
+              onChanged={setMode}
             />
-          ) : (
-          <Section header={<Text>文件变更（{detail.files.length}）</Text>}>
-            {detail.files.length === 0 ? (
-              <Text foregroundStyle={COLOR_SECONDARY_LABEL}>没有文件变更</Text>
-            ) : (
-              changeTree.map((node) => (
-                <CommitFileTreeNode
-                  key={node.path}
-                  node={node}
-                  statusByPath={statusByPath}
-                  commitDetailStyle
-                  bookmarkName={bookmarkName}
-                  oid={detail.oid}
-                  parentOid={detail.parentOid}
-                />
-              ))
-            )}
           </Section>
+
+          {mode === "changes" ? (
+            parsedDiffs.length === 0 ? (
+              <Section>
+                <Text foregroundStyle={COLOR_SECONDARY_LABEL}>本次提交没有文件改动</Text>
+              </Section>
+            ) : (
+              parsedDiffs.map(({ file, diff }) => (
+                <Section
+                  key={file.filename}
+                  header={
+                    <HStack alignment="center" spacing={6}>
+                      <Text font="caption" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                        {file.previousFilename ? `${file.previousFilename} → ${file.filename}` : file.filename}
+                      </Text>
+                      <Spacer />
+                      {file.additions > 0 ? (
+                        <Text font="caption" foregroundStyle={COLOR_GREEN}>+{file.additions}</Text>
+                      ) : null}
+                      {file.deletions > 0 ? (
+                        <Text font="caption" foregroundStyle={COLOR_RED}>-{file.deletions}</Text>
+                      ) : null}
+                    </HStack>
+                  }
+                >
+                  {diff.binary ? (
+                    <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>二进制文件变更</Text>
+                  ) : diff.lines.length === 0 ? (
+                    <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                      {diff.truncated ? "改动过大，GitHub API 省略了详细补丁" : "无文本行差异"}
+                    </Text>
+                  ) : (
+                    <DiffViewer diff={diff} compact />
+                  )}
+                </Section>
+              ))
+            )
+          ) : (
+            <Section header={<Text>改动文件（{detail.files.length}）</Text>}>
+              {detail.files.map((file) => {
+                const st = fileStatusMeta(file.status)
+                return (
+                  <HStack key={file.filename} alignment="center" spacing={8}>
+                    <Image systemName="doc.text" font={14} foregroundStyle={st.color} />
+                    <VStack alignment="leading" spacing={2}>
+                      <Text font={14} foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                        {file.filename}
+                      </Text>
+                      <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                        {st.label} · +{file.additions} / -{file.deletions}
+                      </Text>
+                    </VStack>
+                  </HStack>
+                )
+              })}
+            </Section>
           )}
         </>
       )}

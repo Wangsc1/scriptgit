@@ -27,6 +27,15 @@ import type {
   ActionArtifact,
   ActionAnnotation,
   AnnotationLevel,
+  GitHubBranch,
+  GitHubCommitSummary,
+  GitHubCommitFile,
+  GitHubCommitDetail,
+  GitHubCompareResult,
+  GitHubRelease,
+  GitHubReleaseAsset,
+  GitHubGist,
+  GitHubGistFile,
 } from "../types/github"
 
 const API_BASE = "https://api.github.com"
@@ -85,11 +94,20 @@ function mapRepo(data: any): GitHubRepo {
     name: data.name,
     fullName: data.full_name,
     url: data.clone_url,
-    private: data.private,
-    description: data.description,
+    htmlUrl: data.html_url || `https://github.com/${data.full_name}`,
+    ownerLogin: data.owner?.login || String(data.full_name || "").split("/")[0] || "",
+    ownerAvatarUrl: data.owner?.avatar_url || "",
+    private: !!data.private,
+    description: data.description ?? null,
     defaultBranch: data.default_branch || "main",
-    updatedAt: data.updated_at,
-    stargazersCount: data.stargazers_count || 0,
+    updatedAt: data.updated_at || data.pushed_at || "",
+    pushedAt: data.pushed_at || data.updated_at || "",
+    stargazersCount: Number(data.stargazers_count || 0),
+    forksCount: Number(data.forks_count || 0),
+    openIssuesCount: Number(data.open_issues_count || 0),
+    language: data.language ?? null,
+    archived: !!data.archived,
+    homepage: data.homepage ?? null,
     fork: !!data.fork,
     parent: parent
       ? {
@@ -1109,4 +1127,556 @@ export async function searchGitHubUsers(query: string, page = 1): Promise<GitHub
     limited: total > 1000,
     incomplete: !!data.incomplete_results,
   }
+}
+
+// ===== 纯远端仓库管理、提交、分支、对比、Releases 与 Gists API =====
+
+/** 拉取当前登录账号的全部可访问仓库（按最近更新倒序） */
+export async function listAllMyRepos(): Promise<GitHubRepo[]> {
+  const all: GitHubRepo[] = []
+  for (let page = 1; page <= MAX_AUTO_PAGINATION_PAGES; page++) {
+    const data = await ghFetch(
+      `/user/repos?sort=updated&direction=desc&affiliation=owner,collaborator,organization_member&per_page=100&page=${page}`
+    )
+    if (!Array.isArray(data)) throw new Error("仓库列表响应格式无效")
+    all.push(...data.map(mapRepo))
+    if (data.length < 100) break
+  }
+  return all
+}
+
+/** 更新仓库元信息（简介 / 可见性 / 默认分支 / 主页 / 归档） */
+export async function updateRepoSettings(
+  fullName: string,
+  patch: {
+    description?: string
+    private?: boolean
+    default_branch?: string
+    homepage?: string
+    archived?: boolean
+  }
+): Promise<GitHubRepo> {
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}`, {
+    method: "PATCH",
+    body: patch,
+  })
+  return mapRepo(data)
+}
+
+/** 删除远端 GitHub 仓库（需要 delete_repo 权限，不可恢复） */
+export async function deleteRepo(fullName: string): Promise<void> {
+  await ghFetch(`/repos/${encodeRepo(fullName)}`, { method: "DELETE" })
+}
+
+/** 读取仓库默认或指定分支的 README Markdown 内容；不存在返回 null */
+export async function getRepoReadme(
+  fullName: string,
+  ref?: string
+): Promise<{ path: string; content: string; htmlUrl: string } | null> {
+  const qs = ref ? `?ref=${encodeURIComponent(ref)}` : ""
+  try {
+    const data = await ghFetch(`/repos/${encodeRepo(fullName)}/readme${qs}`, {
+      requireToken: false,
+    })
+    if (!data || typeof data.content !== "string") return null
+    const raw = Data.fromBase64String(data.content.replace(/\s/g, ""))
+    const text = raw?.toRawString("utf-8") ?? ""
+    return {
+      path: String(data.path || "README.md"),
+      content: text,
+      htmlUrl: String(data.html_url || ""),
+    }
+  } catch (e: any) {
+    if (e?.status === 404) return null
+    throw e
+  }
+}
+
+/** 在远端分支创建新文本文件并提交 */
+export async function createRepoTextFile(
+  fullName: string,
+  input: { path: string; branch: string; text: string; message: string }
+): Promise<string> {
+  if (!input.path || !input.branch || !input.message.trim()) {
+    throw new Error("新建文件需要路径、分支和提交消息")
+  }
+  const content = Data.fromRawString(input.text, "utf-8")
+  if (!content) throw new Error("文本无法编码为 UTF-8")
+  if (content.size > REMOTE_TEXT_LIMIT) throw new Error("文本超过 512 KiB 限制")
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/contents/${contentPath(input.path)}`,
+    {
+      method: "PUT",
+      body: {
+        message: input.message.trim(),
+        content: content.toBase64String(),
+        branch: input.branch,
+      },
+    }
+  )
+  return String(data?.content?.sha || "")
+}
+
+/** 上传二进制或任意文件（Base64）到远端分支 */
+export async function uploadRepoBinaryFile(
+  fullName: string,
+  input: {
+    path: string
+    branch: string
+    base64Content: string
+    message: string
+    sha?: string
+  }
+): Promise<string> {
+  if (!input.path || !input.branch || !input.message.trim()) {
+    throw new Error("上传文件需要路径、分支和提交消息")
+  }
+  const body: Record<string, unknown> = {
+    message: input.message.trim(),
+    content: input.base64Content.replace(/\s/g, ""),
+    branch: input.branch,
+  }
+  if (input.sha) body.sha = input.sha
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/contents/${contentPath(input.path)}`,
+    { method: "PUT", body }
+  )
+  return String(data?.content?.sha || "")
+}
+
+/** 删除远端分支中的单个文件并提交 */
+export async function deleteRepoFile(
+  fullName: string,
+  input: { path: string; branch: string; sha: string; message: string }
+): Promise<void> {
+  if (!input.path || !input.branch || !input.sha || !input.message.trim()) {
+    throw new Error("删除文件需要路径、分支、SHA 和提交消息")
+  }
+  await ghFetch(
+    `/repos/${encodeRepo(fullName)}/contents/${contentPath(input.path)}`,
+    {
+      method: "DELETE",
+      body: {
+        message: input.message.trim(),
+        sha: input.sha,
+        branch: input.branch,
+      },
+    }
+  )
+}
+
+/** 重命名/移动远端文件（创建目标文件后删除旧文件） */
+export async function renameRepoFile(
+  fullName: string,
+  input: {
+    oldPath: string
+    newPath: string
+    branch: string
+    oldSha: string
+    message: string
+  }
+): Promise<void> {
+  if (!input.oldPath || !input.newPath || input.oldPath === input.newPath) {
+    throw new Error("新路径无效或与原路径相同")
+  }
+  const source = await readContents(fullName, input.branch, input.oldPath)
+  if (!source || typeof source.content !== "string") {
+    throw new Error("无法读取原文件内容（可能超过 GitHub Contents API 1MB 限制）")
+  }
+  await uploadRepoBinaryFile(fullName, {
+    path: input.newPath,
+    branch: input.branch,
+    base64Content: source.content,
+    message: input.message.trim(),
+  })
+  await deleteRepoFile(fullName, {
+    path: input.oldPath,
+    branch: input.branch,
+    sha: input.oldSha || String(source.sha || ""),
+    message: input.message.trim(),
+  })
+}
+
+/** 读取远端图片为 data URL（用于私有仓库或大图的 ImageViewer 预览） */
+export async function loadRepoImageDataUrl(
+  fullName: string,
+  branch: string,
+  path: string
+): Promise<string> {
+  const data = await readContents(fullName, branch, path)
+  if (!data || typeof data.content !== "string") {
+    throw new Error("图片过大或无法通过 API 直接读取")
+  }
+  const ext = path.split(".").pop()?.toLowerCase() || "png"
+  const mime =
+    ext === "jpg" || ext === "jpeg"
+      ? "image/jpeg"
+      : ext === "gif"
+        ? "image/gif"
+        : ext === "webp"
+          ? "image/webp"
+          : ext === "svg"
+            ? "image/svg+xml"
+            : "image/png"
+  return `data:${mime};base64,${data.content.replace(/\s/g, "")}`
+}
+
+/** 列出远端分支详情（含最新提交 SHA 与保护标记） */
+export async function listRepoBranchDetails(
+  fullName: string
+): Promise<GitHubBranch[]> {
+  const branches: GitHubBranch[] = []
+  for (let page = 1; page <= MAX_AUTO_PAGINATION_PAGES; page++) {
+    const data = await ghFetch(
+      `/repos/${encodeRepo(fullName)}/branches?per_page=100&page=${page}`,
+      { requireToken: false }
+    )
+    if (!Array.isArray(data)) throw new Error("分支响应格式无效")
+    branches.push(
+      ...data.map((item: any) => ({
+        name: String(item.name || ""),
+        sha: String(item.commit?.sha || ""),
+        protected: !!item.protected,
+      }))
+    )
+    if (data.length < 100) break
+  }
+  return branches
+}
+
+/** 基于目标提交 SHA 创建远端新分支 */
+export async function createRepoBranch(
+  fullName: string,
+  branchName: string,
+  fromSha: string
+): Promise<void> {
+  const clean = branchName.trim()
+  if (!clean || /\s|\.\.|^\/|\/$|\x00/.test(clean)) {
+    throw new Error("分支名称无效")
+  }
+  if (!/^[0-9a-f]{40}$/i.test(fromSha)) {
+    throw new Error("基线提交 SHA 无效")
+  }
+  await ghFetch(`/repos/${encodeRepo(fullName)}/git/refs`, {
+    method: "POST",
+    body: { ref: `refs/heads/${clean}`, sha: fromSha },
+  })
+}
+
+/** 删除远端分支 */
+export async function deleteRepoBranch(
+  fullName: string,
+  branchName: string
+): Promise<void> {
+  const encodedBranch = branchName
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")
+  await ghFetch(`/repos/${encodeRepo(fullName)}/git/refs/heads/${encodedBranch}`, {
+    method: "DELETE",
+  })
+}
+
+function mapCommitSummary(item: any): GitHubCommitSummary {
+  return {
+    sha: String(item.sha || ""),
+    message: String(item.commit?.message || ""),
+    authorName: String(
+      item.commit?.author?.name || item.author?.login || "unknown"
+    ),
+    authorEmail: String(item.commit?.author?.email || ""),
+    authorLogin: item.author?.login ? String(item.author.login) : undefined,
+    authorAvatarUrl: item.author?.avatar_url
+      ? String(item.author.avatar_url)
+      : undefined,
+    date: String(
+      item.commit?.author?.date || item.commit?.committer?.date || ""
+    ),
+    htmlUrl: String(item.html_url || ""),
+    parents: Array.isArray(item.parents)
+      ? item.parents.map((p: any) => String(p.sha || "")).filter(Boolean)
+      : [],
+  }
+}
+
+function mapCommitFile(item: any): GitHubCommitFile {
+  return {
+    filename: String(item.filename || ""),
+    previousFilename: item.previous_filename
+      ? String(item.previous_filename)
+      : undefined,
+    status: (item.status || "modified") as GitHubCommitFile["status"],
+    additions: Number(item.additions || 0),
+    deletions: Number(item.deletions || 0),
+    changes: Number(item.changes || 0),
+    patch: typeof item.patch === "string" ? item.patch : undefined,
+    rawUrl: item.raw_url ? String(item.raw_url) : undefined,
+    blobUrl: item.blob_url ? String(item.blob_url) : undefined,
+  }
+}
+
+/** 分页拉取远端提交历史 */
+export async function listRepoCommits(
+  fullName: string,
+  options: { sha?: string; path?: string; page?: number; perPage?: number } = {}
+): Promise<{ commits: GitHubCommitSummary[]; hasMore: boolean }> {
+  const page = options.page ?? 1
+  const perPage = options.perPage ?? 30
+  const params = [`per_page=${perPage}`, `page=${page}`]
+  if (options.sha) params.push(`sha=${encodeURIComponent(options.sha)}`)
+  if (options.path) params.push(`path=${encodeURIComponent(options.path)}`)
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/commits?${params.join("&")}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { commits: [], hasMore: false }
+  return {
+    commits: data.map(mapCommitSummary),
+    hasMore: data.length >= perPage,
+  }
+}
+
+/** 读取单次远端提交详情及逐文件 Diff */
+export async function getRepoCommit(
+  fullName: string,
+  sha: string
+): Promise<GitHubCommitDetail> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(sha)}`,
+    { requireToken: false }
+  )
+  const base = mapCommitSummary(data)
+  return {
+    ...base,
+    stats: {
+      total: Number(data.stats?.total || 0),
+      additions: Number(data.stats?.additions || 0),
+      deletions: Number(data.stats?.deletions || 0),
+    },
+    files: Array.isArray(data.files) ? data.files.map(mapCommitFile) : [],
+  }
+}
+
+/** 对比两个分支或提交（base...head） */
+export async function compareRepoRefs(
+  fullName: string,
+  base: string,
+  head: string
+): Promise<GitHubCompareResult> {
+  const encBase = base.split("/").map(encodeURIComponent).join("/")
+  const encHead = head.split("/").map(encodeURIComponent).join("/")
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/compare/${encBase}...${encHead}`,
+    { requireToken: false }
+  )
+  return {
+    status: String(data.status || "identical"),
+    aheadBy: Number(data.ahead_by || 0),
+    behindBy: Number(data.behind_by || 0),
+    totalCommits: Number(data.total_commits || 0),
+    commits: Array.isArray(data.commits) ? data.commits.map(mapCommitSummary) : [],
+    files: Array.isArray(data.files) ? data.files.map(mapCommitFile) : [],
+    htmlUrl: String(data.html_url || ""),
+  }
+}
+
+/** 发表 Issue / PR 评论 */
+export async function addIssueComment(
+  fullName: string,
+  number: number,
+  body: string
+): Promise<GitHubComment> {
+  const trimmed = body.trim()
+  if (!trimmed) throw new Error("评论内容不能为空")
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/${number}/comments`,
+    { method: "POST", body: { body: trimmed } }
+  )
+  return mapComment(data)
+}
+
+/** 关闭或重新打开 Issue / PR */
+export async function updateIssueState(
+  fullName: string,
+  number: number,
+  state: "open" | "closed"
+): Promise<GitHubIssueItem> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/${number}`,
+    { method: "PATCH", body: { state } }
+  )
+  return mapIssue(data)
+}
+
+/** 拉取 PR 改动文件列表 */
+export async function listPullFiles(
+  fullName: string,
+  number: number,
+  page = 1,
+  perPage = 50
+): Promise<GitHubCommitFile[]> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/pulls/${number}/files?per_page=${perPage}&page=${page}`,
+    { requireToken: false }
+  )
+  return Array.isArray(data) ? data.map(mapCommitFile) : []
+}
+
+/** 合并 Pull Request */
+export async function mergePullRequest(
+  fullName: string,
+  number: number,
+  mergeMethod: "merge" | "squash" | "rebase" = "merge",
+  commitTitle?: string
+): Promise<{ sha: string; merged: boolean; message: string }> {
+  const body: Record<string, unknown> = { merge_method: mergeMethod }
+  if (commitTitle?.trim()) body.commit_title = commitTitle.trim()
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/pulls/${number}/merge`,
+    { method: "PUT", body }
+  )
+  return {
+    sha: String(data?.sha || ""),
+    merged: !!data?.merged,
+    message: String(data?.message || "已合并"),
+  }
+}
+
+/** 拉取仓库 Releases 列表 */
+export async function listRepoReleases(
+  fullName: string,
+  page = 1,
+  perPage = 30
+): Promise<{ releases: GitHubRelease[]; hasMore: boolean }> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/releases?per_page=${perPage}&page=${page}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { releases: [], hasMore: false }
+  const releases: GitHubRelease[] = data.map((item: any) => ({
+    id: Number(item.id || 0),
+    tagName: String(item.tag_name || ""),
+    name: String(item.name || item.tag_name || ""),
+    body: String(item.body || ""),
+    draft: !!item.draft,
+    prerelease: !!item.prerelease,
+    publishedAt: String(item.published_at || item.created_at || ""),
+    createdAt: String(item.created_at || ""),
+    htmlUrl: String(item.html_url || ""),
+    author: mapActor(item.author),
+    assets: Array.isArray(item.assets)
+      ? item.assets.map(
+          (a: any): GitHubReleaseAsset => ({
+            id: Number(a.id || 0),
+            name: String(a.name || ""),
+            size: Number(a.size || 0),
+            downloadCount: Number(a.download_count || 0),
+            contentType: String(a.content_type || ""),
+            browserDownloadUrl: String(a.browser_download_url || ""),
+          })
+        )
+      : [],
+  }))
+  return { releases, hasMore: data.length >= perPage }
+}
+
+// ===== GitHub Gists API =====
+
+function mapGist(data: any): GitHubGist {
+  const filesObj = data.files && typeof data.files === "object" ? data.files : {}
+  const files: GitHubGistFile[] = Object.values(filesObj)
+    .filter((f: any) => f && typeof f === "object")
+    .map((f: any) => ({
+      filename: String(f.filename || ""),
+      type: String(f.type || "text/plain"),
+      language: f.language ? String(f.language) : null,
+      rawUrl: String(f.raw_url || ""),
+      size: Number(f.size || 0),
+      truncated: !!f.truncated,
+      content: typeof f.content === "string" ? f.content : undefined,
+    }))
+    .sort((a, b) => a.filename.localeCompare(b.filename))
+  return {
+    id: String(data.id || ""),
+    description: String(data.description || ""),
+    public: !!data.public,
+    htmlUrl: String(data.html_url || ""),
+    createdAt: String(data.created_at || ""),
+    updatedAt: String(data.updated_at || data.created_at || ""),
+    comments: Number(data.comments || 0),
+    owner: mapActor(data.owner),
+    files,
+  }
+}
+
+/** 分页拉取当前账号的 Gist 列表（含公开与私密） */
+export async function listMyGists(
+  page = 1,
+  perPage = 30
+): Promise<{ gists: GitHubGist[]; hasMore: boolean }> {
+  const data = await ghFetch(`/gists?per_page=${perPage}&page=${page}`)
+  if (!Array.isArray(data)) return { gists: [], hasMore: false }
+  return {
+    gists: data.map(mapGist),
+    hasMore: data.length >= perPage,
+  }
+}
+
+/** 读取单个 Gist 详情（含全部文件正文） */
+export async function getGist(gistId: string): Promise<GitHubGist> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  const data = await ghFetch(`/gists/${encodeURIComponent(id)}`)
+  return mapGist(data)
+}
+
+/** 创建新 Gist */
+export async function createGist(input: {
+  description?: string
+  public: boolean
+  files: Record<string, { content: string }>
+}): Promise<GitHubGist> {
+  const entries = Object.entries(input.files).filter(([k]) => k.trim())
+  if (entries.length === 0) throw new Error("请至少提供一个文件名与内容")
+  const normalized: Record<string, { content: string }> = {}
+  for (const [name, val] of entries) {
+    if (!val.content) throw new Error(`文件「${name}」内容不能为空（GitHub Gist 不允许空文件）`)
+    normalized[name.trim()] = { content: val.content }
+  }
+  const data = await ghFetch("/gists", {
+    method: "POST",
+    body: {
+      description: (input.description || "").trim(),
+      public: input.public,
+      files: normalized,
+    },
+  })
+  return mapGist(data)
+}
+
+/** 更新 Gist（修改描述、编辑/新增/重命名/删除文件；传 null 删除指定文件） */
+export async function updateGist(
+  gistId: string,
+  input: {
+    description?: string
+    files?: Record<string, { content?: string; filename?: string } | null>
+  }
+): Promise<GitHubGist> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  const body: Record<string, unknown> = {}
+  if (input.description !== undefined) body.description = input.description.trim()
+  if (input.files) body.files = input.files
+  const data = await ghFetch(`/gists/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body,
+  })
+  return mapGist(data)
+}
+
+/** 删除 Gist（不可恢复） */
+export async function deleteGist(gistId: string): Promise<void> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  await ghFetch(`/gists/${encodeURIComponent(id)}`, { method: "DELETE" })
 }

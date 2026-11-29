@@ -7,6 +7,13 @@
 
 import { formatByteSize } from "./format"
 
+export interface ImagePreviewVersion {
+  size: number
+  base64?: string
+  mime?: string
+  tooLarge?: boolean
+}
+
 /** 可预览的图片扩展名 → MIME 类型 */
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
   png: "image/png",

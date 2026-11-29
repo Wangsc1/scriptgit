@@ -7,7 +7,7 @@
  */
 
 import { Button, HStack, Image, Text, VStack, useMemo } from "scripting"
-import type { ImagePreviewVersion } from "../services/diffService"
+import type { ImagePreviewVersion } from "../utils/imageDiff"
 import { buildImageDataUrl, formatBytes } from "../utils/imageDiff"
 import {
   COLOR_SECONDARY_LABEL,

@@ -1,6 +1,6 @@
 /* Structure only: native iOS 26 Liquid Glass press-and-drag physics needs device verification. */
 const assert=require('node:assert/strict')
-const {load,mount,ui}=require('./remoteFiles.test.cjs')
+const {load,mount,ui}=require('./testHarness.cjs')
 const Control=load('components/FilledSegmentedControl.tsx',{scripting:ui}).FilledSegmentedControl
 const options=[{value:0,title:'文件'},{value:1,title:'Stash'},{value:2,title:'状态'}]
 

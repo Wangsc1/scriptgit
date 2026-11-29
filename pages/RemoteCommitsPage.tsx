@@ -1,0 +1,280 @@
+/**
+ * pages/RemoteCommitsPage.tsx - 远端提交历史页（v2.0）
+ *
+ * 按分支分页拉取 GitHub 远端提交、支持关键词/作者/SHA 筛选与 CI 检查状态展示，
+ * 点击进入 CommitDetailPage 查看逐文件 Diff。
+ */
+
+import {
+  Button,
+  HStack,
+  Image,
+  List,
+  NavigationLink,
+  Picker,
+  ProgressView,
+  Section,
+  Spacer,
+  Text,
+  TextField,
+  VStack,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "scripting"
+import {
+  getCommitCheckStatuses,
+  listRepoBranches,
+  listRepoCommits,
+} from "../api/githubApi"
+import type {
+  CommitCheckState,
+  CommitCheckStatusMap,
+  GitHubCommitSummary,
+} from "../types/github"
+import { AvatarView } from "../components/AvatarView"
+import { CommitDetailPage } from "./CommitDetailPage"
+import { commitBody, commitTitle, relativeTime, shortOid } from "../utils/format"
+import { resolvedGitAuthorAvatarUrl } from "../utils/github"
+import {
+  COLOR_GREEN,
+  COLOR_LABEL,
+  COLOR_ORANGE,
+  COLOR_RED,
+  COLOR_SECONDARY_LABEL,
+} from "../constants/colors"
+
+function checkIcon(state: CommitCheckState): { icon: string; color: any } {
+  switch (state) {
+    case "success": return { icon: "checkmark.circle.fill", color: COLOR_GREEN }
+    case "failure": return { icon: "xmark.circle.fill", color: COLOR_RED }
+    case "pending": return { icon: "arrow.triangle.2.circlepath", color: COLOR_ORANGE }
+    case "queued": return { icon: "clock", color: COLOR_ORANGE }
+  }
+}
+
+export function RemoteCommitsPage({
+  fullName,
+  branch: initialBranch = "",
+}: {
+  fullName: string
+  branch?: string
+}) {
+  const [branches, setBranches] = useState<string[]>([])
+  const [branch, setBranch] = useState(initialBranch)
+  const [commits, setCommits] = useState<GitHubCommitSummary[]>([])
+  const [checks, setChecks] = useState<CommitCheckStatusMap>({})
+  const [page, setPage] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [query, setQuery] = useState("")
+  const [error, setError] = useState<string | null>(null)
+
+  const aliveRef = useRef(true)
+  const reqRef = useRef(0)
+
+  useEffect(() => {
+    aliveRef.current = true
+    void initLoad()
+    return () => {
+      aliveRef.current = false
+      reqRef.current++
+    }
+  }, [fullName])
+
+  async function initLoad() {
+    const seq = ++reqRef.current
+    setLoading(true)
+    setError(null)
+    try {
+      const names = await listRepoBranches(fullName).catch(() => [] as string[])
+      if (!aliveRef.current || seq !== reqRef.current) return
+      setBranches(names)
+      const target = initialBranch && (!names.length || names.includes(initialBranch))
+        ? initialBranch
+        : names[0] || initialBranch
+      setBranch(target)
+      await fetchPage(target, 1, true, seq)
+    } catch (e: any) {
+      if (aliveRef.current && seq === reqRef.current) {
+        setError(String(e?.message || e))
+        setLoading(false)
+      }
+    }
+  }
+
+  async function fetchPage(targetBranch: string, nextPage: number, reset: boolean, seqOverride?: number) {
+    const seq = seqOverride ?? ++reqRef.current
+    if (reset) {
+      setLoading(true)
+      setError(null)
+    } else {
+      setLoadingMore(true)
+    }
+    try {
+      const res = await listRepoCommits(fullName, {
+        sha: targetBranch || undefined,
+        page: nextPage,
+        perPage: 25,
+      })
+      if (!aliveRef.current || seq !== reqRef.current) return
+      setPage(nextPage)
+      setHasMore(res.hasMore)
+      setCommits((prev) => {
+        if (reset) return res.commits
+        const seen = new Set(prev.map((c) => c.sha))
+        return prev.concat(res.commits.filter((c) => !seen.has(c.sha)))
+      })
+      const shas = res.commits.map((c) => c.sha)
+      if (shas.length > 0) {
+        void getCommitCheckStatuses(fullName, shas)
+          .then((map) => {
+            if (aliveRef.current && seq === reqRef.current) {
+              setChecks((prev) => (reset ? map : { ...prev, ...map }))
+            }
+          })
+          .catch(() => {})
+      }
+    } catch (e: any) {
+      if (aliveRef.current && seq === reqRef.current) setError(String(e?.message || e))
+    } finally {
+      if (aliveRef.current && seq === reqRef.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
+    }
+  }
+
+  const visibleCommits = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return commits
+    return commits.filter(
+      (c) =>
+        c.message.toLowerCase().includes(q) ||
+        c.authorName.toLowerCase().includes(q) ||
+        (c.authorLogin || "").toLowerCase().includes(q) ||
+        c.sha.toLowerCase().startsWith(q)
+    )
+  }, [commits, query])
+
+  return (
+    <List
+      navigationTitle="提交历史"
+      navigationBarTitleDisplayMode="inline"
+      tabBarVisibility="hidden"
+      refreshable={() => fetchPage(branch, 1, true)}
+    >
+      {branches.length > 0 ? (
+        <Section>
+          <Picker
+            title="分支"
+            value={branch}
+            onChanged={(next: string) => {
+              setBranch(next)
+              void fetchPage(next, 1, true)
+            }}
+          >
+            {branches.map((name) => (
+              <Text key={name} tag={name}>{name}</Text>
+            ))}
+          </Picker>
+        </Section>
+      ) : null}
+
+      {error ? (
+        <Section>
+          <Text foregroundStyle={COLOR_RED}>加载失败：{error}</Text>
+        </Section>
+      ) : null}
+
+      <Section
+        header={
+          <HStack alignment="center">
+            <Text>提交（{visibleCommits.length}{hasMore ? "+" : ""}）</Text>
+            <Spacer />
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+              {branch || "默认分支"}
+            </Text>
+          </HStack>
+        }
+        footer={
+          hasMore ? (
+            <HStack frame={{ maxWidth: Infinity }}>
+              <Spacer />
+              <Button
+                title={loadingMore ? "加载中…" : "加载更多提交"}
+                disabled={loadingMore}
+                action={() => void fetchPage(branch, page + 1, false)}
+              />
+              <Spacer />
+            </HStack>
+          ) : undefined
+        }
+      >
+        <HStack alignment="center" spacing={8}>
+          <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+          <TextField title="筛选提交信息、作者或 SHA" value={query} onChanged={setQuery} />
+          {query ? (
+            <Button buttonStyle="plain" action={() => setQuery("")}>
+              <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+            </Button>
+          ) : null}
+        </HStack>
+
+        {loading ? (
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在拉取提交…</Text>
+          </HStack>
+        ) : visibleCommits.length === 0 ? (
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无匹配的提交</Text>
+        ) : (
+          visibleCommits.map((item) => {
+            const ci = checks[item.sha.toLowerCase()]
+            const visual = ci ? checkIcon(ci) : null
+            const body = commitBody(item.message)
+            return (
+              <NavigationLink
+                key={item.sha}
+                destination={<CommitDetailPage fullName={fullName} sha={item.sha} />}
+              >
+                <VStack alignment="leading" spacing={4} padding={{ vertical: 2 }}>
+                  <HStack alignment="firstTextBaseline" spacing={6}>
+                    {visual ? (
+                      <Image
+                        systemName={visual.icon}
+                        font={14}
+                        imageScale="small"
+                        foregroundStyle={visual.color}
+                        fixedSize
+                      />
+                    ) : null}
+                    <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={2}>
+                      {commitTitle(item.message) || "(无提交信息)"}
+                    </Text>
+                  </HStack>
+                  {body ? (
+                    <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={2}>
+                      {body}
+                    </Text>
+                  ) : null}
+                  <HStack alignment="center" spacing={5}>
+                    <AvatarView
+                      url={resolvedGitAuthorAvatarUrl(item.authorEmail, item.authorAvatarUrl)}
+                      size={15}
+                    />
+                    <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                      {item.authorLogin || item.authorName} · {item.date ? relativeTime(item.date) : ""} · {shortOid(item.sha)}
+                    </Text>
+                  </HStack>
+                </VStack>
+              </NavigationLink>
+            )
+          })
+        )}
+      </Section>
+    </List>
+  )
+}

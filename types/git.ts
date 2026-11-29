@@ -264,16 +264,25 @@ export interface GitHubRepoParent {
   defaultBranch: string
 }
 
-/** GitHub 仓库（精简） */
+/** GitHub 仓库（纯远端客户端展示与管理） */
 export interface GitHubRepo {
   name: string
   fullName: string
   url: string // clone 地址
+  htmlUrl?: string
+  ownerLogin?: string
+  ownerAvatarUrl?: string
   private: boolean
   description: string | null
   defaultBranch: string
   updatedAt: string
+  pushedAt?: string
   stargazersCount: number
+  forksCount?: number
+  openIssuesCount?: number
+  language?: string | null
+  archived?: boolean
+  homepage?: string | null
   fork: boolean
   /** 仓库详情接口才返回；列表中的 fork 需按需补查 */
   parent?: GitHubRepoParent

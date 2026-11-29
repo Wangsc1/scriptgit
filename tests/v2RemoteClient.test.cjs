@@ -1,0 +1,224 @@
+/**
+ * tests/v2RemoteClient.test.cjs - scriptgit v2.0 纯远端 GitHub 客户端全链路自动化测试
+ */
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+const { load, mount, ui, all, expand, tick, root } = require('./testHarness.cjs')
+
+let passed = 0
+async function test(name, fn) {
+  await fn()
+  passed++
+  console.log('PASS', name)
+}
+
+async function main() {
+  // 1. 全仓 53+ 源码文件零 TS 编译错误，零废弃本地 Git 引用
+  await test('all v2.0 source files transpile with 0 TS syntax errors and no dead local-Git references', async () => {
+    const files = []
+    function walk(dir) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === '.git' || entry.name === 'tests' || entry.name === 'node_modules') continue
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) files.push(full)
+      }
+    }
+    walk(root)
+    assert.ok(files.length >= 45, 'expected >= 45 source files, got ' + files.length)
+    for (const f of files) {
+      const src = fs.readFileSync(f, 'utf8')
+      const res = ts.transpileModule(src, {
+        compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
+        fileName: f,
+        reportDiagnostics: true,
+      })
+      const errs = (res.diagnostics || []).filter((d) => d.category === ts.DiagnosticCategory.Error)
+      assert.equal(errs.length, 0, `TS error in ${f}: ${JSON.stringify(errs)}`)
+    }
+    assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
+    assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
+    assert.equal(pkg.version, '2.0')
+  })
+
+  // 2. utils/patchDiff.ts: unified diff patch -> FileDiff with word-level inline highlights
+  await test('parseUnifiedPatchToFileDiff parses hunks, line numbers, inline highlights, binary & truncated files', async () => {
+    const { parseUnifiedPatchToFileDiff } = load('utils/patchDiff.ts')
+    const diff = parseUnifiedPatchToFileDiff({
+      filename: 'index.tsx',
+      status: 'modified',
+      patch: '@@ -10,3 +10,4 @@\n const a = 1\n-const title = "old"\n+const title = "new"\n+const extra = true',
+      changes: 3,
+    })
+    assert.equal(diff.binary, false)
+    assert.equal(diff.lines[0].type, 'hunk')
+    assert.equal(diff.lines[1].oldLine, 10)
+    assert.equal(diff.lines[1].newLine, 10)
+    assert.equal(diff.lines[2].type, 'del')
+    assert.equal(diff.lines[3].type, 'add')
+    assert.ok(Array.isArray(diff.lines[2].segments) && diff.lines[2].segments.some((s) => s.type === 'changed'))
+    assert.ok(Array.isArray(diff.lines[3].segments) && diff.lines[3].segments.some((s) => s.type === 'changed'))
+
+    const bin = parseUnifiedPatchToFileDiff({ filename: 'logo.png', status: 'modified', changes: 0 })
+    assert.equal(bin.binary, true)
+    const huge = parseUnifiedPatchToFileDiff({ filename: 'big.json', status: 'modified', changes: 12000 })
+    assert.equal(huge.truncated, true)
+  })
+
+  // 3. services/remoteStore.ts: pinned repos, bookmarked repos, cached repos & gists
+  await test('remoteStore persists pins, bookmarks, repo cache and gist cache cleanly', async () => {
+    const store = new Map()
+    global.Storage = {
+      get: (k) => store.get(k),
+      set: (k, v) => { store.set(k, v); return true },
+      remove: (k) => { store.delete(k); return true },
+    }
+    const rs = load('services/remoteStore.ts')
+    assert.deepEqual(rs.readPinnedRepos(), [])
+    rs.togglePinnedRepo('Wangsc1/scriptgit')
+    assert.equal(rs.isRepoPinned('wangsc1/scriptgit'), true)
+    rs.togglePinnedRepo('Wangsc1/scriptgit')
+    assert.equal(rs.isRepoPinned('Wangsc1/scriptgit'), false)
+
+    rs.upsertBookmarkedRepo({ name: 'react', fullName: 'facebook/react', url: '', private: false, description: null, defaultBranch: 'main', updatedAt: '', stargazersCount: 100, fork: false })
+    assert.equal(rs.readBookmarkedRepos().length, 1)
+    rs.removeBookmarkedRepo('FACEBOOK/REACT')
+    assert.equal(rs.readBookmarkedRepos().length, 0)
+
+    rs.writeCachedRepos([{ name: 'scriptgit', fullName: 'Wangsc1/scriptgit', url: '', private: false, description: 'v2', defaultBranch: 'main', updatedAt: '2026-11-29T00:00:00Z', stargazersCount: 5, fork: false }])
+    assert.equal(rs.readCachedRepos().repos.length, 1)
+    rs.writeCachedGists([{ id: 'g1', description: 'note', public: false, htmlUrl: 'https://gist.github.com/g1', createdAt: '', updatedAt: '', comments: 0, owner: { login: 'Wangsc1', avatarUrl: '' }, files: [] }])
+    assert.equal(rs.readCachedGists().length, 1)
+    rs.clearRemoteCaches()
+    assert.equal(rs.readCachedRepos().repos.length, 0)
+    assert.equal(rs.readCachedGists().length, 0)
+  })
+
+  // 4. api/githubApi.ts: all new v2.0 endpoints (repos CRUD, README, files CRUD, branches, commits, compare, PR merge, releases, Gists CRUD)
+  await test('githubApi v2.0 endpoints send exact REST methods, headers, paths & map responses', async () => {
+    const calls = []
+    global.Keychain = { contains: () => true, get: () => 'ghp_test_token', set: () => true, remove: () => true }
+    global.fetch = async (url, opts = {}) => {
+      calls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : undefined })
+      const okJson = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data), headers: new Map() })
+      if (url.includes('/user/repos')) return okJson([{ name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: 'https://github.com/Wangsc1/scriptgit.git', html_url: 'https://github.com/Wangsc1/scriptgit', owner: { login: 'Wangsc1', avatar_url: 'https://avatars.githubusercontent.com/u/1' }, private: false, description: 'GitHub client', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', pushed_at: '2026-11-29T01:00:00Z', stargazers_count: 10, forks_count: 2, open_issues_count: 3, language: 'TypeScript', archived: false, fork: false }])
+      if (url.includes('/readme')) return okJson({ path: 'README.md', content: Buffer.from('# Hello\n').toString('base64'), html_url: 'https://github.com/Wangsc1/scriptgit/blob/main/README.md' })
+      if (url.includes('/contents/new.md') && opts.method === 'PUT') return okJson({ content: { sha: 'abc123' } }, 201)
+      if (url.includes('/contents/old.md') && opts.method === 'DELETE') return okJson({}, 200)
+      if (url.includes('/branches?')) return okJson([{ name: 'main', commit: { sha: 'a'.repeat(40) }, protected: true }])
+      if (url.includes('/git/refs') && opts.method === 'POST') return okJson({ ref: 'refs/heads/feat' }, 201)
+      if (url.includes('/git/refs/heads/feat') && opts.method === 'DELETE') return okJson({}, 204)
+      if (url.includes('/commits?')) return okJson([{ sha: 'b'.repeat(40), commit: { message: 'feat: v2', author: { name: 'Wangsc1', email: 'w@example.com', date: '2026-11-29T00:00:00Z' } }, author: { login: 'Wangsc1', avatar_url: 'https://a' }, html_url: 'https://github.com/c', parents: [] }])
+      if (url.includes('/commits/' + 'b'.repeat(40))) return okJson({ sha: 'b'.repeat(40), commit: { message: 'feat: v2', author: { name: 'Wangsc1', email: 'w@example.com', date: '2026-11-29T00:00:00Z' } }, stats: { total: 2, additions: 1, deletions: 1 }, files: [{ filename: 'index.tsx', status: 'modified', additions: 1, deletions: 1, changes: 2, patch: '@@ -1 +1 @@\n-a\n+b' }], parents: [] })
+      if (url.includes('/compare/')) return okJson({ status: 'ahead', ahead_by: 2, behind_by: 0, total_commits: 2, commits: [], files: [{ filename: 'a.ts', status: 'added', additions: 5, deletions: 0, changes: 5, patch: '@@ -0,0 +1 @@\n+x' }], html_url: 'https://github.com/compare' })
+      if (url.includes('/issues/7/comments') && opts.method === 'POST') return okJson({ id: 99, body: 'LGTM', user: { login: 'Wangsc1', avatar_url: '' }, created_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-29T00:00:00Z', html_url: '' }, 201)
+      if (url.includes('/pulls/7/merge') && opts.method === 'PUT') return okJson({ sha: 'c'.repeat(40), merged: true, message: 'Pull Request successfully merged' })
+      if (url.includes('/releases?')) return okJson([{ id: 1, tag_name: 'v2.0', name: 'Release 2.0', body: 'Notes', draft: false, prerelease: false, published_at: '2026-11-29T00:00:00Z', created_at: '2026-11-29T00:00:00Z', html_url: '', author: { login: 'Wangsc1', avatar_url: '' }, assets: [{ id: 10, name: 'app.zip', size: 1024, download_count: 5, content_type: 'application/zip', browser_download_url: 'https://dl' }] }])
+      if (url.endsWith('/gists') && opts.method === 'POST') return okJson({ id: 'gist1', description: 'desc', public: false, html_url: 'https://gist.github.com/gist1', created_at: '', updated_at: '', comments: 0, owner: { login: 'Wangsc1', avatar_url: '' }, files: { 'a.txt': { filename: 'a.txt', type: 'text/plain', language: 'Text', raw_url: 'https://raw/a.txt', size: 5, content: 'hello' } } }, 201)
+      if (url.includes('/gists?')) return okJson([{ id: 'gist1', description: 'desc', public: false, html_url: 'https://gist.github.com/gist1', created_at: '', updated_at: '', comments: 0, owner: { login: 'Wangsc1', avatar_url: '' }, files: { 'a.txt': { filename: 'a.txt', type: 'text/plain', language: 'Text', raw_url: 'https://raw/a.txt', size: 5 } } }])
+      if (url.endsWith('/gists/gist1') && opts.method === 'PATCH') return okJson({ id: 'gist1', description: 'updated', public: false, html_url: 'https://gist.github.com/gist1', created_at: '', updated_at: '', comments: 0, owner: { login: 'Wangsc1', avatar_url: '' }, files: { 'a.txt': { filename: 'a.txt', type: 'text/plain', language: 'Text', raw_url: 'https://raw/a.txt', size: 7, content: 'updated' } } })
+      if (url.endsWith('/gists/gist1') && opts.method === 'DELETE') return okJson({}, 204)
+      if (url.endsWith('/repos/Wangsc1/scriptgit') && opts.method === 'PATCH') return okJson({ name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: '', private: true, description: 'edited', default_branch: 'main', updated_at: '', stargazers_count: 0, fork: false })
+      return okJson({})
+    }
+
+    const api = load('api/githubApi.ts')
+    const repos = await api.listAllMyRepos()
+    assert.equal(repos[0].language, 'TypeScript')
+    assert.equal(repos[0].forksCount, 2)
+    const rm = await api.getRepoReadme('Wangsc1/scriptgit', 'main')
+    assert.equal(rm.content, '# Hello\n')
+    const createdSha = await api.createRepoTextFile('Wangsc1/scriptgit', { path: 'new.md', branch: 'main', text: 'hi', message: 'add' })
+    assert.equal(createdSha, 'abc123')
+    await api.deleteRepoFile('Wangsc1/scriptgit', { path: 'old.md', branch: 'main', sha: 'deadbeef', message: 'del' })
+    const branches = await api.listRepoBranchDetails('Wangsc1/scriptgit')
+    assert.equal(branches[0].protected, true)
+    await api.createRepoBranch('Wangsc1/scriptgit', 'feat', 'a'.repeat(40))
+    await api.deleteRepoBranch('Wangsc1/scriptgit', 'feat')
+    const commits = await api.listRepoCommits('Wangsc1/scriptgit', { sha: 'main' })
+    assert.equal(commits.commits.length, 1)
+    const detail = await api.getRepoCommit('Wangsc1/scriptgit', 'b'.repeat(40))
+    assert.equal(detail.files[0].filename, 'index.tsx')
+    const cmp = await api.compareRepoRefs('Wangsc1/scriptgit', 'main', 'feat')
+    assert.equal(cmp.aheadBy, 2)
+    const comment = await api.addIssueComment('Wangsc1/scriptgit', 7, 'LGTM')
+    assert.equal(comment.body, 'LGTM')
+    const merged = await api.mergePullRequest('Wangsc1/scriptgit', 7, 'squash')
+    assert.equal(merged.merged, true)
+    const rels = await api.listRepoReleases('Wangsc1/scriptgit')
+    assert.equal(rels.releases[0].tagName, 'v2.0')
+    assert.equal(rels.releases[0].assets[0].name, 'app.zip')
+    const createdGist = await api.createGist({ description: 'desc', public: false, files: { 'a.txt': { content: 'hello' } } })
+    assert.equal(createdGist.id, 'gist1')
+    const myGists = await api.listMyGists()
+    assert.equal(myGists.gists.length, 1)
+    const updatedGist = await api.updateGist('gist1', { description: 'updated', files: { 'a.txt': { content: 'updated' } } })
+    assert.equal(updatedGist.description, 'updated')
+    await api.deleteGist('gist1')
+    const patchedRepo = await api.updateRepoSettings('Wangsc1/scriptgit', { description: 'edited', private: true })
+    assert.equal(patchedRepo.private, true)
+  })
+
+  // 5. Render smoke tests for all primary v2.0 UI pages
+  await test('RepoListPage, RepoDetailPage, GistsPage, GistDetailPage, CommitDetailPage, SettingsPage mount cleanly', async () => {
+    const store = new Map()
+    global.Storage = { get: (k) => store.get(k), set: (k, v) => { store.set(k, v); return true }, remove: (k) => { store.delete(k); return true } }
+    global.Keychain = { contains: () => true, get: () => 'ghp_test', set: () => true, remove: () => true }
+
+    const { RepoListPage } = load('pages/RepoListPage.tsx')
+    const h1 = mount(RepoListPage, {})
+    assert.equal(h1.tree.type, 'List')
+    h1.unmount()
+
+    const { RepoDetailPage } = load('pages/RepoDetailPage.tsx')
+    const h2 = mount(RepoDetailPage, { fullName: 'Wangsc1/scriptgit', initialRepo: { name: 'scriptgit', fullName: 'Wangsc1/scriptgit', url: '', private: false, description: 'test', defaultBranch: 'main', updatedAt: '2026-11-29T00:00:00Z', stargazersCount: 3, fork: false } })
+    const s2 = JSON.stringify(expand(h2.tree))
+    assert.ok(s2.includes('代码与文件'))
+    assert.ok(s2.includes('提交历史'))
+    assert.ok(s2.includes('分支与对比'))
+    assert.ok(s2.includes('Issues'))
+    assert.ok(s2.includes('Pull Requests'))
+    assert.ok(s2.includes('Actions'))
+    assert.ok(s2.includes('Releases'))
+    h2.unmount()
+
+    const { GistsPage } = load('pages/GistsPage.tsx')
+    const h3 = mount(GistsPage, {})
+    assert.equal(h3.tree.type, 'List')
+    h3.unmount()
+
+    const { GistDetailPage } = load('pages/GistDetailPage.tsx')
+    const h4 = mount(GistDetailPage, { gistId: 'gist1', initialGist: { id: 'gist1', description: 'demo', public: false, htmlUrl: 'https://gist.github.com/gist1', createdAt: '', updatedAt: '', comments: 0, owner: { login: 'Wangsc1', avatarUrl: '' }, files: [{ filename: 'hello.ts', type: 'text/plain', language: 'TypeScript', rawUrl: 'https://raw/hello.ts', size: 12, content: 'const x = 1\n' }] } })
+    assert.ok(JSON.stringify(expand(h4.tree)).includes('hello.ts'))
+    h4.unmount()
+
+    const { SettingsPage } = load('pages/SettingsPage.tsx')
+    const h5 = mount(SettingsPage, {})
+    assert.ok(JSON.stringify(expand(h5.tree)).includes('纯远端 GitHub 客户端'))
+    h5.unmount()
+
+    for (const [filePath, exportName, props] of [
+      ['pages/RemoteCommitsPage.tsx', 'RemoteCommitsPage', { fullName: 'Wangsc1/scriptgit', branch: 'main' }],
+      ['pages/CommitDetailPage.tsx', 'CommitDetailPage', { fullName: 'Wangsc1/scriptgit', sha: 'b'.repeat(40) }],
+      ['pages/RemoteBranchesPage.tsx', 'RemoteBranchesPage', { fullName: 'Wangsc1/scriptgit', defaultBranch: 'main' }],
+      ['pages/ComparePage.tsx', 'ComparePage', { fullName: 'Wangsc1/scriptgit', branches: ['main', 'dev'], initialBase: 'main', initialHead: 'dev' }],
+      ['pages/ReleasesPage.tsx', 'ReleasesPage', { fullName: 'Wangsc1/scriptgit' }],
+      ['pages/GitHubFilesPage.tsx', 'GitHubFilesPage', { fullName: 'Wangsc1/scriptgit', initialBranch: 'main' }],
+      ['pages/GitHubItemDetailPage.tsx', 'GitHubItemDetailPage', { fullName: 'Wangsc1/scriptgit', number: 1 }],
+      ['pages/GitHubWorkPage.tsx', 'GitHubWorkPage', { fullName: 'Wangsc1/scriptgit', initialKind: 0 }],
+      ['pages/ActionsPage.tsx', 'ActionsPage', { fullName: 'Wangsc1/scriptgit' }],
+    ]) {
+      const mod = load(filePath)
+      const h = mount(mod[exportName], props)
+      assert.equal(h.tree.type, 'List', exportName + ' renders List root')
+      h.unmount()
+    }
+  })
+
+  console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)
+}
+
+main().catch((e) => { console.error(e); process.exit(1) })

@@ -1,299 +1,186 @@
+/**
+ * pages/ComparePage.tsx - 远端分支/引用 Compare 差异对比页（v2.0）
+ *
+ * 调用 GitHub Compare API（base...head），使用原生液态玻璃分段栏切换「文件差异 / 提交记录」。
+ */
+
 import {
-  List,
-  Section,
-  Text,
   HStack,
-  VStack,
+  List,
   NavigationLink,
-  Image,
+  Picker,
+  ProgressView,
+  Section,
+  Spacer,
+  Text,
+  VStack,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "scripting"
-import type { CommitEntry, RefCompareResult } from "../types/git"
-import {
-  compareWithUpstream,
-  RemoteCancelToken,
-  isRemoteOperationCancelled,
-} from "../services/gitService"
-import type { RemoteProgressInfo } from "../utils/remoteProgress"
+import { compareRepoRefs } from "../api/githubApi"
+import type { GitHubCompareResult } from "../types/github"
+import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
+import { DiffViewer } from "../components/DiffViewer"
 import { CommitDetailPage } from "./CommitDetailPage"
-import { BusyOverlay } from "../components/BusyOverlay"
+import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
+import { commitTitle, relativeTime, shortOid } from "../utils/format"
 import {
-  shortOid,
-  relativeTime,
-  commitTitle,
-  commitBody,
-} from "../utils/format"
-import {
-  COLOR_LABEL,
-  COLOR_SECONDARY_LABEL,
-  COLOR_ACCENT,
   COLOR_GREEN,
-  COLOR_ORANGE,
+  COLOR_LABEL,
+  COLOR_RED,
+  COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
 
-function CompareCommitRow({
-  entry,
-  bookmarkName,
+export function ComparePage({
+  fullName,
+  branches,
+  initialBase,
+  initialHead,
 }: {
-  entry: CommitEntry
-  bookmarkName: string
+  fullName: string
+  branches: string[]
+  initialBase: string
+  initialHead: string
 }) {
-  const body = commitBody(entry.message)
-
-  return (
-    <NavigationLink
-      destination={
-        <CommitDetailPage bookmarkName={bookmarkName} oid={entry.oid} />
-      }
-    >
-      <VStack alignment="leading" spacing={2}>
-        <Text foregroundStyle={COLOR_LABEL} lineLimit={2}>
-          {commitTitle(entry.message) || "(无提交信息)"}
-        </Text>
-        {body ? (
-          <Text
-            font="caption"
-            foregroundStyle={COLOR_SECONDARY_LABEL}
-            lineLimit={2}
-          >
-            {body}
-          </Text>
-        ) : null}
-        <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
-          {entry.author.name || "unknown"} · {relativeTime(entry.date)} ·{" "}
-          {shortOid(entry.oid)}
-        </Text>
-      </VStack>
-    </NavigationLink>
-  )
-}
-
-function CommitListSection({
-  title,
-  total,
-  entries,
-  bookmarkName,
-  hint,
-}: {
-  title: string
-  total: number
-  entries: CommitEntry[]
-  bookmarkName: string
-  hint: string
-}) {
-  const truncated = total > entries.length
-  return (
-    <Section
-      header={<Text>{`${title}（${total}）`}</Text>}
-      footer={
-        <Text font="footnote" foregroundStyle={COLOR_SECONDARY_LABEL}>
-          {hint}
-          {truncated ? `\n仅显示最近 ${entries.length} 条` : ""}
-        </Text>
-      }
-    >
-      {entries.map((entry) => (
-        <CompareCommitRow
-          key={entry.oid}
-          entry={entry}
-          bookmarkName={bookmarkName}
-        />
-      ))}
-    </Section>
-  )
-}
-
-export function ComparePage({ bookmarkName }: { bookmarkName: string }) {
-  const [result, setResult] = useState<RefCompareResult | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [base, setBase] = useState(initialBase || branches[0] || "")
+  const [head, setHead] = useState(initialHead || branches[1] || branches[0] || "")
+  const [tab, setTab] = useState<"files" | "commits">("files")
+  const [result, setResult] = useState<GitHubCompareResult | null>(null)
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [noTrack, setNoTrack] = useState(false)
-  const [progress, setProgress] = useState<RemoteProgressInfo | null>(null)
-  const [cancelToken, setCancelToken] = useState<RemoteCancelToken | null>(null)
-  const [cancelling, setCancelling] = useState(false)
-  const requestRef = useRef(0)
-  const tokenRef = useRef<RemoteCancelToken | null>(null)
+  const seqRef = useRef(0)
 
-  async function loadCompare() {
-    const request = ++requestRef.current
-    tokenRef.current?.cancel()
-    const token = new RemoteCancelToken()
-    tokenRef.current = token
+  async function runCompare(b = base, h = head) {
+    if (!b || !h) return
+    const seq = ++seqRef.current
     setLoading(true)
-    setResult(null)
     setError(null)
-    setNoTrack(false)
-    setProgress(null)
-    setCancelling(false)
-    setCancelToken(token)
     try {
-      const next = await compareWithUpstream(bookmarkName, undefined, {
-        cancelToken: token,
-        onProgress: async (progressInfo) => {
-          if (request === requestRef.current) setProgress(progressInfo)
-        },
-      })
-      if (request !== requestRef.current) return
-      setResult(next)
-      setNoTrack(next == null)
+      const res = await compareRepoRefs(fullName, b, h)
+      if (seq === seqRef.current) setResult(res)
     } catch (e: any) {
-      if (request !== requestRef.current) return
-      setError(
-        isRemoteOperationCancelled(e)
-          ? "对比已取消"
-          : String(e?.message || e)
-      )
-    } finally {
-      if (request === requestRef.current) {
-        setLoading(false)
-        setCancelToken(null)
-        tokenRef.current = null
+      if (seq === seqRef.current) {
+        setError(String(e?.message || e))
+        setResult(null)
       }
+    } finally {
+      if (seq === seqRef.current) setLoading(false)
     }
   }
 
   useEffect(() => {
-    loadCompare()
-    return () => {
-      requestRef.current++
-      tokenRef.current?.cancel()
-      tokenRef.current = null
-    }
-  }, [bookmarkName])
+    void runCompare(base, head)
+  }, [base, head])
 
-  const stateView = (() => {
-    if (!result) return null
-    switch (result.syncState) {
-      case "upToDate":
-        return {
-          icon: "checkmark.circle.fill",
-          color: COLOR_GREEN,
-          text: "两个远端分支无提交差异",
-        }
-      case "ahead":
-        return {
-          icon: "arrow.up.circle.fill",
-          color: COLOR_ORANGE,
-          text: `${result.baseTrack} 领先 ${result.ahead} 条提交`,
-        }
-      case "behind":
-        return {
-          icon: "arrow.down.circle.fill",
-          color: COLOR_ACCENT,
-          text: `${result.baseTrack} 落后 ${result.behind} 条提交`,
-        }
-      default:
-        return {
-          icon: "arrow.up.arrow.down",
-          color: COLOR_ORANGE,
-          text: `已分叉：领先 ${result.ahead} 条 · 落后 ${result.behind} 条`,
-        }
-    }
-  })()
-
-  // 对比进行中用全屏忙态浮层，取消由浮层内按钮触发
-  function handleCancelCompare() {
-    if (!cancelToken || cancelling) return
-    setCancelling(true)
-    cancelToken.cancel()
-  }
+  const parsedFiles = useMemo(
+    () => (result ? result.files.map((f) => ({ file: f, diff: parseUnifiedPatchToFileDiff(f) })) : []),
+    [result]
+  )
 
   return (
     <List
-      navigationTitle="与远端差异"
+      navigationTitle="对比分支差异"
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={loadCompare}
-      overlay={
-        loading
-          ? {
-              alignment: "center",
-              content: (
-                <BusyOverlay
-                  title="正在对比"
-                  message={
-                    cancelling
-                      ? "取消中…"
-                      : progress?.phase || "准备对比…"
-                  }
-                  onCancel={cancelToken ? handleCancelCompare : undefined}
-                  cancelling={cancelling}
-                />
-              ),
-            }
-          : undefined
-      }
+      refreshable={() => runCompare(base, head)}
     >
-      {loading ? null : error ? (
+      <Section header={<Text>选择对比分支（base ← head）</Text>}>
+        <Picker title="基线分支 (base)" value={base} onChanged={setBase}>
+          {branches.map((name) => <Text key={name} tag={name}>{name}</Text>)}
+        </Picker>
+        <Picker title="对比分支 (head)" value={head} onChanged={setHead}>
+          {branches.map((name) => <Text key={name} tag={name}>{name}</Text>)}
+        </Picker>
+      </Section>
+
+      {error ? (
         <Section>
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>加载失败：{error}</Text>
+          <Text foregroundStyle={COLOR_RED}>对比失败：{error}</Text>
         </Section>
-      ) : noTrack || !result ? (
-        <Section
-          footer={
-            <Text font="footnote" foregroundStyle={COLOR_SECONDARY_LABEL}>
-              origin 当前分支或设置的目标远端分支尚无本地跟踪记录。
-            </Text>
-          }
-        >
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
-            缺少对比所需的远端分支快照
-          </Text>
+      ) : loading ? (
+        <Section>
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text foregroundStyle={COLOR_SECONDARY_LABEL}>正在对比 {base}...{head}…</Text>
+          </HStack>
         </Section>
-      ) : (
+      ) : result ? (
         <>
-          <Section
-            header={<Text>概览</Text>}
-            footer={
-              <Text font="footnote" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                显示两侧独有的领先、落后提交，不计算文件改动历史。
+          <Section>
+            <HStack alignment="center" spacing={10}>
+              <Text font="subheadline" foregroundStyle={COLOR_LABEL}>
+                状态：{result.status === "identical" ? "完全一致" : result.status === "ahead" ? `领先 ${result.aheadBy} 提交` : result.status === "behind" ? `落后 ${result.behindBy} 提交` : `领先 ${result.aheadBy} / 落后 ${result.behindBy}`}
               </Text>
-            }
-          >
-            <HStack alignment="center" spacing={8}>
-              <Image
-                systemName="arrow.left.arrow.right"
-                foregroundStyle={COLOR_ACCENT}
-              />
-              <Text foregroundStyle={COLOR_LABEL}>
-                {result.baseTrack} ↔ {result.targetTrack}
+              <Spacer />
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                {result.files.length} 个文件 · {result.totalCommits} 次提交
               </Text>
             </HStack>
-            {stateView ? (
-              <HStack alignment="center" spacing={8}>
-                <Image
-                  systemName={stateView.icon}
-                  foregroundStyle={stateView.color as any}
-                />
-                <Text foregroundStyle={COLOR_LABEL}>{stateView.text}</Text>
-              </HStack>
-            ) : null}
-            <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
-              {shortOid(result.baseOid)} ↔ {shortOid(result.targetOid)}
-            </Text>
           </Section>
-          {result.ahead > 0 ? (
-            <CommitListSection
-              title={`${result.baseTrack} 领先的提交`}
-              total={result.ahead}
-              entries={result.aheadCommits}
-              bookmarkName={bookmarkName}
-              hint={`${result.baseTrack} 独有、${result.targetTrack} 尚未包含的提交`}
+
+          <Section>
+            <FilledSegmentedControl
+              value={tab}
+              options={[
+                { value: "files" as const, title: `文件差异（${result.files.length}）` },
+                { value: "commits" as const, title: `提交（${result.commits.length}）` },
+              ]}
+              onChanged={setTab}
             />
-          ) : null}
-          {result.behind > 0 ? (
-            <CommitListSection
-              title={`${result.baseTrack} 落后的提交`}
-              total={result.behind}
-              entries={result.behindCommits}
-              bookmarkName={bookmarkName}
-              hint={`${result.targetTrack} 独有、${result.baseTrack} 尚未包含的提交`}
-            />
-          ) : null}
+          </Section>
+
+          {tab === "files" ? (
+            parsedFiles.length === 0 ? (
+              <Section>
+                <Text foregroundStyle={COLOR_SECONDARY_LABEL}>两个分支之间没有文件差异</Text>
+              </Section>
+            ) : (
+              parsedFiles.map(({ file, diff }) => (
+                <Section
+                  key={file.filename}
+                  header={
+                    <HStack alignment="center" spacing={6}>
+                      <Text font="caption" foregroundStyle={COLOR_LABEL} lineLimit={1}>{file.filename}</Text>
+                      <Spacer />
+                      {file.additions > 0 ? <Text font="caption" foregroundStyle={COLOR_GREEN}>+{file.additions}</Text> : null}
+                      {file.deletions > 0 ? <Text font="caption" foregroundStyle={COLOR_RED}>-{file.deletions}</Text> : null}
+                    </HStack>
+                  }
+                >
+                  {diff.binary ? (
+                    <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>二进制文件变更</Text>
+                  ) : diff.lines.length === 0 ? (
+                    <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>改动过大或无文本行差异</Text>
+                  ) : (
+                    <DiffViewer diff={diff} compact />
+                  )}
+                </Section>
+              ))
+            )
+          ) : (
+            <Section>
+              {result.commits.length === 0 ? (
+                <Text foregroundStyle={COLOR_SECONDARY_LABEL}>无新增提交</Text>
+              ) : (
+                result.commits.map((c) => (
+                  <NavigationLink key={c.sha} destination={<CommitDetailPage fullName={fullName} sha={c.sha} />}>
+                    <VStack alignment="leading" spacing={3} padding={{ vertical: 2 }}>
+                      <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={2}>
+                        {commitTitle(c.message)}
+                      </Text>
+                      <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                        {c.authorLogin || c.authorName} · {c.date ? relativeTime(c.date) : ""} · {shortOid(c.sha)}
+                      </Text>
+                    </VStack>
+                  </NavigationLink>
+                ))
+              )}
+            </Section>
+          )}
         </>
-      )}
+      ) : null}
     </List>
   )
 }

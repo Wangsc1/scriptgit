@@ -209,3 +209,99 @@ export interface ActionArtifact {
   /** 过期时间 */
   expiresAt: string
 }
+
+// ===== 远端分支 / 提交 / 对比 / Releases / Gists =====
+
+export interface GitHubBranch {
+  name: string
+  sha: string
+  protected: boolean
+}
+
+export interface GitHubCommitSummary {
+  sha: string
+  message: string
+  authorName: string
+  authorEmail: string
+  authorLogin?: string
+  authorAvatarUrl?: string
+  date: string
+  htmlUrl: string
+  parents: string[]
+}
+
+export interface GitHubCommitFile {
+  filename: string
+  previousFilename?: string
+  status: "added" | "modified" | "removed" | "renamed" | "copied" | "changed"
+  additions: number
+  deletions: number
+  changes: number
+  patch?: string
+  rawUrl?: string
+  blobUrl?: string
+}
+
+export interface GitHubCommitDetail extends GitHubCommitSummary {
+  stats: {
+    total: number
+    additions: number
+    deletions: number
+  }
+  files: GitHubCommitFile[]
+}
+
+export interface GitHubCompareResult {
+  status: string
+  aheadBy: number
+  behindBy: number
+  totalCommits: number
+  commits: GitHubCommitSummary[]
+  files: GitHubCommitFile[]
+  htmlUrl: string
+}
+
+export interface GitHubReleaseAsset {
+  id: number
+  name: string
+  size: number
+  downloadCount: number
+  contentType: string
+  browserDownloadUrl: string
+}
+
+export interface GitHubRelease {
+  id: number
+  tagName: string
+  name: string
+  body: string
+  draft: boolean
+  prerelease: boolean
+  publishedAt: string
+  createdAt: string
+  htmlUrl: string
+  author: GitHubActor
+  assets: GitHubReleaseAsset[]
+}
+
+export interface GitHubGistFile {
+  filename: string
+  type: string
+  language: string | null
+  rawUrl: string
+  size: number
+  truncated?: boolean
+  content?: string
+}
+
+export interface GitHubGist {
+  id: string
+  description: string
+  public: boolean
+  htmlUrl: string
+  createdAt: string
+  updatedAt: string
+  comments: number
+  owner: GitHubActor
+  files: GitHubGistFile[]
+}
