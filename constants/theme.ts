@@ -101,3 +101,85 @@ export function formatCompactCount(n: number): string {
   if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`
   return String(Math.floor(n))
 }
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  let h = 0
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0)
+  else if (max === gn) h = (bn - rn) / d + 2
+  else h = (rn - gn) / d + 4
+  return [h * 60, s, l]
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const c = (1 - Math.abs(2 * l - 1)) * s
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
+  const m = l - c / 2
+  let r = 0
+  let g = 0
+  let b = 0
+  if (h < 60) [r, g, b] = [c, x, 0]
+  else if (h < 120) [r, g, b] = [x, c, 0]
+  else if (h < 180) [r, g, b] = [0, c, x]
+  else if (h < 240) [r, g, b] = [0, x, c]
+  else if (h < 300) [r, g, b] = [x, 0, c]
+  else [r, g, b] = [c, 0, x]
+  return [
+    Math.round((r + m) * 255),
+    Math.round((g + m) * 255),
+    Math.round((b + m) * 255),
+  ]
+}
+
+function toHex(r: number, g: number, b: number): string {
+  return (
+    "#" +
+    [r, g, b]
+      .map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0"))
+      .join("")
+  )
+}
+
+/**
+ * 将 GitHub 标签的 6 位 HEX 色值转换为自动适配浅/深色模式的 GitHub 风格胶囊配色。
+ * 浅色模式压低文字亮度保证白底高对比；深色模式提升文字亮度保证黑底透亮清晰。
+ */
+export function githubLabelPalette(hex?: string | null): {
+  bg: AdaptiveColor
+  border: AdaptiveColor
+  fg: AdaptiveColor
+} {
+  const cleaned = String(hex || "").trim().replace(/^#/, "")
+  const valid = /^[0-9a-fA-F]{6}$/.test(cleaned) ? cleaned : "6e7781"
+  const r = parseInt(valid.slice(0, 2), 16)
+  const g = parseInt(valid.slice(2, 4), 16)
+  const b = parseInt(valid.slice(4, 6), 16)
+  const [h, s, l] = rgbToHsl(r, g, b)
+
+  const lightFgRgb = hslToRgb(h, Math.min(1, s > 0.08 ? Math.max(s, 0.52) : s), Math.min(l, 0.34))
+  const darkFgRgb = hslToRgb(h, Math.min(1, s > 0.08 ? Math.max(s, 0.62) : s), Math.max(l, 0.74))
+  const darkTintRgb = hslToRgb(h, Math.min(1, s > 0.08 ? Math.max(s, 0.55) : s), Math.max(l, 0.55))
+
+  return {
+    bg: {
+      light: `rgba(${r}, ${g}, ${b}, 0.14)`,
+      dark: `rgba(${darkTintRgb[0]}, ${darkTintRgb[1]}, ${darkTintRgb[2]}, 0.20)`,
+    },
+    border: {
+      light: `rgba(${r}, ${g}, ${b}, 0.38)`,
+      dark: `rgba(${darkTintRgb[0]}, ${darkTintRgb[1]}, ${darkTintRgb[2]}, 0.46)`,
+    },
+    fg: {
+      light: toHex(lightFgRgb[0], lightFgRgb[1], lightFgRgb[2]),
+      dark: toHex(darkFgRgb[0], darkFgRgb[1], darkFgRgb[2]),
+    },
+  }
+}

@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.23')
+    assert.equal(pkg.version, '2.24')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -859,6 +859,23 @@ async function main() {
     hProf.render({ login: 'danger-dream' })
     assert.equal(hProf.tree.props.navigationDestination.content.props.mode, 'following')
     hProf.unmount()
+
+    // (m) GitHub 标签彩色胶囊与自适应明暗对比度配色校验
+    const bugPal = theme.githubLabelPalette('d73a4a')
+    assert.ok(bugPal.bg.light.startsWith('rgba(') && bugPal.bg.dark.startsWith('rgba('))
+    assert.ok(bugPal.fg.light.startsWith('#') && bugPal.fg.dark.startsWith('#'))
+    const pillsTree = JSON.stringify(
+      expand(
+        badgeMod.GitHubLabelPills({
+          labels: [
+            { name: 'bug', color: 'd73a4a' },
+            { name: 'fixed', color: '0e8a16' },
+          ],
+        })
+      )
+    )
+    assert.ok(pillsTree.includes('"Capsule"') && pillsTree.includes('"bug"') && pillsTree.includes('"fixed"'))
+    assert.equal(pillsTree.includes('#bug'), false, 'label pills do not prepend # prefix')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

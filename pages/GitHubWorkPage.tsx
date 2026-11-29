@@ -20,6 +20,7 @@ import { createIssue, listIssuesOrPulls } from "../api/githubApi"
 import { hasToken } from "../services/authStore"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import { AvatarView } from "../components/AvatarView"
+import { GitHubLabelPills } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubItemDetailPage } from "./GitHubItemDetailPage"
@@ -89,9 +90,7 @@ function GitHubItemRow({
             ) : null}
           </HStack>
           {item.labels.length > 0 ? (
-            <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-              {item.labels.map((label) => label.name).join(" · ")}
-            </Text>
+            <GitHubLabelPills labels={item.labels} maxVisible={4} compact />
           ) : null}
         </VStack>
         <Image systemName="chevron.right" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />

@@ -7,6 +7,7 @@
 
 import {
   Button,
+  Capsule,
   HStack,
   Image,
   List,
@@ -16,6 +17,7 @@ import {
   Spacer,
   Text,
   VStack,
+  ZStack,
   useEffect,
   useMemo,
   useRef,
@@ -37,6 +39,7 @@ import { GitHubMarkdown } from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
+import { GitHubLabelPills } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { getVerifiedUser, hasToken } from "../services/authStore"
@@ -44,6 +47,7 @@ import { getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
 import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
 import { relativeTime } from "../utils/format"
+import { SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -207,7 +211,25 @@ export function GitHubItemDetailPage({
     ? COLOR_PURPLE
     : item?.state === "open"
       ? COLOR_GREEN
-      : COLOR_SECONDARY_LABEL
+      : item?.isPullRequest
+        ? COLOR_RED
+        : COLOR_PURPLE
+  const statusBg = item?.merged
+    ? SOFT_BG.purple
+    : item?.state === "open"
+      ? SOFT_BG.green
+      : item?.isPullRequest
+        ? SOFT_BG.red
+        : SOFT_BG.purple
+  const statusIcon = item?.merged
+    ? "arrow.triangle.merge"
+    : item?.state === "open"
+      ? item?.isPullRequest
+        ? "arrow.triangle.merge"
+        : "smallcircle.filled.circle"
+      : item?.isPullRequest
+        ? "xmark.circle"
+        : "checkmark.circle.fill"
 
   return (
     <List
@@ -300,23 +322,26 @@ export function GitHubItemDetailPage({
       ) : (
         <>
           <Section header={<Text>{kind}</Text>}>
-            <VStack alignment="leading" spacing={6} padding={{ vertical: 2 }}>
+            <VStack alignment="leading" spacing={9} padding={{ vertical: 4 }}>
               <Text font="headline" foregroundStyle={COLOR_LABEL}>
                 {item.title}
               </Text>
-              <HStack alignment="center" spacing={6}>
-                <Text font="caption" fontWeight="semibold" foregroundStyle={statusColor}>
-                  {status}
-                </Text>
-                <AvatarView url={item.author.avatarUrl} size={16} />
-                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+              <HStack alignment="center" spacing={7}>
+                <ZStack alignment="center" background={<Capsule fill={statusBg} />} fixedSize>
+                  <HStack alignment="center" spacing={4} padding={{ horizontal: 8, vertical: 3 }}>
+                    <Image systemName={statusIcon} font={10} fontWeight="semibold" foregroundStyle={statusColor} />
+                    <Text font={11} fontWeight="semibold" foregroundStyle={statusColor} lineLimit={1}>
+                      {status}
+                    </Text>
+                  </HStack>
+                </ZStack>
+                <AvatarView url={item.author.avatarUrl} size={17} />
+                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
                   {item.author.login} · {relativeTime(item.createdAt)}
                 </Text>
               </HStack>
               {item.labels.length > 0 ? (
-                <Text font="caption" foregroundStyle={COLOR_ACCENT}>
-                  {item.labels.map((l) => `#${l.name}`).join("  ")}
-                </Text>
+                <GitHubLabelPills labels={item.labels} />
               ) : null}
             </VStack>
           </Section>

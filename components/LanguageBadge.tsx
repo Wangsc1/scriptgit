@@ -5,9 +5,10 @@
  * - FileTypeIcon：按文件名/扩展名区分的柔和圆角图标块
  */
 
-import { Circle, HStack, Image, RoundedRectangle, Text, ZStack } from "scripting"
+import { Capsule, Circle, HStack, Image, RoundedRectangle, Text, VStack, ZStack } from "scripting"
+import type { GitHubLabel } from "../types/github"
 import { COLOR_ACCENT, COLOR_GREEN, COLOR_ORANGE, COLOR_PURPLE, COLOR_SECONDARY_LABEL } from "../constants/colors"
-import { SOFT_BG, languageColor } from "../constants/theme"
+import { SOFT_BG, githubLabelPalette, languageColor } from "../constants/theme"
 
 export function LanguageDot({
   language,
@@ -88,5 +89,112 @@ export function FileTypeIcon({
     >
       <Image systemName={icon} font={13} fontWeight="semibold" foregroundStyle={fg} />
     </ZStack>
+  )
+}
+
+function estimateLabelUnits(text: string): number {
+  let units = 3.5
+  for (const ch of text) {
+    units += ch.charCodeAt(0) > 127 ? 1.85 : 1
+  }
+  return units
+}
+
+/** GitHub 真实配色彩色胶囊标签组（自动适配浅/深色高对比度并按宽度自然换行） */
+export function GitHubLabelPills({
+  labels,
+  maxVisible,
+  compact = false,
+}: {
+  labels: GitHubLabel[]
+  maxVisible?: number
+  compact?: boolean
+}) {
+  if (!labels || labels.length === 0) return null
+  const shown = maxVisible && maxVisible > 0 ? labels.slice(0, maxVisible) : labels
+  const overflow = labels.length - shown.length
+
+  const maxRowUnits = compact ? 34 : 30
+  const rows: Array<Array<{ key: string; name: string; color?: string; isOverflow?: boolean }>> = []
+  let currentRow: Array<{ key: string; name: string; color?: string; isOverflow?: boolean }> = []
+  let currentUnits = 0
+
+  const entries: Array<{ key: string; name: string; color?: string; isOverflow?: boolean }> = shown.map(
+    (l, i) => ({ key: `${l.name}-${i}`, name: l.name, color: l.color })
+  )
+  if (overflow > 0) {
+    entries.push({ key: "__overflow", name: `+${overflow}`, isOverflow: true })
+  }
+
+  for (const entry of entries) {
+    const units = estimateLabelUnits(entry.name)
+    if (currentRow.length > 0 && currentUnits + units > maxRowUnits) {
+      rows.push(currentRow)
+      currentRow = [entry]
+      currentUnits = units
+    } else {
+      currentRow.push(entry)
+      currentUnits += units
+    }
+  }
+  if (currentRow.length > 0) rows.push(currentRow)
+
+  const fontSize = compact ? 10 : 11
+  const padH = compact ? 7 : 9
+  const padV = compact ? 2 : 3
+
+  return (
+    <VStack alignment="leading" spacing={6}>
+      {rows.map((row, rowIdx) => (
+        <HStack key={`lbl-row-${rowIdx}`} alignment="center" spacing={6}>
+          {row.map((entry) => {
+            if (entry.isOverflow) {
+              return (
+                <ZStack
+                  key={entry.key}
+                  alignment="center"
+                  background={<Capsule fill={SOFT_BG.gray} />}
+                  fixedSize
+                >
+                  <Text
+                    font={fontSize}
+                    fontWeight="semibold"
+                    foregroundStyle={COLOR_SECONDARY_LABEL}
+                    lineLimit={1}
+                    padding={{ horizontal: padH, vertical: padV }}
+                  >
+                    {entry.name}
+                  </Text>
+                </ZStack>
+              )
+            }
+            const pal = githubLabelPalette(entry.color)
+            return (
+              <ZStack
+                key={entry.key}
+                alignment="center"
+                background={<Capsule fill={pal.bg} />}
+                overlay={
+                  <Capsule
+                    stroke={{ shapeStyle: pal.border, strokeStyle: { lineWidth: 0.9 } }}
+                  />
+                }
+                fixedSize
+              >
+                <Text
+                  font={fontSize}
+                  fontWeight="semibold"
+                  foregroundStyle={pal.fg as any}
+                  lineLimit={1}
+                  padding={{ horizontal: padH, vertical: padV }}
+                >
+                  {entry.name}
+                </Text>
+              </ZStack>
+            )
+          })}
+        </HStack>
+      ))}
+    </VStack>
   )
 }
