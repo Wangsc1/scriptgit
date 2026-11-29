@@ -61,15 +61,23 @@ import {
   subscribeCacheReset,
   subscribePreload,
 } from "../services/preloader"
+import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
 import { FormRow } from "../components/FormRow"
+import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { GitHubSearchPage } from "./GitHubSearchPage"
 import { relativeTime } from "../utils/format"
+import {
+  ACTIVE_BORDER,
+  CARD_BORDER,
+  SOFT_BG,
+  formatCompactCount,
+} from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -81,23 +89,6 @@ import {
 } from "../constants/colors"
 
 type RepoFilter = "all" | "starred" | "pinned" | "private"
-
-const SOFT_BG = {
-  blue: { light: "rgba(0, 122, 255, 0.11)", dark: "rgba(10, 132, 255, 0.20)" },
-  gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
-  orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
-  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
-  purple: { light: "rgba(175, 82, 222, 0.12)", dark: "rgba(191, 90, 242, 0.22)" },
-  red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
-  tile: { light: "rgba(118, 118, 128, 0.08)", dark: "rgba(118, 118, 128, 0.18)" },
-} as const
-
-const ACTIVE_BORDER = {
-  blue: { light: "rgba(0, 122, 255, 0.55)", dark: "rgba(10, 132, 255, 0.65)" },
-  orange: { light: "rgba(255, 149, 0, 0.55)", dark: "rgba(255, 159, 10, 0.65)" },
-  green: { light: "rgba(52, 199, 89, 0.55)", dark: "rgba(48, 209, 88, 0.65)" },
-  purple: { light: "rgba(175, 82, 222, 0.55)", dark: "rgba(191, 90, 242, 0.65)" },
-} as const
 
 function sameFullName(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase()
@@ -205,29 +196,27 @@ function OverviewCard({
             <ZStack
               alignment="center"
               frame={{ maxWidth: Infinity }}
-              background={<RoundedRectangle cornerRadius={12} fill={bg} />}
+              background={<RoundedRectangle cornerRadius={14} fill={bg} />}
               overlay={
-                selected ? (
-                  <RoundedRectangle
-                    cornerRadius={12}
-                    stroke={{
-                      shapeStyle: item.activeBorder,
-                      strokeStyle: { lineWidth: 1.5 },
-                    }}
-                  />
-                ) : undefined
+                <RoundedRectangle
+                  cornerRadius={14}
+                  stroke={{
+                    shapeStyle: selected ? item.activeBorder : CARD_BORDER.subtle,
+                    strokeStyle: { lineWidth: selected ? 1.5 : 0.6 },
+                  }}
+                />
               }
             >
-              <VStack alignment="center" spacing={4} padding={{ vertical: 10, horizontal: 4 }} frame={{ maxWidth: Infinity }}>
+              <VStack alignment="center" spacing={4} padding={{ vertical: 11, horizontal: 4 }} frame={{ maxWidth: Infinity }}>
                 <HStack alignment="center" spacing={4}>
-                  <Image systemName={item.icon} font={11} foregroundStyle={iconColor} />
-                  <Text font={18} fontWeight="semibold" foregroundStyle={fg} lineLimit={1}>
+                  <Image systemName={item.icon} font={11} fontWeight="semibold" foregroundStyle={iconColor} />
+                  <Text font={19} fontWeight="bold" foregroundStyle={fg} lineLimit={1}>
                     {String(item.value)}
                   </Text>
                 </HStack>
                 <Text
                   font={11}
-                  fontWeight={selected ? "semibold" : "regular"}
+                  fontWeight={selected ? "semibold" : "medium"}
                   foregroundStyle={selected ? item.accent : COLOR_SECONDARY_LABEL}
                   lineLimit={1}
                 >
@@ -255,10 +244,11 @@ function RepoRow({
   currentLogin: string
   forceFullName?: boolean
 }) {
-  const showOwner =
-    forceFullName ||
-    (Boolean(repo.ownerLogin) &&
-      (!currentLogin || repo.ownerLogin!.toLowerCase() !== currentLogin.toLowerCase()))
+  const isOtherOwner = Boolean(
+    repo.ownerLogin &&
+      (!currentLogin || repo.ownerLogin.toLowerCase() !== currentLogin.toLowerCase())
+  )
+  const showOwner = forceFullName || isOtherOwner
   const updated = safeRelativeUpdated(repo.pushedAt || repo.updatedAt)
   const badgeIcon = repo.archived
     ? "archivebox.fill"
@@ -282,26 +272,24 @@ function RepoRow({
         ? SOFT_BG.orange
         : SOFT_BG.blue
 
-  const metaParts: string[] = []
-  if (repo.language) metaParts.push(repo.language)
-  if (repo.stargazersCount > 0) metaParts.push(`★ ${repo.stargazersCount}`)
-  metaParts.push(repo.private ? "私有" : "公开")
-  if (updated) metaParts.push(updated)
-
   return (
-    <HStack alignment="center" spacing={12} padding={{ vertical: 4 }}>
-      <ZStack
-        alignment="center"
-        frame={{ width: 36, height: 36 }}
-        background={<RoundedRectangle cornerRadius={9} fill={badgeBg} />}
-        fixedSize
-      >
-        <Image systemName={badgeIcon} font={15} fontWeight="semibold" foregroundStyle={badgeColor as any} />
-      </ZStack>
+    <HStack alignment="center" spacing={12} padding={{ vertical: 5 }}>
+      {isOtherOwner && repo.ownerAvatarUrl ? (
+        <AvatarView url={repo.ownerAvatarUrl} size={36} />
+      ) : (
+        <ZStack
+          alignment="center"
+          frame={{ width: 36, height: 36 }}
+          background={<RoundedRectangle cornerRadius={10} fill={badgeBg} />}
+          fixedSize
+        >
+          <Image systemName={badgeIcon} font={15} fontWeight="semibold" foregroundStyle={badgeColor as any} />
+        </ZStack>
+      )}
 
-      <VStack alignment="leading" spacing={3}>
+      <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
         <HStack alignment="center" spacing={5}>
-          <Text font={16} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+          <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
             {showOwner ? repo.fullName : repo.name}
           </Text>
           {pinned ? (
@@ -310,24 +298,43 @@ function RepoRow({
           {starred && !forceFullName ? (
             <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
           ) : null}
+          <Spacer minLength={4} />
+          {repo.archived ? (
+            <RepoPill text="已归档" fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
+          ) : repo.fork ? (
+            <RepoPill text="Fork" iconNode={<ForkIcon size={10} />} fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
+          ) : repo.private ? (
+            <RepoPill text="私有" fgColor={COLOR_PURPLE} bgColor={SOFT_BG.purple} />
+          ) : null}
         </HStack>
+
         {repo.description ? (
-          <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+          <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
             {repo.description}
           </Text>
         ) : null}
-        <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-          {metaParts.join(" · ")}
-        </Text>
+
+        <HStack alignment="center" spacing={10}>
+          {repo.language ? <LanguageDot language={repo.language} fontSize={11} dotSize={7} /> : null}
+          {repo.stargazersCount > 0 ? (
+            <HStack alignment="center" spacing={3} fixedSize>
+              <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
+              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                {formatCompactCount(repo.stargazersCount)}
+              </Text>
+            </HStack>
+          ) : null}
+          {!repo.private && !repo.language && repo.stargazersCount <= 0 ? (
+            <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL} lineLimit={1}>公开</Text>
+          ) : null}
+          <Spacer minLength={4} />
+          {updated ? (
+            <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL} lineLimit={1}>
+              {updated}
+            </Text>
+          ) : null}
+        </HStack>
       </VStack>
-
-      <Spacer minLength={4} />
-
-      {repo.archived ? (
-        <RepoPill text="已归档" fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
-      ) : repo.fork ? (
-        <RepoPill text="Fork" iconNode={<ForkIcon size={11} />} fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
-      ) : null}
     </HStack>
   )
 }

@@ -35,15 +35,18 @@ import {
   type GitHubProfile,
 } from "../api/githubApi"
 import { AvatarView } from "../components/AvatarView"
+import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { relativeTime } from "../utils/format"
+import { formatCompactCount } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_LABEL,
   COLOR_ORANGE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
+  COLOR_TERTIARY_LABEL,
 } from "../constants/colors"
 
 type RepoDestinationBuilder = (repo: GitHubRepo) => any
@@ -230,17 +233,19 @@ function MemberProfilePage({
                 ) : null}
                 <HStack alignment="center" spacing={10}>
                   {repo.language ? (
-                    <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>{repo.language}</Text>
+                    <LanguageDot language={repo.language} fontSize={11} dotSize={7} />
                   ) : null}
-                  <HStack alignment="center" spacing={3}>
-                    <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
-                    <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                      {String(repo.stargazersCount || 0)}
-                    </Text>
-                  </HStack>
+                  {repo.stargazersCount > 0 ? (
+                    <HStack alignment="center" spacing={3} fixedSize>
+                      <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
+                      <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                        {formatCompactCount(repo.stargazersCount)}
+                      </Text>
+                    </HStack>
+                  ) : null}
                   <Spacer />
                   {repo.updatedAt ? (
-                    <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                    <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL}>
                       {relativeTime(repo.updatedAt)}
                     </Text>
                   ) : null}

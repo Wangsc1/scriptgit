@@ -65,6 +65,7 @@ import { ReleasesPage } from "./ReleasesPage"
 import { ActionsPage } from "./ActionsPage"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { relativeTime } from "../utils/format"
+import { SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -103,27 +104,27 @@ function reasonText(reason: string, type: string): string {
 function subjectVisual(
   type: string,
   state?: NotificationActivity["state"]
-): { icon: string; color: any } {
+): { icon: string; color: any; bg: { light: string; dark: string } } {
   switch (type) {
     case "Issue":
-      if (state === "closed") return { icon: "checkmark.circle", color: COLOR_PURPLE }
-      if (state === "closed_not_planned") return { icon: "slash.circle", color: COLOR_SECONDARY_LABEL }
-      return { icon: "smallcircle.filled.circle", color: COLOR_GREEN }
+      if (state === "closed") return { icon: "checkmark.circle", color: COLOR_PURPLE, bg: SOFT_BG.purple }
+      if (state === "closed_not_planned") return { icon: "slash.circle", color: COLOR_SECONDARY_LABEL, bg: SOFT_BG.gray }
+      return { icon: "smallcircle.filled.circle", color: COLOR_GREEN, bg: SOFT_BG.green }
     case "PullRequest":
-      if (state === "merged") return { icon: "arrow.triangle.merge", color: COLOR_PURPLE }
-      if (state === "closed") return { icon: "xmark.circle", color: COLOR_RED }
-      if (state === "open") return { icon: "arrow.triangle.merge", color: COLOR_GREEN }
-      return { icon: "arrow.triangle.merge", color: COLOR_PURPLE }
+      if (state === "merged") return { icon: "arrow.triangle.merge", color: COLOR_PURPLE, bg: SOFT_BG.purple }
+      if (state === "closed") return { icon: "xmark.circle", color: COLOR_RED, bg: SOFT_BG.red }
+      if (state === "open") return { icon: "arrow.triangle.merge", color: COLOR_GREEN, bg: SOFT_BG.green }
+      return { icon: "arrow.triangle.merge", color: COLOR_PURPLE, bg: SOFT_BG.purple }
     case "Release":
-      return { icon: "tag.fill", color: COLOR_ACCENT }
+      return { icon: "tag.fill", color: COLOR_ACCENT, bg: SOFT_BG.blue }
     case "Commit":
-      return { icon: "clock.arrow.circlepath", color: COLOR_SECONDARY_LABEL }
+      return { icon: "clock.arrow.circlepath", color: COLOR_SECONDARY_LABEL, bg: SOFT_BG.gray }
     case "CheckSuite":
-      return { icon: "play.circle.fill", color: COLOR_ORANGE }
+      return { icon: "play.circle.fill", color: COLOR_ORANGE, bg: SOFT_BG.orange }
     case "Discussion":
-      return { icon: "bubble.left.and.bubble.right", color: COLOR_ACCENT }
+      return { icon: "bubble.left.and.bubble.right", color: COLOR_ACCENT, bg: SOFT_BG.blue }
     default:
-      return { icon: "bell.fill", color: COLOR_SECONDARY_LABEL }
+      return { icon: "bell.fill", color: COLOR_SECONDARY_LABEL, bg: SOFT_BG.gray }
   }
 }
 
@@ -498,9 +499,21 @@ export function NotificationsPage() {
               <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载消息…</Text>
             </HStack>
           ) : visibleItems.length === 0 ? (
-            <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
-              {filter === "unread" ? "全部消息已读" : "暂无消息通知"}
-            </Text>
+            <VStack alignment="center" spacing={8} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: Infinity }}>
+              <ZStack
+                alignment="center"
+                frame={{ width: 46, height: 46 }}
+                background={<RoundedRectangle cornerRadius={13} fill={SOFT_BG.green} />}
+              >
+                <Image systemName="checkmark.circle.fill" font={21} foregroundStyle={COLOR_GREEN} />
+              </ZStack>
+              <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                {filter === "unread" ? "全部消息已读" : "暂无消息通知"}
+              </Text>
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                下拉可重新同步 GitHub 收件箱
+              </Text>
+            </VStack>
           ) : (
             visibleItems.map((n) => {
               const activity = activities[n.id]
@@ -539,11 +552,18 @@ export function NotificationsPage() {
                       />
                     }
                   >
-                    <HStack alignment="top" spacing={11} padding={{ vertical: 4 }}>
-                      <VStack alignment="center" spacing={6} padding={{ top: 2 }} frame={{ width: 22 }}>
-                        <Image systemName={vis.icon} font={16} foregroundStyle={vis.color} />
+                    <HStack alignment="top" spacing={11} padding={{ vertical: 5 }}>
+                      <VStack alignment="center" spacing={6} padding={{ top: 1 }} frame={{ width: 30 }}>
+                        <ZStack
+                          alignment="center"
+                          frame={{ width: 30, height: 30 }}
+                          background={<RoundedRectangle cornerRadius={8} fill={vis.bg} />}
+                          fixedSize
+                        >
+                          <Image systemName={vis.icon} font={14} fontWeight="semibold" foregroundStyle={vis.color} />
+                        </ZStack>
                         {n.unread ? (
-                          <Circle fill={COLOR_ACCENT} frame={{ width: 8, height: 8 }} />
+                          <Circle fill={COLOR_ACCENT} frame={{ width: 7, height: 7 }} />
                         ) : null}
                       </VStack>
 

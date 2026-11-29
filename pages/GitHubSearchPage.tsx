@@ -43,10 +43,12 @@ import {
   upsertBookmarkedRepo,
 } from "../services/remoteStore"
 import { AvatarView } from "../components/AvatarView"
+import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { relativeTime } from "../utils/format"
+import { SOFT_BG, formatCompactCount } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -55,20 +57,10 @@ import {
   COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
+  COLOR_TERTIARY_LABEL,
 } from "../constants/colors"
 
-const BADGE_BG = {
-  blue: { light: "rgba(0, 122, 255, 0.12)", dark: "rgba(10, 132, 255, 0.22)" },
-  purple: { light: "rgba(175, 82, 222, 0.12)", dark: "rgba(191, 90, 242, 0.22)" },
-  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
-  gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
-} as const
-
-function formatCompactCount(n: number): string {
-  if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M`
-  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`
-  return String(n)
-}
+const BADGE_BG = SOFT_BG
 
 function parseDirectRepoInput(raw: string): string | null {
   const cleaned = raw
@@ -80,15 +72,12 @@ function parseDirectRepoInput(raw: string): string | null {
 }
 
 function SearchRepoRow({ repo }: { repo: GitHubRepo }) {
-  const metaParts: string[] = []
-  if (repo.language) metaParts.push(repo.language)
-  if (repo.stargazersCount > 0) metaParts.push(`★ ${formatCompactCount(repo.stargazersCount)}`)
-  if (repo.pushedAt || repo.updatedAt) metaParts.push(relativeTime(repo.pushedAt || repo.updatedAt))
+  const updated = repo.pushedAt || repo.updatedAt ? relativeTime(repo.pushedAt || repo.updatedAt) : ""
 
   return (
-    <HStack alignment="top" spacing={11} padding={{ vertical: 4 }}>
-      <AvatarView url={repo.ownerAvatarUrl} size={30} />
-      <VStack alignment="leading" spacing={3} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+    <HStack alignment="top" spacing={11} padding={{ vertical: 5 }}>
+      <AvatarView url={repo.ownerAvatarUrl} size={34} />
+      <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
         <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
           {repo.fullName}
         </Text>
@@ -97,11 +86,23 @@ function SearchRepoRow({ repo }: { repo: GitHubRepo }) {
             {repo.description}
           </Text>
         ) : null}
-        {metaParts.length > 0 ? (
-          <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-            {metaParts.join(" · ")}
-          </Text>
-        ) : null}
+        <HStack alignment="center" spacing={10}>
+          {repo.language ? <LanguageDot language={repo.language} fontSize={11} dotSize={7} /> : null}
+          {repo.stargazersCount > 0 ? (
+            <HStack alignment="center" spacing={3} fixedSize>
+              <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
+              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                {formatCompactCount(repo.stargazersCount)}
+              </Text>
+            </HStack>
+          ) : null}
+          <Spacer minLength={4} />
+          {updated ? (
+            <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL} lineLimit={1}>
+              {updated}
+            </Text>
+          ) : null}
+        </HStack>
       </VStack>
     </HStack>
   )

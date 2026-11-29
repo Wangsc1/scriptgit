@@ -6,10 +6,12 @@
 
 import {
   Button,
+  Capsule,
   HStack,
   Image,
   List,
   Navigation,
+  RoundedRectangle,
   Script,
   Section,
   Spacer,
@@ -17,6 +19,7 @@ import {
   Toolbar,
   ToolbarItem,
   VStack,
+  ZStack,
   useEffect,
   useRef,
   useState,
@@ -37,6 +40,7 @@ import {
 import { clearRemoteCaches } from "../services/remoteStore"
 import { resetPreloadState, startAppPreload } from "../services/preloader"
 import type { VerifiedGithubUser } from "../types/git"
+import { SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -203,6 +207,15 @@ export function SettingsPage() {
           ? COLOR_ORANGE
           : COLOR_SECONDARY_LABEL
 
+  const statusBg =
+    tokenCheck?.status === "valid"
+      ? SOFT_BG.green
+      : tokenCheck?.status === "invalid"
+        ? SOFT_BG.red
+        : tokenCheck?.status === "error"
+          ? SOFT_BG.orange
+          : SOFT_BG.gray
+
   return (
     <List
       navigationTitle="设置"
@@ -251,25 +264,56 @@ export function SettingsPage() {
         }
       >
         {githubUser ? (
-          <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
-            <AvatarView url={githubUser.avatarUrl} size={34} />
-            <VStack alignment="leading" spacing={2}>
-              <Text font={16} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+          <HStack alignment="center" spacing={12} padding={{ vertical: 6 }}>
+            <AvatarView url={githubUser.avatarUrl} size={46} />
+            <VStack alignment="leading" spacing={4}>
+              <Text font={17} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
                 @{githubUser.login}
               </Text>
-              <Text font="caption" foregroundStyle={statusColor}>
-                Token 状态：{statusText}
-                {tokenCheck?.message ? `（${tokenCheck.message}）` : ""}
-              </Text>
+              <HStack alignment="center" spacing={6}>
+                <ZStack alignment="center" background={<Capsule fill={statusBg} />} fixedSize>
+                  <Text
+                    font={11}
+                    fontWeight="semibold"
+                    foregroundStyle={statusColor as any}
+                    padding={{ horizontal: 8, vertical: 2 }}
+                    lineLimit={1}
+                  >
+                    {statusText}
+                  </Text>
+                </ZStack>
+                {tokenCheck?.message ? (
+                  <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                    {tokenCheck.message}
+                  </Text>
+                ) : null}
+              </HStack>
             </VStack>
             <Spacer />
             <Button title="重验" action={() => void runTokenCheck()} disabled={verifying || tokenCheck?.status === "checking"} />
           </HStack>
         ) : (
-          <HStack>
+          <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+            <ZStack
+              alignment="center"
+              frame={{ width: 30, height: 30 }}
+              background={<RoundedRectangle cornerRadius={8} fill={statusBg} />}
+              fixedSize
+            >
+              <Image systemName="key.fill" font={14} foregroundStyle={statusColor as any} />
+            </ZStack>
             <Text foregroundStyle={COLOR_LABEL}>Token 状态</Text>
             <Spacer />
-            <Text foregroundStyle={statusColor}>{statusText}</Text>
+            <ZStack alignment="center" background={<Capsule fill={statusBg} />} fixedSize>
+              <Text
+                font={11}
+                fontWeight="semibold"
+                foregroundStyle={statusColor as any}
+                padding={{ horizontal: 8, vertical: 2 }}
+              >
+                {statusText}
+              </Text>
+            </ZStack>
           </HStack>
         )}
 
@@ -308,15 +352,40 @@ export function SettingsPage() {
       </Section>
 
       <Section header={<Text>关于 scriptgit</Text>}>
-        <HStack>
+        <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+          <ZStack
+            alignment="center"
+            frame={{ width: 28, height: 28 }}
+            background={<RoundedRectangle cornerRadius={7} fill={SOFT_BG.blue} />}
+            fixedSize
+          >
+            <Image systemName="tag.fill" font={13} foregroundStyle={COLOR_ACCENT} />
+          </ZStack>
           <Text foregroundStyle={COLOR_LABEL}>当前版本</Text>
           <Spacer />
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>v{scriptVersion}</Text>
+          <ZStack alignment="center" background={<Capsule fill={SOFT_BG.gray} />} fixedSize>
+            <Text
+              font={12}
+              fontWeight="medium"
+              foregroundStyle={COLOR_SECONDARY_LABEL}
+              padding={{ horizontal: 8, vertical: 2 }}
+            >
+              v{scriptVersion}
+            </Text>
+          </ZStack>
         </HStack>
-        <HStack>
+        <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+          <ZStack
+            alignment="center"
+            frame={{ width: 28, height: 28 }}
+            background={<RoundedRectangle cornerRadius={7} fill={SOFT_BG.green} />}
+            fixedSize
+          >
+            <Image systemName="icloud.fill" font={13} foregroundStyle={COLOR_GREEN} />
+          </ZStack>
           <Text foregroundStyle={COLOR_LABEL}>工作模式</Text>
           <Spacer />
-          <Text foregroundStyle={COLOR_ACCENT}>纯远端 GitHub 客户端</Text>
+          <Text font={14} fontWeight="medium" foregroundStyle={COLOR_ACCENT}>纯远端 GitHub 客户端</Text>
         </HStack>
       </Section>
     </List>

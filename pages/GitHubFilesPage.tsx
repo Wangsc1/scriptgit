@@ -38,6 +38,7 @@ import {
 import type { RemoteTextFile } from "../services/githubFileSession"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ImageViewer } from "../components/ImageViewer"
+import { FileTypeIcon } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFileEditor } from "./GitHubFileEditor"
@@ -432,8 +433,8 @@ export function GitHubFilesPage({
                     />
                   }
                 >
-                  <HStack alignment="center" spacing={10} padding={{ vertical: 3 }}>
-                    <Image systemName="folder.fill" font={16} foregroundStyle={COLOR_ACCENT} />
+                  <HStack alignment="center" spacing={11} padding={{ vertical: 3 }}>
+                    <FileTypeIcon name={entry.name} isDir={true} />
                     <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
                       {entry.name}
                     </Text>
@@ -481,16 +482,12 @@ export function GitHubFilesPage({
               >
                 <HStack
                   alignment="center"
-                  spacing={10}
-                  padding={{ vertical: 2 }}
+                  spacing={11}
+                  padding={{ vertical: 3 }}
                   frame={{ maxWidth: Infinity, alignment: "leading" }}
                   contentShape={{ kind: "interaction", shape: "rect" }}
                 >
-                  <Image
-                    systemName={isImage ? "photo" : "doc.text"}
-                    font={15}
-                    foregroundStyle={COLOR_SECONDARY_LABEL}
-                  />
+                  <FileTypeIcon name={entry.name} isDir={false} />
                   <VStack alignment="leading" spacing={2}>
                     <Text font={15} foregroundStyle={COLOR_LABEL} lineLimit={1}>
                       {entry.name}

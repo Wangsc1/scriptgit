@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.20')
+    assert.equal(pkg.version, '2.21')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -781,6 +781,17 @@ async function main() {
       assert.equal(hm.tree.type, 'List')
       hm.unmount()
     }
+
+    // (j) 统一主题色板、语言色点与文件类型图标校验
+    const theme = load('constants/theme.ts')
+    assert.equal(theme.languageColor('TypeScript'), '#3178c6')
+    assert.equal(theme.languageColor('Swift'), '#f05138')
+    assert.equal(theme.formatCompactCount(1864), '1.9k')
+    const badgeMod = load('components/LanguageBadge.tsx')
+    const dotTree = JSON.stringify(expand(badgeMod.LanguageDot({ language: 'TypeScript' })))
+    assert.ok(dotTree.includes('#3178c6') && dotTree.includes('TypeScript'))
+    const fileIconTree = JSON.stringify(expand(badgeMod.FileTypeIcon({ name: 'index.tsx', isDir: false })))
+    assert.ok(fileIconTree.includes('chevron.left.forwardslash.chevron.right'))
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

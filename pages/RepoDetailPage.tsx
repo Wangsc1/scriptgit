@@ -56,6 +56,7 @@ import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
 import { GitHubMarkdown } from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
+import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFilesPage } from "./GitHubFilesPage"
@@ -65,6 +66,7 @@ import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
 import { RepoContributorsPage, RepoLicensePage, RepoWatchersPage } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
+import { CARD_BORDER, SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -73,19 +75,13 @@ import {
   COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
+  COLOR_TERTIARY_LABEL,
 } from "../constants/colors"
 
 const BADGE_BG = {
-  blue: { light: "rgba(0, 122, 255, 0.12)", dark: "rgba(10, 132, 255, 0.22)" },
-  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
-  purple: { light: "rgba(175, 82, 222, 0.12)", dark: "rgba(191, 90, 242, 0.22)" },
-  orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
-  amber: { light: "rgba(181, 129, 0, 0.13)", dark: "rgba(255, 214, 10, 0.20)" },
-  red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
-  gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
-  pillIdle: { light: "rgba(118, 118, 128, 0.10)", dark: "rgba(118, 118, 128, 0.22)" },
-  pillBorderIdle: { light: "rgba(60, 60, 67, 0.16)", dark: "rgba(235, 235, 245, 0.18)" },
-  pillBorderStar: { light: "rgba(255, 149, 0, 0.48)", dark: "rgba(255, 159, 10, 0.58)" },
+  ...SOFT_BG,
+  pillBorderIdle: CARD_BORDER.pillIdle,
+  pillBorderStar: CARD_BORDER.pillStar,
 } as const
 
 function actionRunBrief(run: ActionRun): { icon: string; color: any; label: string } {
@@ -150,24 +146,35 @@ function NavItemRow({
 
 function MetaPill({
   text,
+  icon,
   fgColor,
   bgColor,
 }: {
   text: string
+  icon?: string
   fgColor: string
   bgColor: { light: string; dark: string }
 }) {
   return (
     <ZStack alignment="center" background={<Capsule fill={bgColor} />} fixedSize>
-      <Text
-        font={11}
-        fontWeight="medium"
-        foregroundStyle={fgColor as any}
-        lineLimit={1}
-        padding={{ horizontal: 8, vertical: 3 }}
-      >
-        {text}
-      </Text>
+      {icon ? (
+        <HStack alignment="center" spacing={3} padding={{ horizontal: 8, vertical: 3 }}>
+          <Image systemName={icon} font={10} fontWeight="semibold" foregroundStyle={fgColor as any} />
+          <Text font={11} fontWeight="semibold" foregroundStyle={fgColor as any} lineLimit={1}>
+            {text}
+          </Text>
+        </HStack>
+      ) : (
+        <Text
+          font={11}
+          fontWeight="semibold"
+          foregroundStyle={fgColor as any}
+          lineLimit={1}
+          padding={{ horizontal: 8, vertical: 3 }}
+        >
+          {text}
+        </Text>
+      )}
     </ZStack>
   )
 }
@@ -791,14 +798,14 @@ export function RepoDetailPage({
       ) : null}
 
       <Section>
-        <VStack alignment="leading" spacing={10} padding={{ vertical: 4 }}>
-          <HStack alignment="center" spacing={10}>
-            <AvatarView url={repo?.ownerAvatarUrl} size={32} />
+        <VStack alignment="leading" spacing={11} padding={{ vertical: 5 }}>
+          <HStack alignment="center" spacing={11}>
+            <AvatarView url={repo?.ownerAvatarUrl} size={38} />
             <VStack alignment="leading" spacing={2}>
-              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+              <Text font={12} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
                 {repo?.ownerLogin || fullName.split("/")[0]}
               </Text>
-              <Text font={18} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+              <Text font={20} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
                 {displayTitle}
               </Text>
             </VStack>
@@ -806,6 +813,7 @@ export function RepoDetailPage({
             {repo ? (
               <MetaPill
                 text={repo.private ? "私有" : "公开"}
+                icon={repo.private ? "lock.fill" : "globe"}
                 fgColor={repo.private ? COLOR_PURPLE : COLOR_GREEN}
                 bgColor={repo.private ? BADGE_BG.purple : BADGE_BG.green}
               />
@@ -818,6 +826,7 @@ export function RepoDetailPage({
               action={() => setOpenParentFullName(repo.parent!.fullName)}
             >
               <HStack alignment="center" spacing={4}>
+                <ForkIcon size={11} />
                 <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
                   复刻自
                 </Text>
@@ -834,29 +843,34 @@ export function RepoDetailPage({
             </Text>
           ) : null}
 
-          <HStack alignment="center" spacing={10} padding={{ top: 2 }}>
-            <Button buttonStyle="plain" action={() => void handleToggleStar()}>
+          <HStack alignment="center" spacing={10} padding={{ top: 2 }} frame={{ maxWidth: Infinity }}>
+            <Button
+              buttonStyle="plain"
+              frame={{ maxWidth: Infinity }}
+              action={() => void handleToggleStar()}
+            >
               <HStack
                 alignment="center"
                 spacing={6}
-                padding={{ horizontal: 12, vertical: 7 }}
+                padding={{ horizontal: 12, vertical: 9 }}
+                frame={{ maxWidth: Infinity }}
                 background={
                   <RoundedRectangle
-                    cornerRadius={10}
+                    cornerRadius={11}
                     fill={starred ? BADGE_BG.orange : BADGE_BG.pillIdle}
                   />
                 }
                 overlay={
                   <RoundedRectangle
-                    cornerRadius={10}
+                    cornerRadius={11}
                     stroke={{
                       shapeStyle: starred ? BADGE_BG.pillBorderStar : BADGE_BG.pillBorderIdle,
                       strokeStyle: { lineWidth: 1 },
                     }}
                   />
                 }
-                fixedSize
               >
+                <Spacer minLength={0} />
                 <Image
                   systemName={starred ? "star.fill" : "star"}
                   font={13}
@@ -871,45 +885,50 @@ export function RepoDetailPage({
                 >
                   {`${starred ? "已星标" : "Star"} · ${repo?.stargazersCount ?? 0}`}
                 </Text>
+                <Spacer minLength={0} />
               </HStack>
             </Button>
 
-            <Button buttonStyle="plain" action={() => void handleForkRepo()}>
+            <Button
+              buttonStyle="plain"
+              frame={{ maxWidth: Infinity }}
+              action={() => void handleForkRepo()}
+            >
               <HStack
                 alignment="center"
                 spacing={6}
-                padding={{ horizontal: 12, vertical: 7 }}
-                background={<RoundedRectangle cornerRadius={10} fill={BADGE_BG.pillIdle} />}
+                padding={{ horizontal: 12, vertical: 9 }}
+                frame={{ maxWidth: Infinity }}
+                background={<RoundedRectangle cornerRadius={11} fill={BADGE_BG.pillIdle} />}
                 overlay={
                   <RoundedRectangle
-                    cornerRadius={10}
+                    cornerRadius={11}
                     stroke={{
                       shapeStyle: BADGE_BG.pillBorderIdle,
                       strokeStyle: { lineWidth: 1 },
                     }}
                   />
                 }
-                fixedSize
               >
+                <Spacer minLength={0} />
                 <ForkIcon size={13} lightColor="#1c1c1e" darkColor="#f2f2f7" />
                 <Text font={13} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
                   {`Fork · ${repo?.forksCount ?? 0}`}
                 </Text>
+                <Spacer minLength={0} />
               </HStack>
             </Button>
           </HStack>
 
           <HStack alignment="center" spacing={10}>
             {repo?.language ? (
-              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {repo.language}
-              </Text>
+              <LanguageDot language={repo.language} fontSize={12} dotSize={8} />
             ) : null}
             <Spacer />
             {refreshing ? (
-              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>刷新中…</Text>
+              <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL}>刷新中…</Text>
             ) : repo?.pushedAt || repo?.updatedAt ? (
-              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>
+              <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL}>
                 更新于 {relativeTime(repo.pushedAt || repo.updatedAt)}
               </Text>
             ) : null}

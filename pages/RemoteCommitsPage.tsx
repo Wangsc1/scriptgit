@@ -13,11 +13,13 @@ import {
   NavigationLink,
   Picker,
   ProgressView,
+  RoundedRectangle,
   Section,
   Spacer,
   Text,
   TextField,
   VStack,
+  ZStack,
   useEffect,
   useMemo,
   useRef,
@@ -37,6 +39,7 @@ import { AvatarView } from "../components/AvatarView"
 import { CommitDetailPage } from "./CommitDetailPage"
 import { commitBody, commitTitle, relativeTime, shortOid } from "../utils/format"
 import { resolvedGitAuthorAvatarUrl } from "../utils/github"
+import { SOFT_BG } from "../constants/theme"
 import {
   COLOR_GREEN,
   COLOR_LABEL,
@@ -260,14 +263,30 @@ export function RemoteCommitsPage({
                       {body}
                     </Text>
                   ) : null}
-                  <HStack alignment="center" spacing={5}>
+                  <HStack alignment="center" spacing={6}>
                     <AvatarView
                       url={resolvedGitAuthorAvatarUrl(item.authorEmail, item.authorAvatarUrl)}
-                      size={15}
+                      size={17}
                     />
-                    <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                      {item.authorLogin || item.authorName} · {item.date ? relativeTime(item.date) : ""} · {shortOid(item.sha)}
+                    <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                      {item.authorLogin || item.authorName}
+                      {item.date ? ` · ${relativeTime(item.date)}` : ""}
                     </Text>
+                    <Spacer minLength={4} />
+                    <ZStack
+                      alignment="center"
+                      background={<RoundedRectangle cornerRadius={5} fill={SOFT_BG.codeChip} />}
+                      fixedSize
+                    >
+                      <Text
+                        font={{ name: "Menlo", size: 11 }}
+                        foregroundStyle={COLOR_SECONDARY_LABEL}
+                        padding={{ horizontal: 6, vertical: 2 }}
+                        lineLimit={1}
+                      >
+                        {shortOid(item.sha)}
+                      </Text>
+                    </ZStack>
                   </HStack>
                 </VStack>
               </NavigationLink>
