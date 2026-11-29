@@ -56,6 +56,12 @@ import {
   writeCachedRepos,
   writeCachedStarredRepos,
 } from "../services/remoteStore"
+import {
+  isPreloadFresh,
+  isPreloadInFlight,
+  markChannelSynced,
+  subscribePreload,
+} from "../services/preloader"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
@@ -359,10 +365,22 @@ export function RepoListPage() {
 
   useEffect(() => {
     aliveRef.current = true
-    void refreshRepos(myRepos.length > 0 || starredRepos.length > 0)
+    const unsub = subscribePreload("repos", () => {
+      if (!aliveRef.current) return
+      setMyRepos(readCachedRepos().repos)
+      setStarredRepos(readCachedStarredRepos())
+      setBookmarked(readBookmarkedRepos())
+      setPinned(readPinnedRepos())
+      setLoading(false)
+      lastRefreshAtRef.current = Date.now()
+    })
+    if (!isPreloadInFlight("repos") && !isPreloadFresh("repos")) {
+      void refreshRepos(myRepos.length > 0 || starredRepos.length > 0)
+    }
     return () => {
       aliveRef.current = false
       loadSeqRef.current++
+      unsub()
     }
   }, [])
 
@@ -407,6 +425,7 @@ export function RepoListPage() {
       }
       setBookmarked(readBookmarkedRepos())
       setPinned(readPinnedRepos())
+      markChannelSynced("repos")
     } catch (e: any) {
       if (!aliveRef.current || seq !== loadSeqRef.current) return
       setError(String(e?.message || e))
@@ -420,6 +439,11 @@ export function RepoListPage() {
     setPinned(readPinnedRepos())
     setBookmarked(readBookmarkedRepos())
     const tokenChanged = hasToken() !== lastTokenPresentRef.current
+    if (!tokenChanged && (isPreloadInFlight("repos") || isPreloadFresh("repos"))) {
+      setMyRepos(readCachedRepos().repos)
+      setStarredRepos(readCachedStarredRepos())
+      return
+    }
     const stale = Date.now() - lastRefreshAtRef.current > 3000
     if (tokenChanged || stale) {
       void refreshRepos(!tokenChanged && (myRepos.length > 0 || starredRepos.length > 0))

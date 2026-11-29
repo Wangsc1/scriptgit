@@ -42,6 +42,7 @@ import {
 } from "../api/githubApi"
 import type { GitHubGist, GitHubGistFile } from "../types/github"
 import { isGistPinned, togglePinnedGist } from "../services/remoteStore"
+import { deleteGistSnapshot, getGistSnapshot, saveGistSnapshot } from "../services/detailCache"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { DiffViewer } from "../components/DiffViewer"
@@ -70,27 +71,6 @@ const BADGE_BG = {
   green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
   purple: { light: "rgba(175, 82, 222, 0.12)", dark: "rgba(191, 90, 242, 0.22)" },
 } as const
-
-interface GistDetailSnapshot {
-  gist: GitHubGist
-  starred: boolean
-}
-
-const gistSnapshotCache = new Map<string, GistDetailSnapshot>()
-
-function getGistSnapshot(gistId: string): GistDetailSnapshot | undefined {
-  return gistSnapshotCache.get(gistId)
-}
-
-function saveGistSnapshot(gistId: string, snap: GistDetailSnapshot): void {
-  if (gistSnapshotCache.has(gistId)) gistSnapshotCache.delete(gistId)
-  gistSnapshotCache.set(gistId, snap)
-  while (gistSnapshotCache.size > 30) {
-    const oldest = gistSnapshotCache.keys().next().value
-    if (oldest === undefined) break
-    gistSnapshotCache.delete(oldest)
-  }
-}
 
 function MetaPill({
   text,
@@ -436,7 +416,11 @@ export function GistDetailPage({
 
   useEffect(() => {
     aliveRef.current = true
-    void loadAll(false)
+    const snap = getGistSnapshot(gistId)
+    const freshSnap = snap && Date.now() - snap.updatedAt < 15_000
+    if (!freshSnap) {
+      void loadAll(Boolean(snap))
+    }
     return () => {
       aliveRef.current = false
       loadSeqRef.current++
@@ -445,6 +429,8 @@ export function GistDetailPage({
 
   function handleAppear() {
     setPinned(isGistPinned(gistId))
+    const snap = getGistSnapshot(gistId)
+    if (snap && Date.now() - snap.updatedAt < 15_000) return
     void loadAll(true)
   }
 
@@ -570,7 +556,7 @@ export function GistDetailPage({
     try {
       await deleteGist(gistId)
       if (!aliveRef.current) return
-      gistSnapshotCache.delete(gistId)
+      deleteGistSnapshot(gistId)
       onDeleted?.(gistId)
       dismiss()
     } catch (e: any) {

@@ -41,10 +41,11 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.12')
+    assert.equal(pkg.version, '2.13')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
+    assert.ok(idxSrc.includes('startAppPreload'), 'index.tsx triggers parallel startup preloader')
   })
 
   // 2. utils/patchDiff.ts: unified diff patch -> FileDiff with word-level inline highlights
@@ -133,7 +134,10 @@ async function main() {
         text: async () => JSON.stringify(data),
         headers: new Map(Object.entries(extraHeaders)),
       })
-      if (url.includes('/user/repos')) return okJson([{ name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: 'https://github.com/Wangsc1/scriptgit.git', html_url: 'https://github.com/Wangsc1/scriptgit', owner: { login: 'Wangsc1', avatar_url: 'https://avatars.githubusercontent.com/u/1' }, private: false, description: 'GitHub client', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', pushed_at: '2026-11-29T01:00:00Z', stargazers_count: 10, forks_count: 2, open_issues_count: 3, language: 'TypeScript', archived: false, fork: false }])
+      if (url.includes('/user/repos')) return okJson([
+        { name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: 'https://github.com/Wangsc1/scriptgit.git', html_url: 'https://github.com/Wangsc1/scriptgit', owner: { login: 'Wangsc1', avatar_url: 'https://avatars.githubusercontent.com/u/1' }, private: false, disabled: false, description: 'GitHub client', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', pushed_at: '2026-11-29T01:00:00Z', stargazers_count: 10, forks_count: 2, open_issues_count: 3, language: 'TypeScript', archived: false, fork: false },
+        { name: 'scripts', full_name: 'Wangsc1/scripts', clone_url: 'https://github.com/Wangsc1/scripts.git', html_url: 'https://github.com/Wangsc1/scripts', owner: { login: 'Wangsc1', avatar_url: '' }, private: false, disabled: true, description: 'DMCA disabled fork', default_branch: 'main', updated_at: '2020-11-09T00:00:00Z', pushed_at: '2020-11-09T00:00:00Z', stargazers_count: 0, forks_count: 0, open_issues_count: 0, language: 'JavaScript', archived: false, fork: true },
+      ])
       if (url.includes('/user/starred?')) return okJson([{ name: 'react', full_name: 'facebook/react', clone_url: 'https://github.com/facebook/react.git', html_url: 'https://github.com/facebook/react', owner: { login: 'facebook', avatar_url: '' }, private: false, description: 'React', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', stargazers_count: 220000, forks_count: 45000, open_issues_count: 100, language: 'JavaScript', archived: false, fork: false }])
       if (url.includes('/user/starred/facebook/react') && (!opts.method || opts.method === 'GET')) return okJson({}, 204)
       if (url.includes('/user/starred/facebook/react') && (opts.method === 'PUT' || opts.method === 'DELETE')) return okJson({}, 204)
@@ -206,6 +210,7 @@ async function main() {
 
     const api = load('api/githubApi.ts')
     const repos = await api.listAllMyRepos()
+    assert.equal(repos.length, 1, 'filters out disabled DMCA repos like Wangsc1/scripts')
     assert.equal(repos[0].language, 'TypeScript')
     assert.equal(repos[0].forksCount, 2)
     const starred = await api.listStarredRepos()
@@ -282,6 +287,23 @@ async function main() {
     await api.markNotificationRead('t1')
     await api.markNotificationDone('t1')
     await api.markAllNotificationsRead()
+
+    // 验证启动预加载器并发预热仓库、Gist、消息及顶部详情快照
+    const dc = load('services/detailCache.ts')
+    const preloader = load('services/preloader.ts', { './detailCache': dc })
+    const rs2 = load('services/remoteStore.ts')
+    const store2 = new Map()
+    global.Storage = { get: (k) => store2.get(k), set: (k, v) => { store2.set(k, v); return true }, remove: (k) => { store2.delete(k); return true } }
+    preloader.resetPreloadState()
+    await preloader.startAppPreload(true)
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(preloader.isPreloadFresh('repos'), true)
+    assert.equal(preloader.isPreloadFresh('gists'), true)
+    assert.equal(preloader.isPreloadFresh('notifications'), true)
+    assert.equal(rs2.readCachedRepos().repos.length, 1)
+    assert.equal(rs2.readCachedGists().length, 1)
+    assert.equal(rs2.readCachedNotifications().length, 2)
+    assert.ok(dc.getRepoSnapshot('Wangsc1/scriptgit'), 'preloader warms top repo detail snapshot')
   })
 
   // 5. Render smoke tests for all primary v2.0 UI pages

@@ -35,6 +35,7 @@ import {
   clearGitHubApiCaches,
 } from "../api/githubApi"
 import { clearRemoteCaches } from "../services/remoteStore"
+import { resetPreloadState, startAppPreload } from "../services/preloader"
 import type { VerifiedGithubUser } from "../types/git"
 import {
   COLOR_ACCENT,
@@ -135,6 +136,8 @@ export function SettingsPage() {
         setGithubUser(next)
         setTokenCheck({ status: "valid" })
         try { saveVerifiedUser(next) } catch { /* 忽略 */ }
+        resetPreloadState()
+        void startAppPreload(true)
         showAlert("验证成功", `已登录 GitHub 账号 @${next.login}`)
       } else if (result.status === "invalid") {
         setGithubUser(null)
@@ -158,6 +161,7 @@ export function SettingsPage() {
       clearToken()
       clearGitHubApiCaches()
       clearRemoteCaches()
+      resetPreloadState()
       setTokenConfigured(false)
       setGithubUser(null)
       setTokenCheck(null)
@@ -171,7 +175,8 @@ export function SettingsPage() {
   function handleClearCaches() {
     clearGitHubApiCaches()
     clearRemoteCaches()
-    showAlert("缓存已清理", "仓库、Gist 与头像缓存已清空，返回首页下拉即可重新拉取。")
+    resetPreloadState()
+    showAlert("缓存已清理", "仓库、Gist、消息与详情缓存已清空，返回首页下拉即可重新拉取。")
   }
 
   const statusText =

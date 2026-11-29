@@ -47,6 +47,12 @@ import {
   writeCachedNotificationActivities,
   writeCachedNotifications,
 } from "../services/remoteStore"
+import {
+  isPreloadFresh,
+  isPreloadInFlight,
+  markChannelSynced,
+  subscribePreload,
+} from "../services/preloader"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
@@ -180,10 +186,20 @@ export function NotificationsPage() {
 
   useEffect(() => {
     aliveRef.current = true
-    void loadPage(1, false, items.length > 0)
+    const unsub = subscribePreload("notifications", () => {
+      if (!aliveRef.current) return
+      setItems(readCachedNotifications())
+      setActivities(readCachedNotificationActivities())
+      setLoading(false)
+      lastRefreshRef.current = Date.now()
+    })
+    if (!isPreloadInFlight("notifications") && !isPreloadFresh("notifications")) {
+      void loadPage(1, false, items.length > 0)
+    }
     return () => {
       aliveRef.current = false
       seqRef.current++
+      unsub()
     }
   }, [])
 
@@ -220,6 +236,7 @@ export function NotificationsPage() {
       setHasMore(res.hasMore)
       if (!append && filter !== "participating") {
         try { writeCachedNotifications(next) } catch { /* 忽略缓存错误 */ }
+        markChannelSynced("notifications")
       }
       void fetchNotificationActivities(next).then((map) => {
         if (!aliveRef.current || seq !== seqRef.current) return
@@ -250,6 +267,11 @@ export function NotificationsPage() {
 
   function handleAppear() {
     const tokenChanged = hasToken() !== lastTokenRef.current
+    if (!tokenChanged && filter !== "participating" && (isPreloadInFlight("notifications") || isPreloadFresh("notifications"))) {
+      setItems(readCachedNotifications())
+      setActivities(readCachedNotificationActivities())
+      return
+    }
     const stale = Date.now() - lastRefreshRef.current > 3000
     if (tokenChanged || stale) {
       void loadPage(1, false, !tokenChanged && items.length > 0)

@@ -45,6 +45,7 @@ import {
 } from "../api/githubApi"
 import type { ActionRun, GitHubBranch } from "../types/github"
 import { isRepoPinned, togglePinnedRepo } from "../services/remoteStore"
+import { deleteRepoSnapshot, getRepoSnapshot, saveRepoSnapshot } from "../services/detailCache"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
@@ -78,33 +79,6 @@ const BADGE_BG = {
   red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
   gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
 } as const
-
-interface RepoDetailMemorySnapshot {
-  repo: GitHubRepo
-  branches: GitHubBranch[]
-  branch: string
-  summary: RepoHomeSummary | null
-  readme: { path: string; content: string } | null
-  readmeLoaded: boolean
-  starred: boolean
-}
-
-const repoDetailSnapshotCache = new Map<string, RepoDetailMemorySnapshot>()
-
-function getRepoSnapshot(fullName: string): RepoDetailMemorySnapshot | undefined {
-  return repoDetailSnapshotCache.get(fullName.toLowerCase())
-}
-
-function saveRepoSnapshot(fullName: string, snap: RepoDetailMemorySnapshot): void {
-  const key = fullName.toLowerCase()
-  if (repoDetailSnapshotCache.has(key)) repoDetailSnapshotCache.delete(key)
-  repoDetailSnapshotCache.set(key, snap)
-  while (repoDetailSnapshotCache.size > 30) {
-    const oldest = repoDetailSnapshotCache.keys().next().value
-    if (oldest === undefined) break
-    repoDetailSnapshotCache.delete(oldest)
-  }
-}
 
 function actionRunBrief(run: ActionRun): { icon: string; color: any; label: string } {
   if (run.status === "in_progress") return { icon: "arrow.triangle.2.circlepath", color: COLOR_ORANGE, label: "进行中" }
@@ -249,7 +223,11 @@ export function RepoDetailPage({
 
   useEffect(() => {
     aliveRef.current = true
-    void loadAll(branchRef.current, false)
+    const snap = getRepoSnapshot(fullName)
+    const freshSnap = snap && Date.now() - snap.updatedAt < 15_000
+    if (!freshSnap) {
+      void loadAll(branchRef.current, Boolean(snap))
+    }
     return () => {
       aliveRef.current = false
       loadSeqRef.current++
@@ -374,6 +352,8 @@ export function RepoDetailPage({
 
   function handleAppear() {
     setPinned(isRepoPinned(fullName))
+    const snap = getRepoSnapshot(fullName)
+    if (snap && Date.now() - snap.updatedAt < 15_000) return
     void loadAll(branchRef.current, true)
   }
 
@@ -460,6 +440,7 @@ export function RepoDetailPage({
     try {
       await deleteRepo(fullName)
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       onRepoDeleted?.(fullName)
       dismiss()
     } catch (e: any) {

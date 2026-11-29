@@ -53,6 +53,12 @@ import {
   writeCachedGists,
   writeCachedStarredGists,
 } from "../services/remoteStore"
+import {
+  isPreloadFresh,
+  isPreloadInFlight,
+  markChannelSynced,
+  subscribePreload,
+} from "../services/preloader"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FormSheet } from "../components/FormSheet"
 import { FormRow } from "../components/FormRow"
@@ -341,10 +347,22 @@ export function GistsPage() {
 
   useEffect(() => {
     aliveRef.current = true
-    void refreshGists(myGists.length > 0 || starredGists.length > 0)
+    const unsub = subscribePreload("gists", () => {
+      if (!aliveRef.current) return
+      setMyGists(readCachedGists())
+      setStarredGists(readCachedStarredGists())
+      setBookmarked(readBookmarkedGists())
+      setPinned(readPinnedGists())
+      setLoading(false)
+      lastRefreshAtRef.current = Date.now()
+    })
+    if (!isPreloadInFlight("gists") && !isPreloadFresh("gists")) {
+      void refreshGists(myGists.length > 0 || starredGists.length > 0)
+    }
     return () => {
       aliveRef.current = false
       reqRef.current++
+      unsub()
     }
   }, [])
 
@@ -385,6 +403,7 @@ export function GistsPage() {
       }
       setBookmarked(readBookmarkedGists())
       setPinned(readPinnedGists())
+      markChannelSynced("gists")
     } catch (e: any) {
       if (aliveRef.current && seq === reqRef.current) setError(String(e?.message || e))
     } finally {
@@ -415,6 +434,11 @@ export function GistsPage() {
     setPinned(readPinnedGists())
     setBookmarked(readBookmarkedGists())
     const tokenChanged = hasToken() !== lastTokenPresentRef.current
+    if (!tokenChanged && (isPreloadInFlight("gists") || isPreloadFresh("gists"))) {
+      setMyGists(readCachedGists())
+      setStarredGists(readCachedStarredGists())
+      return
+    }
     const stale = Date.now() - lastRefreshAtRef.current > 3000
     if (tokenChanged || stale) {
       void refreshGists(!tokenChanged && (myGists.length > 0 || starredGists.length > 0))

@@ -1185,7 +1185,7 @@ export async function searchGitHubUsers(query: string, page = 1): Promise<GitHub
 
 // ===== 纯远端仓库管理、提交、分支、对比、Releases 与 Gists API =====
 
-/** 拉取当前登录账号的全部可访问仓库（按最近更新倒序） */
+/** 拉取当前登录账号的全部可访问仓库（按最近更新倒序；自动过滤 GitHub 已禁用的 disabled 仓库以与网页端一致） */
 export async function listAllMyRepos(): Promise<GitHubRepo[]> {
   const all: GitHubRepo[] = []
   for (let page = 1; page <= MAX_AUTO_PAGINATION_PAGES; page++) {
@@ -1193,13 +1193,13 @@ export async function listAllMyRepos(): Promise<GitHubRepo[]> {
       `/user/repos?sort=updated&direction=desc&affiliation=owner,collaborator,organization_member&per_page=100&page=${page}`
     )
     if (!Array.isArray(data)) throw new Error("仓库列表响应格式无效")
-    all.push(...data.map(mapRepo))
+    all.push(...data.filter((item: any) => !item?.disabled).map(mapRepo))
     if (data.length < 100) break
   }
   return all
 }
 
-/** 拉取当前登录账号点过星标的仓库（按最近点星标倒序） */
+/** 拉取当前登录账号点过星标的仓库（按最近点星标倒序；过滤已禁用仓库） */
 export async function listStarredRepos(maxPages = 10): Promise<GitHubRepo[]> {
   const all: GitHubRepo[] = []
   const limit = Math.min(maxPages, MAX_AUTO_PAGINATION_PAGES)
@@ -1208,7 +1208,7 @@ export async function listStarredRepos(maxPages = 10): Promise<GitHubRepo[]> {
       `/user/starred?sort=created&direction=desc&per_page=100&page=${page}`
     )
     if (!Array.isArray(data)) throw new Error("星标仓库响应格式无效")
-    all.push(...data.map(mapRepo))
+    all.push(...data.filter((item: any) => !item?.disabled).map(mapRepo))
     if (data.length < 100) break
   }
   return all
