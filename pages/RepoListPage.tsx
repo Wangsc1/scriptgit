@@ -729,7 +729,7 @@ export function RepoListPage() {
                 />
               ) : null}
               <Button
-                title="搜索 GitHub"
+                title="搜索 GitHub 仓库"
                 systemImage="magnifyingglass"
                 action={() => setShowSearch(true)}
               />

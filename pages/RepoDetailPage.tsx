@@ -188,7 +188,14 @@ export function RepoDetailPage({
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const cachedSnap = getRepoSnapshot(fullName)
-  const seedRepo = initialRepo ?? cachedSnap?.repo ?? null
+  const seedRepo =
+    initialRepo && cachedSnap?.repo
+      ? {
+          ...cachedSnap.repo,
+          ...initialRepo,
+          parent: initialRepo.parent ?? cachedSnap.repo.parent,
+        }
+      : initialRepo ?? cachedSnap?.repo ?? null
   const seedBranch = cachedSnap?.branch || seedRepo?.defaultBranch || ""
   const seedBranches: GitHubBranch[] =
     cachedSnap && cachedSnap.branches.length > 0
@@ -218,6 +225,7 @@ export function RepoDetailPage({
   const [descDraft, setDescDraft] = useState("")
   const [descSaving, setDescSaving] = useState(false)
   const [descError, setDescError] = useState<string | null>(null)
+  const [openParentFullName, setOpenParentFullName] = useState<string | null>(null)
 
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
@@ -238,7 +246,8 @@ export function RepoDetailPage({
   useEffect(() => {
     aliveRef.current = true
     const snap = getRepoSnapshot(fullName)
-    const freshSnap = snap && Date.now() - snap.updatedAt < 15_000
+    const missingForkParent = Boolean(snap?.repo?.fork && !snap.repo.parent?.fullName)
+    const freshSnap = snap && Date.now() - snap.updatedAt < 15_000 && !missingForkParent
     if (!freshSnap) {
       void loadAll(branchRef.current, Boolean(snap))
     }
@@ -397,7 +406,8 @@ export function RepoDetailPage({
   function handleAppear() {
     setPinned(isRepoPinned(fullName))
     const snap = getRepoSnapshot(fullName)
-    if (snap && Date.now() - snap.updatedAt < 15_000) return
+    const missingForkParent = Boolean(snap?.repo?.fork && !snap.repo.parent?.fullName)
+    if (snap && Date.now() - snap.updatedAt < 15_000 && !missingForkParent) return
     void loadAll(branchRef.current, true)
   }
 
@@ -611,6 +621,13 @@ export function RepoDetailPage({
             }
           : undefined
       }
+      navigationDestination={{
+        isPresented: openParentFullName !== null,
+        onChanged: (presented: boolean) => { if (!presented) setOpenParentFullName(null) },
+        content: openParentFullName ? (
+          <RepoDetailPage key={openParentFullName} fullName={openParentFullName} />
+        ) : <Text />,
+      }}
       fullScreenCover={{
         isPresented: previewImageUrl !== null,
         onChanged: (presented: boolean) => { if (!presented) setPreviewImageUrl(null) },
@@ -754,6 +771,22 @@ export function RepoDetailPage({
               />
             ) : null}
           </HStack>
+
+          {repo?.fork && repo.parent?.fullName ? (
+            <Button
+              buttonStyle="plain"
+              action={() => setOpenParentFullName(repo.parent!.fullName)}
+            >
+              <HStack alignment="center" spacing={4}>
+                <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                  复刻自
+                </Text>
+                <Text font={13} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                  {repo.parent.fullName}
+                </Text>
+              </HStack>
+            </Button>
+          ) : null}
 
           {repo?.description ? (
             <Text font={14} foregroundStyle={COLOR_LABEL}>

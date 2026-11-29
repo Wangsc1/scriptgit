@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.17')
+    assert.equal(pkg.version, '2.18')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -343,7 +343,7 @@ async function main() {
     assert.equal(listSrc.includes('FilledSegmentedControl'), false, 'RepoListPage uses top overview tiles instead of redundant segmented control')
     assert.equal(listSrc.includes('tuningfork'), false, 'RepoListPage uses custom ForkIcon instead of tuningfork')
     assert.ok(listSrc.includes('ForkIcon'), 'RepoListPage uses ForkIcon')
-    assert.ok(listSrc.includes('title="搜索 GitHub"'), 'RepoListPage top-right menu opens GitHub search')
+    assert.ok(listSrc.includes('title="搜索 GitHub 仓库"'), 'RepoListPage top-right menu opens GitHub search')
     assert.equal(listSrc.includes('打开任意仓库'), false, 'RepoListPage replaced open-any-repo prompt with GitHub search')
     h1.unmount()
 
@@ -709,9 +709,30 @@ async function main() {
     unsubReset()
     assert.equal(resetNotified, 1, 'resetPreloadState broadcasts cache reset to resident tabs')
 
-    // (h) 主页右上角菜单图标为 ellipsis.circle
+    // (h) 主页右上角菜单图标为 ellipsis.circle 且 Fork 仓库头部展示「复刻自 parent」
     const repoListSrc = fs.readFileSync(path.join(root, 'pages/RepoListPage.tsx'), 'utf8')
     assert.match(repoListSrc, /<Menu title="更多" systemImage="ellipsis\.circle">/, 'RepoListPage top-right menu uses ellipsis.circle')
+    const { RepoDetailPage: RepoDetailCheck } = load('pages/RepoDetailPage.tsx')
+    const hFork = mount(RepoDetailCheck, {
+      fullName: 'Wangsc1/openbear',
+      initialRepo: {
+        name: 'openbear',
+        fullName: 'Wangsc1/openbear',
+        ownerLogin: 'Wangsc1',
+        url: '',
+        private: false,
+        description: '单人自用 Agent Web 控制台',
+        defaultBranch: 'main',
+        updatedAt: '2026-11-29T00:00:00Z',
+        stargazersCount: 0,
+        forksCount: 0,
+        fork: true,
+        parent: { fullName: 'danger-dream/openbear', url: '', defaultBranch: 'main' },
+      },
+    })
+    const forkTree = JSON.stringify(expand(hFork.tree))
+    assert.ok(forkTree.includes('复刻自') && forkTree.includes('danger-dream/openbear'), 'forked repo shows parent origin line')
+    hFork.unmount()
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

@@ -14,6 +14,7 @@ import type { GitHubGist } from "../types/github"
 import {
   fetchNotificationActivities,
   getGist,
+  getRepo,
   getRepoHomeSummary,
   getRepoReadme,
   listAllMyRepos,
@@ -143,19 +144,21 @@ async function warmTopRepos(
       const existing = getRepoSnapshot(repo.fullName)
       if (existing && Date.now() - existing.updatedAt < 15_000) return
       const branch = repo.defaultBranch || "main"
-      const [branchesRes, summaryRes, readmeRes] = await Promise.allSettled([
+      const [detailRes, branchesRes, summaryRes, readmeRes] = await Promise.allSettled([
+        repo.fork && !repo.parent ? getRepo(repo.fullName) : Promise.resolve(repo),
         listRepoBranchDetails(repo.fullName),
         getRepoHomeSummary(repo.fullName, branch, repo.openIssuesCount),
         getRepoReadme(repo.fullName, branch),
       ])
       if (seq !== runSeq) return
+      const resolvedRepo = detailRes.status === "fulfilled" ? detailRes.value : repo
       const branchList =
         branchesRes.status === "fulfilled" && branchesRes.value.length > 0
           ? branchesRes.value
           : [{ name: branch, sha: "", protected: false }]
       const rm = readmeRes.status === "fulfilled" ? readmeRes.value : null
       saveRepoSnapshot(repo.fullName, {
-        repo,
+        repo: resolvedRepo,
         branches: branchList,
         branch,
         summary: summaryRes.status === "fulfilled" ? summaryRes.value : null,
