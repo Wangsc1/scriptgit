@@ -9,7 +9,7 @@
  */
 
 import type { GitHubRepo } from "../types/git"
-import type { GitHubGist, GitHubNotification } from "../types/github"
+import type { GitHubGist, GitHubNotification, NotificationActivity } from "../types/github"
 
 const PREFIX = "gitgit.v2."
 
@@ -21,6 +21,7 @@ const KEYS = {
   cachedStarredRepos: PREFIX + "cachedStarredRepos",
   cachedGists: PREFIX + "cachedGists",
   cachedNotifications: PREFIX + "cachedNotifications",
+  cachedNotificationActivities: PREFIX + "cachedNotificationActivities",
 } as const
 
 export interface RemoteReposCache {
@@ -137,10 +138,26 @@ export function writeCachedNotifications(items: GitHubNotification[]): void {
   Storage.set(KEYS.cachedNotifications, items)
 }
 
+export function readCachedNotificationActivities(): Record<string, NotificationActivity> {
+  const raw = Storage.get<Record<string, NotificationActivity>>(KEYS.cachedNotificationActivities)
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {}
+}
+
+export function writeCachedNotificationActivities(
+  map: Record<string, NotificationActivity>
+): void {
+  const keys = Object.keys(map)
+  const trimmed: Record<string, NotificationActivity> = {}
+  const slice = keys.length > 120 ? keys.slice(keys.length - 120) : keys
+  for (const k of slice) trimmed[k] = map[k]
+  Storage.set(KEYS.cachedNotificationActivities, trimmed)
+}
+
 export function clearRemoteCaches(): void {
   Storage.remove(KEYS.cachedRepos)
   Storage.remove(KEYS.cachedReposAt)
   Storage.remove(KEYS.cachedStarredRepos)
   Storage.remove(KEYS.cachedGists)
   Storage.remove(KEYS.cachedNotifications)
+  Storage.remove(KEYS.cachedNotificationActivities)
 }

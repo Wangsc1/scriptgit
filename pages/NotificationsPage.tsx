@@ -42,7 +42,9 @@ import {
 } from "../api/githubApi"
 import { hasToken } from "../services/authStore"
 import {
+  readCachedNotificationActivities,
   readCachedNotifications,
+  writeCachedNotificationActivities,
   writeCachedNotifications,
 } from "../services/remoteStore"
 import { AvatarView } from "../components/AvatarView"
@@ -158,7 +160,9 @@ export function NotificationsPage() {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [items, setItems] = useState<GitHubNotification[]>(() => readCachedNotifications())
-  const [activities, setActivities] = useState<Record<string, NotificationActivity>>({})
+  const [activities, setActivities] = useState<Record<string, NotificationActivity>>(
+    () => readCachedNotificationActivities()
+  )
   const [filter, setFilter] = useState<InboxFilter>("all")
   const [repoFilter, setRepoFilter] = useState<string>("__all__")
   const [page, setPage] = useState(1)
@@ -220,7 +224,11 @@ export function NotificationsPage() {
       void fetchNotificationActivities(next).then((map) => {
         if (!aliveRef.current || seq !== seqRef.current) return
         if (Object.keys(map).length > 0) {
-          setActivities((prev) => ({ ...prev, ...map }))
+          setActivities((prev) => {
+            const merged = { ...prev, ...map }
+            try { writeCachedNotificationActivities(merged) } catch { /* 忽略 */ }
+            return merged
+          })
         }
       })
     } catch (e: any) {
