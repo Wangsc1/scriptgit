@@ -1,8 +1,8 @@
 /**
- * pages/RepoDetailPage.tsx - 类 GitHub 官方 App 仓库首页（v2.1 纯远端版）
+ * pages/RepoDetailPage.tsx - 类 GitHub 官方 App 仓库首页（v2.2 纯远端版）
  *
- * - 进入或从子页返回时自动静默刷新仓库元信息、分支列表与星标状态
- * - 顶部仓库信息卡 + 分支切换 + 7 大远端功能入口（不展示 README）
+ * - 进入或从子页返回时自动静默刷新仓库元信息、分支列表、星标状态与 README
+ * - 顶部仓库信息卡（GitHub 风格 Fork 图标）+ 分支切换 + 7 大远端功能入口 + 底部 README.md 预览
  */
 
 import {
@@ -30,6 +30,7 @@ import type { GitHubRepo } from "../types/git"
 import {
   deleteRepo,
   getRepo,
+  getRepoReadme,
   isRepoStarred,
   listRepoBranchDetails,
   starRepo,
@@ -40,6 +41,9 @@ import type { GitHubBranch } from "../types/github"
 import { isRepoPinned, togglePinnedRepo } from "../services/remoteStore"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
+import { ForkIcon } from "../components/ForkIcon"
+import { GitHubMarkdown } from "../components/GitHubMarkdown"
+import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFilesPage } from "./GitHubFilesPage"
@@ -148,12 +152,16 @@ export function RepoDetailPage({
   const [repo, setRepo] = useState<GitHubRepo | null>(initialRepo ?? null)
   const [branches, setBranches] = useState<GitHubBranch[]>([])
   const [branch, setBranch] = useState<string>(initialRepo?.defaultBranch || "")
+  const [readme, setReadme] = useState<{ path: string; content: string } | null>(null)
+  const [readmeLoaded, setReadmeLoaded] = useState(false)
+  const [readmeLoading, setReadmeLoading] = useState(true)
   const [starred, setStarred] = useState<boolean>(Boolean(initialStarred))
   const [loading, setLoading] = useState(!initialRepo)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pinned, setPinned] = useState(() => isRepoPinned(fullName))
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
 
   const aliveRef = useRef(true)
@@ -161,6 +169,8 @@ export function RepoDetailPage({
   const inFlightRef = useRef(false)
   const branchRef = useRef(branch)
   branchRef.current = branch
+  const readmeLoadedRef = useRef(readmeLoaded)
+  readmeLoadedRef.current = readmeLoaded
 
   useEffect(() => {
     aliveRef.current = true
@@ -176,6 +186,7 @@ export function RepoDetailPage({
     const seq = ++loadSeqRef.current
     inFlightRef.current = true
     if (!silent && !repo) setLoading(true)
+    if (!silent || !readmeLoadedRef.current) setReadmeLoading(true)
     setRefreshing(true)
     setError(null)
     try {
@@ -208,6 +219,12 @@ export function RepoDetailPage({
             ? branchRef.current
             : defaultName
       setBranch(nextBranch)
+      setLoading(false)
+
+      const rm = await getRepoReadme(fullName, nextBranch || undefined)
+      if (!aliveRef.current || seq !== loadSeqRef.current) return
+      setReadme(rm ? { path: rm.path, content: rm.content } : null)
+      setReadmeLoaded(true)
     } catch (e: any) {
       if (!aliveRef.current || seq !== loadSeqRef.current) return
       setError(String(e?.message || e))
@@ -215,8 +232,26 @@ export function RepoDetailPage({
       if (seq === loadSeqRef.current) inFlightRef.current = false
       if (aliveRef.current && seq === loadSeqRef.current) {
         setLoading(false)
+        setReadmeLoading(false)
         setRefreshing(false)
       }
+    }
+  }
+
+  async function handleBranchChange(nextBranch: string) {
+    if (!nextBranch || nextBranch === branch) return
+    setBranch(nextBranch)
+    setReadmeLoading(true)
+    try {
+      const rm = await getRepoReadme(fullName, nextBranch)
+      if (aliveRef.current) {
+        setReadme(rm ? { path: rm.path, content: rm.content } : null)
+        setReadmeLoaded(true)
+      }
+    } catch {
+      if (aliveRef.current) setReadme(null)
+    } finally {
+      if (aliveRef.current) setReadmeLoading(false)
     }
   }
 
@@ -349,6 +384,15 @@ export function RepoDetailPage({
             }
           : undefined
       }
+      fullScreenCover={
+        previewImageUrl
+          ? {
+              isPresented: true,
+              onChanged: (presented: boolean) => { if (!presented) setPreviewImageUrl(null) },
+              content: <ImageViewer key={previewImageUrl} url={previewImageUrl} onClose={() => setPreviewImageUrl(null)} />,
+            }
+          : undefined
+      }
       alert={{
         title: "永久删除 GitHub 仓库？",
         message: <Text>将不可逆地删除「{fullName}」及其全部分支、提交、Issues、PR 与 Releases。</Text>,
@@ -461,7 +505,7 @@ export function RepoDetailPage({
               </HStack>
             </Button>
             <HStack alignment="center" spacing={3}>
-              <Image systemName="tuningfork" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
+              <ForkIcon size={12} />
               <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
                 {repo?.forksCount ?? 0}
               </Text>
@@ -495,7 +539,7 @@ export function RepoDetailPage({
             <Picker
               title="当前分支"
               value={branch}
-              onChanged={(next: string) => { if (next) setBranch(next) }}
+              onChanged={(next: string) => void handleBranchChange(next)}
             >
               {branches.map((b) => (
                 <Text key={b.name} tag={b.name}>
@@ -590,6 +634,23 @@ export function RepoDetailPage({
             bgColor={BADGE_BG.red}
           />
         </NavigationLink>
+      </Section>
+
+      <Section header={<Text>{readme?.path || "README.md"}</Text>}>
+        {readmeLoading && !readme ? (
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>读取 README…</Text>
+          </HStack>
+        ) : readme ? (
+          <GitHubMarkdown
+            markdown={readme.content}
+            fullName={fullName}
+            onImageTap={(url) => setPreviewImageUrl(url)}
+          />
+        ) : (
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>该分支暂无 README 文件</Text>
+        )}
       </Section>
     </List>
   )

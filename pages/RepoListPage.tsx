@@ -30,6 +30,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type VirtualNode,
 } from "scripting"
 import type { GitHubRepo } from "../types/git"
 import {
@@ -55,8 +56,8 @@ import {
   writeCachedRepos,
   writeCachedStarredRepos,
 } from "../services/remoteStore"
-import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
 import { BusyOverlay } from "../components/BusyOverlay"
+import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
 import { FormRow } from "../components/FormRow"
 import { toastContent } from "../components/Toast"
@@ -85,6 +86,13 @@ const SOFT_BG = {
   tile: { light: "rgba(118, 118, 128, 0.08)", dark: "rgba(118, 118, 128, 0.18)" },
 } as const
 
+const ACTIVE_BORDER = {
+  blue: { light: "rgba(0, 122, 255, 0.55)", dark: "rgba(10, 132, 255, 0.65)" },
+  orange: { light: "rgba(255, 149, 0, 0.55)", dark: "rgba(255, 159, 10, 0.65)" },
+  green: { light: "rgba(52, 199, 89, 0.55)", dark: "rgba(48, 209, 88, 0.65)" },
+  purple: { light: "rgba(175, 82, 222, 0.55)", dark: "rgba(191, 90, 242, 0.65)" },
+} as const
+
 function sameFullName(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase()
 }
@@ -110,19 +118,21 @@ function safeRelativeUpdated(iso?: string): string {
 function RepoPill({
   text,
   icon,
+  iconNode,
   fgColor,
   bgColor,
 }: {
   text: string
   icon?: string
+  iconNode?: VirtualNode
   fgColor: string
   bgColor: { light: string; dark: string }
 }) {
   return (
     <ZStack alignment="center" background={<Capsule fill={bgColor} />} fixedSize>
-      {icon ? (
+      {iconNode || icon ? (
         <HStack alignment="center" spacing={3} padding={{ horizontal: 8, vertical: 3 }}>
-          <Image systemName={icon} font={10} foregroundStyle={fgColor as any} />
+          {iconNode ?? <Image systemName={icon!} font={10} foregroundStyle={fgColor as any} />}
           <Text font={11} fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
             {text}
           </Text>
@@ -147,12 +157,14 @@ function OverviewCard({
   starredCount,
   pinnedCount,
   privateCount,
+  activeFilter,
   onSelectFilter,
 }: {
   myCount: number
   starredCount: number
   pinnedCount: number
   privateCount: number
+  activeFilter: RepoFilter
   onSelectFilter: (f: RepoFilter) => void
 }) {
   const tiles: Array<{
@@ -160,43 +172,66 @@ function OverviewCard({
     icon: string
     value: number
     title: string
-    fg: any
-    iconColor: any
-    bg: { light: string; dark: string }
+    accent: any
+    activeBg: { light: string; dark: string }
+    activeBorder: { light: string; dark: string }
   }> = [
-    { key: "all", icon: "folder.fill", value: myCount, title: "我的仓库", fg: COLOR_LABEL, iconColor: COLOR_ACCENT, bg: SOFT_BG.tile },
-    { key: "starred", icon: "star.fill", value: starredCount, title: "已星标", fg: starredCount > 0 ? COLOR_ORANGE : COLOR_SECONDARY_LABEL, iconColor: starredCount > 0 ? COLOR_ORANGE : COLOR_SECONDARY_LABEL, bg: starredCount > 0 ? SOFT_BG.orange : SOFT_BG.tile },
-    { key: "pinned", icon: "pin.fill", value: pinnedCount, title: "已置顶", fg: pinnedCount > 0 ? COLOR_GREEN : COLOR_SECONDARY_LABEL, iconColor: pinnedCount > 0 ? COLOR_GREEN : COLOR_SECONDARY_LABEL, bg: pinnedCount > 0 ? SOFT_BG.green : SOFT_BG.tile },
-    { key: "private", icon: "lock.fill", value: privateCount, title: "私有", fg: privateCount > 0 ? COLOR_PURPLE : COLOR_SECONDARY_LABEL, iconColor: privateCount > 0 ? COLOR_PURPLE : COLOR_SECONDARY_LABEL, bg: privateCount > 0 ? SOFT_BG.purple : SOFT_BG.tile },
+    { key: "all", icon: "folder.fill", value: myCount, title: "我的仓库", accent: COLOR_ACCENT, activeBg: SOFT_BG.blue, activeBorder: ACTIVE_BORDER.blue },
+    { key: "starred", icon: "star.fill", value: starredCount, title: "已星标", accent: COLOR_ORANGE, activeBg: SOFT_BG.orange, activeBorder: ACTIVE_BORDER.orange },
+    { key: "pinned", icon: "pin.fill", value: pinnedCount, title: "已置顶", accent: COLOR_GREEN, activeBg: SOFT_BG.green, activeBorder: ACTIVE_BORDER.green },
+    { key: "private", icon: "lock.fill", value: privateCount, title: "私有", accent: COLOR_PURPLE, activeBg: SOFT_BG.purple, activeBorder: ACTIVE_BORDER.purple },
   ]
   return (
     <HStack alignment="center" spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: Infinity }}>
-      {tiles.map((item) => (
-        <Button
-          key={item.key}
-          buttonStyle="plain"
-          frame={{ maxWidth: Infinity }}
-          action={() => onSelectFilter(item.key)}
-        >
-          <ZStack
-            alignment="center"
+      {tiles.map((item) => {
+        const selected = activeFilter === item.key
+        const hasValue = item.value > 0
+        const fg = selected ? item.accent : hasValue ? COLOR_LABEL : COLOR_SECONDARY_LABEL
+        const iconColor = selected || hasValue ? item.accent : COLOR_SECONDARY_LABEL
+        const bg = selected ? item.activeBg : SOFT_BG.tile
+        return (
+          <Button
+            key={item.key}
+            buttonStyle="plain"
             frame={{ maxWidth: Infinity }}
-            background={<RoundedRectangle cornerRadius={12} fill={item.bg} />}
+            action={() => onSelectFilter(item.key)}
           >
-            <VStack alignment="center" spacing={4} padding={{ vertical: 10, horizontal: 4 }} frame={{ maxWidth: Infinity }}>
-              <HStack alignment="center" spacing={4}>
-                <Image systemName={item.icon} font={11} foregroundStyle={item.iconColor} />
-                <Text font={18} fontWeight="semibold" foregroundStyle={item.fg} lineLimit={1}>
-                  {String(item.value)}
+            <ZStack
+              alignment="center"
+              frame={{ maxWidth: Infinity }}
+              background={<RoundedRectangle cornerRadius={12} fill={bg} />}
+              overlay={
+                selected ? (
+                  <RoundedRectangle
+                    cornerRadius={12}
+                    stroke={{
+                      shapeStyle: item.activeBorder,
+                      strokeStyle: { lineWidth: 1.5 },
+                    }}
+                  />
+                ) : undefined
+              }
+            >
+              <VStack alignment="center" spacing={4} padding={{ vertical: 10, horizontal: 4 }} frame={{ maxWidth: Infinity }}>
+                <HStack alignment="center" spacing={4}>
+                  <Image systemName={item.icon} font={11} foregroundStyle={iconColor} />
+                  <Text font={18} fontWeight="semibold" foregroundStyle={fg} lineLimit={1}>
+                    {String(item.value)}
+                  </Text>
+                </HStack>
+                <Text
+                  font={11}
+                  fontWeight={selected ? "semibold" : "regular"}
+                  foregroundStyle={selected ? item.accent : COLOR_SECONDARY_LABEL}
+                  lineLimit={1}
+                >
+                  {item.title}
                 </Text>
-              </HStack>
-              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                {item.title}
-              </Text>
-            </VStack>
-          </ZStack>
-        </Button>
-      ))}
+              </VStack>
+            </ZStack>
+          </Button>
+        )
+      })}
     </HStack>
   )
 }
@@ -285,7 +320,7 @@ function RepoRow({
       {repo.archived ? (
         <RepoPill text="已归档" fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
       ) : repo.fork ? (
-        <RepoPill text="Fork" icon="tuningfork" fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
+        <RepoPill text="Fork" iconNode={<ForkIcon size={11} />} fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
       ) : null}
     </HStack>
   )
@@ -695,22 +730,8 @@ export function RepoListPage() {
             starredCount={stats.starredCount}
             pinnedCount={stats.pinnedCount}
             privateCount={stats.privateCount}
+            activeFilter={filter}
             onSelectFilter={setFilter}
-          />
-        </Section>
-      ) : null}
-
-      {hasAnyRepos ? (
-        <Section>
-          <FilledSegmentedControl
-            value={filter}
-            options={[
-              { value: "all" as RepoFilter, title: "我的" },
-              { value: "starred" as RepoFilter, title: "星标" },
-              { value: "pinned" as RepoFilter, title: "置顶" },
-              { value: "private" as RepoFilter, title: "私有" },
-            ]}
-            onChanged={setFilter}
           />
         </Section>
       ) : null}

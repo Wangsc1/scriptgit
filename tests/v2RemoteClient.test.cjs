@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.1')
+    assert.equal(pkg.version, '2.2')
   })
 
   // 2. utils/patchDiff.ts: unified diff patch -> FileDiff with word-level inline highlights
@@ -181,13 +181,16 @@ async function main() {
 
     const { RepoListPage } = load('pages/RepoListPage.tsx')
     const rs = load('services/remoteStore.ts')
-    rs.writeCachedStarredRepos([{ name: 'react', fullName: 'facebook/react', url: '', private: false, description: 'React', defaultBranch: 'main', updatedAt: '2026-11-29T00:00:00Z', stargazersCount: 220000, fork: false }])
+    rs.writeCachedStarredRepos([{ name: 'react', fullName: 'facebook/react', url: '', private: false, description: 'React', defaultBranch: 'main', updatedAt: '2026-11-29T00:00:00Z', stargazersCount: 220000, fork: true }])
     const h1 = mount(RepoListPage, {})
     assert.equal(h1.tree.type, 'List')
     assert.equal(typeof h1.tree.props.onAppear, 'function', 'RepoListPage auto-refreshes onAppear')
     const s1 = JSON.stringify(expand(h1.tree))
-    assert.ok(s1.includes('已星标'), 'RepoListPage displays starred overview tile')
-    assert.ok(s1.includes('星标'), 'RepoListPage displays starred filter tab')
+    assert.ok(s1.includes('已星标'), 'RepoListPage displays starred overview tile selector')
+    const listSrc = fs.readFileSync(path.join(root, 'pages/RepoListPage.tsx'), 'utf8')
+    assert.equal(listSrc.includes('FilledSegmentedControl'), false, 'RepoListPage uses top overview tiles instead of redundant segmented control')
+    assert.equal(listSrc.includes('tuningfork'), false, 'RepoListPage uses custom ForkIcon instead of tuningfork')
+    assert.ok(listSrc.includes('ForkIcon'), 'RepoListPage uses ForkIcon')
     h1.unmount()
 
     const { RepoDetailPage } = load('pages/RepoDetailPage.tsx')
@@ -201,10 +204,45 @@ async function main() {
     assert.ok(s2.includes('Pull Requests'))
     assert.ok(s2.includes('Actions'))
     assert.ok(s2.includes('Releases'))
-    assert.equal(s2.includes('README.md'), false, 'RepoDetailPage hides README section')
+    assert.ok(s2.includes('README.md'), 'RepoDetailPage displays README section')
     const detailSrc = fs.readFileSync(path.join(root, 'pages/RepoDetailPage.tsx'), 'utf8')
-    assert.equal(detailSrc.includes('getRepoReadme'), false, 'RepoDetailPage does not fetch README')
+    assert.ok(detailSrc.includes('getRepoReadme'), 'RepoDetailPage fetches README')
+    assert.equal(detailSrc.includes('tuningfork'), false, 'RepoDetailPage uses custom ForkIcon instead of tuningfork')
+    assert.ok(detailSrc.includes('ForkIcon'), 'RepoDetailPage uses ForkIcon')
     h2.unmount()
+
+    const filesMod = load('pages/GitHubFilesPage.tsx')
+    const treeRowsCollapsed = filesMod.buildVisibleRemoteTreeRows(
+      {
+        '': [
+          { name: 'src', path: 'src', type: 'dir', sha: '1', size: 0 },
+          { name: 'README.md', path: 'README.md', type: 'file', sha: '2', size: 10 },
+        ],
+        src: [{ name: 'index.ts', path: 'src/index.ts', type: 'file', sha: '3', size: 20 }],
+      },
+      new Set(),
+      new Set(),
+      {}
+    )
+    assert.equal(treeRowsCollapsed.length, 2, 'collapsed folder hides children')
+    const treeRowsExpanded = filesMod.buildVisibleRemoteTreeRows(
+      {
+        '': [
+          { name: 'src', path: 'src', type: 'dir', sha: '1', size: 0 },
+          { name: 'README.md', path: 'README.md', type: 'file', sha: '2', size: 10 },
+        ],
+        src: [{ name: 'index.ts', path: 'src/index.ts', type: 'file', sha: '3', size: 20 }],
+      },
+      new Set(['src']),
+      new Set(),
+      {}
+    )
+    assert.equal(treeRowsExpanded.length, 3, 'expanded folder reveals children inline')
+    assert.equal(treeRowsExpanded[1].entry.path, 'src/index.ts')
+    assert.equal(treeRowsExpanded[1].depth, 1)
+    const filesSrc = fs.readFileSync(path.join(root, 'pages/GitHubFilesPage.tsx'), 'utf8')
+    assert.ok(filesSrc.includes('StandardFolderRow'), 'GitHubFilesPage uses StandardFolderRow for inline folder expansion')
+    assert.equal(filesSrc.includes('返回上一级'), false, 'GitHubFilesPage does not navigate into a separate folder view')
 
     const { GistsPage } = load('pages/GistsPage.tsx')
     const h3 = mount(GistsPage, {})
