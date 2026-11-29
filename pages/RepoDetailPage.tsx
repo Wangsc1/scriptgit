@@ -79,6 +79,33 @@ const BADGE_BG = {
   gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
 } as const
 
+interface RepoDetailMemorySnapshot {
+  repo: GitHubRepo
+  branches: GitHubBranch[]
+  branch: string
+  summary: RepoHomeSummary | null
+  readme: { path: string; content: string } | null
+  readmeLoaded: boolean
+  starred: boolean
+}
+
+const repoDetailSnapshotCache = new Map<string, RepoDetailMemorySnapshot>()
+
+function getRepoSnapshot(fullName: string): RepoDetailMemorySnapshot | undefined {
+  return repoDetailSnapshotCache.get(fullName.toLowerCase())
+}
+
+function saveRepoSnapshot(fullName: string, snap: RepoDetailMemorySnapshot): void {
+  const key = fullName.toLowerCase()
+  if (repoDetailSnapshotCache.has(key)) repoDetailSnapshotCache.delete(key)
+  repoDetailSnapshotCache.set(key, snap)
+  while (repoDetailSnapshotCache.size > 30) {
+    const oldest = repoDetailSnapshotCache.keys().next().value
+    if (oldest === undefined) break
+    repoDetailSnapshotCache.delete(oldest)
+  }
+}
+
 function actionRunBrief(run: ActionRun): { icon: string; color: any; label: string } {
   if (run.status === "in_progress") return { icon: "arrow.triangle.2.circlepath", color: COLOR_ORANGE, label: "进行中" }
   if (run.status === "queued") return { icon: "clock", color: COLOR_ORANGE, label: "排队中" }
@@ -180,15 +207,27 @@ export function RepoDetailPage({
 }) {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
-  const [repo, setRepo] = useState<GitHubRepo | null>(initialRepo ?? null)
-  const [branches, setBranches] = useState<GitHubBranch[]>([])
-  const [branch, setBranch] = useState<string>(initialRepo?.defaultBranch || "")
-  const [summary, setSummary] = useState<RepoHomeSummary | null>(null)
-  const [readme, setReadme] = useState<{ path: string; content: string } | null>(null)
-  const [readmeLoaded, setReadmeLoaded] = useState(false)
-  const [readmeLoading, setReadmeLoading] = useState(true)
-  const [starred, setStarred] = useState<boolean>(Boolean(initialStarred))
-  const [loading, setLoading] = useState(!initialRepo)
+  const cachedSnap = getRepoSnapshot(fullName)
+  const seedRepo = initialRepo ?? cachedSnap?.repo ?? null
+  const seedBranch = cachedSnap?.branch || seedRepo?.defaultBranch || ""
+  const seedBranches: GitHubBranch[] =
+    cachedSnap && cachedSnap.branches.length > 0
+      ? cachedSnap.branches
+      : seedBranch
+        ? [{ name: seedBranch, sha: "", protected: false }]
+        : []
+
+  const [repo, setRepo] = useState<GitHubRepo | null>(seedRepo)
+  const [branches, setBranches] = useState<GitHubBranch[]>(seedBranches)
+  const [branch, setBranch] = useState<string>(seedBranch)
+  const [summary, setSummary] = useState<RepoHomeSummary | null>(cachedSnap?.summary ?? null)
+  const [readme, setReadme] = useState<{ path: string; content: string } | null>(cachedSnap?.readme ?? null)
+  const [readmeLoaded, setReadmeLoaded] = useState<boolean>(cachedSnap?.readmeLoaded ?? false)
+  const [readmeLoading, setReadmeLoading] = useState<boolean>(!(cachedSnap?.readmeLoaded))
+  const [starred, setStarred] = useState<boolean>(
+    initialStarred !== undefined ? Boolean(initialStarred) : Boolean(cachedSnap?.starred)
+  )
+  const [loading, setLoading] = useState(!seedRepo)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pinned, setPinned] = useState(() => isRepoPinned(fullName))
@@ -262,15 +301,33 @@ export function RepoDetailPage({
         getRepoReadme(fullName, nextBranch || undefined),
       ])
       if (!aliveRef.current || seq !== loadSeqRef.current) return
+      let nextSummary = summary
       if (summaryRes.status === "fulfilled") {
+        nextSummary = summaryRes.value
         setSummary(summaryRes.value)
       }
+      let nextReadme = readme
+      let nextReadmeLoaded = readmeLoadedRef.current
       if (readmeRes.status === "fulfilled") {
         const rm = readmeRes.value
-        setReadme(rm ? { path: rm.path, content: rm.content } : null)
+        nextReadme = rm ? { path: rm.path, content: rm.content } : null
+        nextReadmeLoaded = true
+        setReadme(nextReadme)
         setReadmeLoaded(true)
       } else if (!readmeLoadedRef.current) {
+        nextReadme = null
         setReadme(null)
+      }
+      if (activeRepo) {
+        saveRepoSnapshot(fullName, {
+          repo: activeRepo,
+          branches: branchList.length > 0 ? branchList : nextBranch ? [{ name: nextBranch, sha: "", protected: false }] : [],
+          branch: nextBranch,
+          summary: nextSummary,
+          readme: nextReadme,
+          readmeLoaded: nextReadmeLoaded,
+          starred: starRes.status === "fulfilled" ? starRes.value : starred,
+        })
       }
     } catch (e: any) {
       if (!aliveRef.current || seq !== loadSeqRef.current) return
@@ -711,16 +768,16 @@ export function RepoDetailPage({
       </Section>
 
       <Section>
-        {branches.length > 0 ? (
-          <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
-            <ZStack
-              alignment="center"
-              frame={{ width: 30, height: 30 }}
-              background={<RoundedRectangle cornerRadius={8} fill={BADGE_BG.blue} />}
-              fixedSize
-            >
-              <Image systemName="arrow.triangle.branch" font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
-            </ZStack>
+        <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+          <ZStack
+            alignment="center"
+            frame={{ width: 30, height: 30 }}
+            background={<RoundedRectangle cornerRadius={8} fill={BADGE_BG.blue} />}
+            fixedSize
+          >
+            <Image systemName="arrow.triangle.branch" font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
+          </ZStack>
+          {branches.length > 0 ? (
             <Picker
               title="当前分支"
               value={branch}
@@ -732,13 +789,16 @@ export function RepoDetailPage({
                 </Text>
               ))}
             </Picker>
-          </HStack>
-        ) : loading ? (
-          <HStack spacing={8}>
-            <ProgressView />
-            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>加载仓库信息…</Text>
-          </HStack>
-        ) : null}
+          ) : (
+            <HStack alignment="center" frame={{ maxWidth: Infinity }}>
+              <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL}>当前分支</Text>
+              <Spacer />
+              <Text font={14} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                {branch || repo?.defaultBranch || (loading ? "加载中…" : "—")}
+              </Text>
+            </HStack>
+          )}
+        </HStack>
 
         <NavigationLink
           destination={<GitHubFilesPage fullName={fullName} initialBranch={branch || repo?.defaultBranch || ""} />}
