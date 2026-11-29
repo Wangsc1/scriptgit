@@ -252,8 +252,13 @@ async function githubFetch(
     error.status = res.status
     throw error
   }
-  // 204 No Content
-  if (res.status === 204) return null
+  // 204 No Content / 205 Reset Content（如标记通知已读）及空响应体（202）不强行 JSON.parse
+  if (res.status === 204 || res.status === 205) return null
+  if (typeof res.text === "function") {
+    const text = await res.text()
+    if (!text || !text.trim()) return null
+    return JSON.parse(text)
+  }
   return await res.json()
 }
 
@@ -2005,7 +2010,10 @@ export async function markNotificationDone(threadId: string): Promise<void> {
 export async function markAllNotificationsRead(): Promise<void> {
   await ghFetch(`/notifications`, {
     method: "PUT",
-    body: { read: true },
+    body: {
+      last_read_at: new Date().toISOString(),
+      read: true,
+    },
   })
 }
 

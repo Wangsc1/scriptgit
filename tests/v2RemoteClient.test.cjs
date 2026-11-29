@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.7')
+    assert.equal(pkg.version, '2.8')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -178,8 +178,12 @@ async function main() {
         { id: 't1', unread: true, reason: 'mention', updated_at: '2026-11-29T02:00:00Z', last_read_at: null, subject: { title: '上下文压缩后 400', url: 'https://api.github.com/repos/OpenMinis/OpenMinis/issues/404', latest_comment_url: null, type: 'Issue' }, repository: { full_name: 'OpenMinis/OpenMinis', name: 'OpenMinis', owner: { login: 'OpenMinis', avatar_url: '' }, private: false } },
         { id: 't2', unread: false, reason: 'author', updated_at: '2026-11-29T03:00:00Z', last_read_at: null, subject: { title: 'fix: rename', url: 'https://api.github.com/repos/danger-dream/openbear/pulls/22', latest_comment_url: null, type: 'PullRequest' }, repository: { full_name: 'danger-dream/openbear', name: 'openbear', owner: { login: 'danger-dream', avatar_url: '' }, private: false } },
       ])
-      if (url.includes('/notifications/threads/t1') && (opts.method === 'PATCH' || opts.method === 'DELETE')) return okJson({}, 205)
-      if (url.endsWith('/notifications') && opts.method === 'PUT') return okJson({}, 202)
+      if (url.includes('/notifications/threads/t1') && (opts.method === 'PATCH' || opts.method === 'DELETE')) {
+        return { ok: true, status: 205, json: async () => { throw new SyntaxError('JSON Parse error: Unexpected EOF') }, text: async () => '', headers: new Map() }
+      }
+      if (url.endsWith('/notifications') && opts.method === 'PUT') {
+        return { ok: true, status: 202, json: async () => { throw new SyntaxError('JSON Parse error: Unexpected EOF') }, text: async () => '', headers: new Map() }
+      }
       if (url.endsWith('/repos/Wangsc1/scriptgit') && opts.method === 'PATCH') return okJson({ name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: '', private: true, description: 'edited', default_branch: 'main', updated_at: '', stargazers_count: 0, fork: false })
       return okJson({})
     }
