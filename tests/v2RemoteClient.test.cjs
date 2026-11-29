@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.16')
+    assert.equal(pkg.version, '2.17')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -708,6 +708,10 @@ async function main() {
     preloader.resetPreloadState()
     unsubReset()
     assert.equal(resetNotified, 1, 'resetPreloadState broadcasts cache reset to resident tabs')
+
+    // (h) 主页右上角菜单图标为 ellipsis.circle
+    const repoListSrc = fs.readFileSync(path.join(root, 'pages/RepoListPage.tsx'), 'utf8')
+    assert.match(repoListSrc, /<Menu title="更多" systemImage="ellipsis\.circle">/, 'RepoListPage top-right menu uses ellipsis.circle')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

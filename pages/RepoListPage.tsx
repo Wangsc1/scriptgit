@@ -720,7 +720,7 @@ export function RepoListPage() {
             </Button>
           </ToolbarItem>
           <ToolbarItem placement="primaryAction">
-            <Menu title="添加" fontWeight="semibold" systemImage="plus">
+            <Menu title="更多" systemImage="ellipsis.circle">
               {configured ? (
                 <Button
                   title="新建 GitHub 仓库"
