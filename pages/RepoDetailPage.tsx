@@ -35,6 +35,7 @@ import {
   forkRepo,
   getBranchCommitStats,
   getRepo,
+  getRepoContributorsCount,
   getRepoHomeSummary,
   getRepoReadme,
   isRepoStarred,
@@ -62,6 +63,7 @@ import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { GitHubWorkPage } from "./GitHubWorkPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
+import { RepoContributorsPage, RepoLicensePage, RepoWatchersPage } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
 import {
   COLOR_ACCENT,
@@ -78,6 +80,7 @@ const BADGE_BG = {
   green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
   purple: { light: "rgba(175, 82, 222, 0.12)", dark: "rgba(191, 90, 242, 0.22)" },
   orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
+  amber: { light: "rgba(181, 129, 0, 0.13)", dark: "rgba(255, 214, 10, 0.20)" },
   red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
   gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
   pillIdle: { light: "rgba(118, 118, 128, 0.10)", dark: "rgba(118, 118, 128, 0.22)" },
@@ -110,7 +113,7 @@ function NavItemRow({
   subtitle?: string
   trailing?: string
   trailingNode?: VirtualNode
-  fgColor: string
+  fgColor: string | { light: string; dark: string }
   bgColor: { light: string; dark: string }
 }) {
   return (
@@ -193,6 +196,8 @@ export function RepoDetailPage({
           ...cachedSnap.repo,
           ...initialRepo,
           parent: initialRepo.parent ?? cachedSnap.repo.parent,
+          subscribersCount: initialRepo.subscribersCount ?? cachedSnap.repo.subscribersCount,
+          license: initialRepo.license !== undefined ? initialRepo.license : cachedSnap.repo.license,
         }
       : initialRepo ?? cachedSnap?.repo ?? null
   const seedBranch = cachedSnap?.branch || seedRepo?.defaultBranch || ""
@@ -225,6 +230,9 @@ export function RepoDetailPage({
   const [descSaving, setDescSaving] = useState(false)
   const [descError, setDescError] = useState<string | null>(null)
   const [openParentFullName, setOpenParentFullName] = useState<string | null>(null)
+  const [moreExpanded, setMoreExpanded] = useState(false)
+  const [contributorsCount, setContributorsCount] = useState<number | null>(null)
+  const contributorsLoadedRef = useRef(false)
 
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
@@ -552,6 +560,29 @@ export function RepoDetailPage({
     }
   }
 
+  function handleExpandMore() {
+    setMoreExpanded(true)
+    if (!contributorsLoadedRef.current) {
+      contributorsLoadedRef.current = true
+      void getRepoContributorsCount(fullName)
+        .then((count) => {
+          if (aliveRef.current) setContributorsCount(count)
+        })
+        .catch(() => {
+          contributorsLoadedRef.current = false
+        })
+    }
+    if (repo?.subscribersCount === undefined) {
+      void getRepo(fullName)
+        .then((next) => {
+          if (!aliveRef.current) return
+          setRepo(next)
+          persistSnapshot({ repo: next })
+        })
+        .catch(() => {})
+    }
+  }
+
   function handleTogglePin() {
     togglePinnedRepo(fullName)
     const nowPinned = isRepoPinned(fullName)
@@ -596,6 +627,16 @@ export function RepoDetailPage({
         .filter(Boolean)
         .join(" · ")
     : undefined
+
+  const hasLicense = Boolean(repo?.license && (repo.license.spdxId || repo.license.name))
+  const licenseLabel = !hasLicense
+    ? "无"
+    : repo!.license!.spdxId && repo!.license!.spdxId !== "NOASSERTION"
+      ? repo!.license!.spdxId
+      : repo!.license!.name
+  const renderMemberRepoDestination = (target: GitHubRepo) => (
+    <RepoDetailPage key={target.fullName} fullName={target.fullName} initialRepo={target} />
+  )
 
   return (
     <List
@@ -931,6 +972,91 @@ export function RepoDetailPage({
             bgColor={BADGE_BG.red}
           />
         </NavigationLink>
+
+        {!moreExpanded ? (
+          <Button
+            buttonStyle="plain"
+            action={handleExpandMore}
+            contentShape={{ kind: "interaction", shape: "rect" }}
+          >
+            <NavItemRow
+              icon="ellipsis"
+              title="更多"
+              trailingNode={
+                <Image
+                  systemName="chevron.down"
+                  font={12}
+                  fontWeight="semibold"
+                  foregroundStyle={COLOR_SECONDARY_LABEL}
+                />
+              }
+              fgColor={COLOR_SECONDARY_LABEL}
+              bgColor={BADGE_BG.gray}
+            />
+          </Button>
+        ) : null}
+
+        {moreExpanded ? (
+          <NavigationLink
+            destination={
+              <RepoContributorsPage
+                fullName={fullName}
+                renderRepoDestination={renderMemberRepoDestination}
+              />
+            }
+          >
+            <NavItemRow
+              icon="person.2.fill"
+              title="贡献者"
+              trailing={contributorsCount != null ? String(contributorsCount) : undefined}
+              fgColor={COLOR_ORANGE}
+              bgColor={BADGE_BG.orange}
+            />
+          </NavigationLink>
+        ) : null}
+
+        {moreExpanded ? (
+          <NavigationLink
+            destination={
+              <RepoWatchersPage
+                fullName={fullName}
+                renderRepoDestination={renderMemberRepoDestination}
+              />
+            }
+          >
+            <NavItemRow
+              icon="eye.fill"
+              title="关注者"
+              trailing={repo?.subscribersCount != null ? String(repo.subscribersCount) : undefined}
+              fgColor={{ light: "#b58100", dark: "#ffd60a" }}
+              bgColor={BADGE_BG.amber}
+            />
+          </NavigationLink>
+        ) : null}
+
+        {moreExpanded && hasLicense ? (
+          <NavigationLink
+            destination={<RepoLicensePage fullName={fullName} initialTitle={licenseLabel} />}
+          >
+            <NavItemRow
+              icon="scale.3d"
+              title="许可"
+              trailing={licenseLabel}
+              fgColor={COLOR_RED}
+              bgColor={BADGE_BG.red}
+            />
+          </NavigationLink>
+        ) : null}
+
+        {moreExpanded && !hasLicense ? (
+          <NavItemRow
+            icon="scale.3d"
+            title="许可"
+            trailing="无"
+            fgColor={COLOR_RED}
+            bgColor={BADGE_BG.red}
+          />
+        ) : null}
       </Section>
 
       <Section>

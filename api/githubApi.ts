@@ -29,6 +29,8 @@ import type {
   GitHubCommitSummary,
   GitHubCommitFile,
   GitHubCommitDetail,
+  GitHubContributor,
+  GitHubRepoLicense,
   GitHubRelease,
   GitHubReleaseAsset,
   GitHubGist,
@@ -118,8 +120,20 @@ function mapRepo(data: any): GitHubRepo {
     pushedAt: data.pushed_at || data.updated_at || "",
     stargazersCount: Number(data.stargazers_count || 0),
     forksCount: Number(data.forks_count || 0),
+    subscribersCount:
+      data.subscribers_count != null ? Number(data.subscribers_count) : undefined,
     openIssuesCount: Number(data.open_issues_count || 0),
     language: data.language ?? null,
+    license:
+      data.license && typeof data.license === "object"
+        ? {
+            key: String(data.license.key || ""),
+            name: String(data.license.name || ""),
+            spdxId: data.license.spdx_id ? String(data.license.spdx_id) : null,
+          }
+        : data.license === null
+          ? null
+          : undefined,
     archived: !!data.archived,
     homepage: data.homepage ?? null,
     fork: !!data.fork,
@@ -1257,6 +1271,94 @@ export async function updateRepoSettings(
 /** 删除远端 GitHub 仓库（需要 delete_repo 权限，不可恢复） */
 export async function deleteRepo(fullName: string): Promise<void> {
   await ghFetch(`/repos/${encodeRepo(fullName)}`, { method: "DELETE" })
+}
+
+/** 获取仓库贡献者总数（仅拉取 1 条并解析 Link 分页头，空仓库返回 0） */
+export async function getRepoContributorsCount(fullName: string): Promise<number> {
+  const { data, link } = await ghFetchWithLink(
+    `/repos/${encodeRepo(fullName)}/contributors?per_page=1&anon=false`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data) || data.length === 0) return 0
+  const lastPage = parseLastPageFromLink(link)
+  return lastPage !== null ? lastPage : data.length
+}
+
+/** 分页获取仓库贡献者列表 */
+export async function listRepoContributors(
+  fullName: string,
+  page = 1,
+  perPage = 30
+): Promise<{ items: GitHubContributor[]; hasMore: boolean }> {
+  const safePage = Math.max(1, Math.floor(page))
+  const safePerPage = Math.min(100, Math.max(1, Math.floor(perPage)))
+  const { data, link } = await ghFetchWithLink(
+    `/repos/${encodeRepo(fullName)}/contributors?per_page=${safePerPage}&page=${safePage}&anon=false`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { items: [], hasMore: false }
+  const items: GitHubContributor[] = data
+    .map((item: any) => ({
+      login: String(item.login || ""),
+      avatarUrl: String(item.avatar_url || ""),
+      contributions: Number(item.contributions || 0),
+      type: String(item.type || "User"),
+      htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
+    }))
+    .filter((c: GitHubContributor) => c.login)
+  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  return { items, hasMore }
+}
+
+/** 分页获取仓库关注者（Watchers / Subscribers）列表 */
+export async function listRepoWatchers(
+  fullName: string,
+  page = 1,
+  perPage = 30
+): Promise<{ items: GitHubAccountSummary[]; hasMore: boolean }> {
+  const safePage = Math.max(1, Math.floor(page))
+  const safePerPage = Math.min(100, Math.max(1, Math.floor(perPage)))
+  const { data, link } = await ghFetchWithLink(
+    `/repos/${encodeRepo(fullName)}/subscribers?per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { items: [], hasMore: false }
+  const items: GitHubAccountSummary[] = data
+    .map((item: any) => ({
+      login: String(item.login || ""),
+      avatarUrl: String(item.avatar_url || ""),
+      type: item.type === "Organization" ? ("Organization" as const) : ("User" as const),
+      htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
+    }))
+    .filter((a: GitHubAccountSummary) => a.login)
+  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  return { items, hasMore }
+}
+
+/** 读取仓库开源许可详情与完整 LICENSE 正文；无许可返回 null */
+export async function getRepoLicense(fullName: string): Promise<GitHubRepoLicense | null> {
+  try {
+    const data = await ghFetch(`/repos/${encodeRepo(fullName)}/license`, {
+      requireToken: false,
+    })
+    if (!data || typeof data !== "object") return null
+    let content = ""
+    if (typeof data.content === "string" && data.content.trim()) {
+      const raw = Data.fromBase64String(data.content.replace(/\s/g, ""))
+      content = raw?.toRawString("utf-8") ?? ""
+    }
+    return {
+      key: String(data.license?.key || ""),
+      name: String(data.license?.name || data.name || "开源许可"),
+      spdxId: data.license?.spdx_id ? String(data.license.spdx_id) : null,
+      path: String(data.path || data.name || "LICENSE"),
+      content,
+      htmlUrl: String(data.html_url || ""),
+    }
+  } catch (e: any) {
+    if (e?.status === 404) return null
+    throw e
+  }
 }
 
 /** 读取仓库默认或指定分支的 README Markdown 内容；不存在返回 null */

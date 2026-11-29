@@ -255,6 +255,23 @@ export interface GitHubReleaseAsset {
   browserDownloadUrl: string
 }
 
+export interface GitHubContributor {
+  login: string
+  avatarUrl: string
+  contributions: number
+  type: string
+  htmlUrl: string
+}
+
+export interface GitHubRepoLicense {
+  key: string
+  name: string
+  spdxId: string | null
+  path: string
+  content: string
+  htmlUrl: string
+}
+
 export interface GitHubRelease {
   id: number
   tagName: string

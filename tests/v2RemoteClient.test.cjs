@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.19')
+    assert.equal(pkg.version, '2.20')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -726,7 +726,61 @@ async function main() {
     })
     const forkTree = JSON.stringify(expand(hFork.tree))
     assert.ok(forkTree.includes('复刻自') && forkTree.includes('danger-dream/openbear'), 'forked repo shows parent origin line')
+    assert.ok(forkTree.includes('"更多"'), 'RepoDetailPage initially collapses 更多 row')
+    assert.equal(forkTree.includes('贡献者'), false, 'contributors row hidden before expanding 更多')
+    // 点击「更多」展开贡献者 / 关注者 / 许可
+    global.fetch = async (url) => {
+      if (url.includes('/contributors?per_page=1')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map([['link', '<https://api.github.com/repos/Wangsc1/openbear/contributors?per_page=1&page=3>; rel="last"']]),
+          json: async () => [{ login: 'danger-dream', avatar_url: '', contributions: 50 }],
+        }
+      }
+      if (url.includes('/contributors?')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => [{ login: 'danger-dream', avatar_url: '', contributions: 50, type: 'User', html_url: '' }] }
+      }
+      if (url.includes('/subscribers?')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => [{ login: 'Wangsc1', avatar_url: '', type: 'User', html_url: '' }] }
+      }
+      if (url.includes('/license')) {
+        return { ok: true, status: 200, headers: new Map(), json: async () => ({ path: 'LICENSE', html_url: 'https://github.com/o/r/blob/main/LICENSE', content: Buffer.from('MIT License').toString('base64'), license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' } }) }
+      }
+      return { ok: true, status: 200, headers: new Map(), json: async () => ({ name: 'openbear', full_name: 'Wangsc1/openbear', clone_url: '', private: false, default_branch: 'main', stargazers_count: 0, forks_count: 0, subscribers_count: 1, license: null, fork: true, parent: { full_name: 'danger-dream/openbear', clone_url: '', default_branch: 'main' } }) }
+    }
+    const moreBtn = all(hFork.tree).find((n) => n.type === 'Button' && JSON.stringify(expand(n)).includes('"更多"'))
+    assert.ok(moreBtn && typeof moreBtn.props.action === 'function', 'found expandable 更多 button')
+    moreBtn.props.action()
+    await tick()
+    await tick()
+    hFork.render()
+    const expandedTree = JSON.stringify(expand(hFork.tree))
+    assert.ok(expandedTree.includes('贡献者'), 'expanded 更多 shows 贡献者')
+    assert.ok(expandedTree.includes('关注者'), 'expanded 更多 shows 关注者')
+    assert.ok(expandedTree.includes('许可') && expandedTree.includes('"无"'), 'expanded 更多 shows 许可 无 when repo has no license')
     hFork.unmount()
+
+    // (i) 贡献者 / 关注者 / 许可 API 与三个子页挂载校验
+    assert.equal(await api.getRepoContributorsCount('Wangsc1/openbear'), 3)
+    const contribs = await api.listRepoContributors('Wangsc1/openbear')
+    assert.equal(contribs.items[0].login, 'danger-dream')
+    assert.equal(contribs.items[0].contributions, 50)
+    const watchers = await api.listRepoWatchers('Wangsc1/openbear')
+    assert.equal(watchers.items[0].login, 'Wangsc1')
+    const lic = await api.getRepoLicense('Wangsc1/openbear')
+    assert.equal(lic.spdxId, 'MIT')
+    assert.equal(lic.content, 'MIT License')
+    const moreMod = load('pages/RepoMorePages.tsx')
+    for (const [Comp, props] of [
+      [moreMod.RepoContributorsPage, { fullName: 'Wangsc1/openbear' }],
+      [moreMod.RepoWatchersPage, { fullName: 'Wangsc1/openbear' }],
+      [moreMod.RepoLicensePage, { fullName: 'Wangsc1/openbear', initialTitle: 'MIT' }],
+    ]) {
+      const hm = mount(Comp, props)
+      assert.equal(hm.tree.type, 'List')
+      hm.unmount()
+    }
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

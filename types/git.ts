@@ -42,8 +42,14 @@ export interface GitHubRepo {
   pushedAt?: string
   stargazersCount: number
   forksCount?: number
+  subscribersCount?: number
   openIssuesCount?: number
   language?: string | null
+  license?: {
+    key: string
+    name: string
+    spdxId: string | null
+  } | null
   archived?: boolean
   homepage?: string | null
   fork: boolean
