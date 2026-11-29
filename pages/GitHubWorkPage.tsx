@@ -102,9 +102,11 @@ function GitHubItemRow({
 export function GitHubWorkPage({
   fullName,
   initialKind = 0,
+  canWrite = true,
 }: {
   fullName: string
   initialKind?: number
+  canWrite?: boolean
 }) {
   const [kind] = useState<ItemKind>(initialKind as ItemKind)
   const [filter, setFilter] = useState<FilterTab>(0)
@@ -234,6 +236,7 @@ export function GitHubWorkPage({
             key={`${fullName}-${selectedNumber}`}
             fullName={fullName}
             number={selectedNumber}
+            canWrite={canWrite}
           />
         ) : <Text>加载中…</Text>,
       }}

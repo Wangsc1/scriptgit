@@ -82,6 +82,7 @@ function runStatusVisual(run: ActionRun): { icon: string; color: ShapeStyle; lab
 function ActionRunRow({
   run,
   artifactCount,
+  canWrite = true,
   onSelect,
   onDelete,
   onRerun,
@@ -89,6 +90,7 @@ function ActionRunRow({
   run: ActionRun
   /** 该运行的工件数量，0 表示没有工件 */
   artifactCount: number
+  canWrite?: boolean
   onSelect: () => void
   onDelete: () => void
   onRerun: () => void
@@ -119,10 +121,14 @@ function ActionRunRow({
       action={onSelect}
       buttonStyle="plain"
       frame={{ maxWidth: "infinity", alignment: "leading" }}
-      trailingSwipeActions={{
-        allowsFullSwipe: false,
-        actions: swipeActions,
-      }}
+      trailingSwipeActions={
+        canWrite
+          ? {
+              allowsFullSwipe: false,
+              actions: swipeActions,
+            }
+          : undefined
+      }
     >
       <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
         <Image systemName={icon} font={16} foregroundStyle={color} />
@@ -175,7 +181,13 @@ function ActionRunRow({
   )
 }
 
-export function ActionsPage({ fullName }: { fullName: string }) {
+export function ActionsPage({
+  fullName,
+  canWrite = true,
+}: {
+  fullName: string
+  canWrite?: boolean
+}) {
   const [runs, setRuns] = useState<ActionRun[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -383,7 +395,7 @@ export function ActionsPage({ fullName }: { fullName: string }) {
         ),
       }}
       toolbar={{
-        topBarTrailing: (
+        topBarTrailing: canWrite ? (
           <Menu
             title="触发"
             systemImage={dispatching ? "hourglass" : "play.circle"}
@@ -402,7 +414,7 @@ export function ActionsPage({ fullName }: { fullName: string }) {
               ))
             )}
           </Menu>
-        ),
+        ) : undefined,
       }}
       toast={
         toastState
@@ -456,6 +468,7 @@ export function ActionsPage({ fullName }: { fullName: string }) {
             key={run.id}
             run={run}
             artifactCount={artifactCounts[run.id] || 0}
+            canWrite={canWrite}
             onSelect={() => setSelectedRunId(run.id)}
             onDelete={() => handleDeleteRun(run)}
             onRerun={() => handleRerunRun(run)}

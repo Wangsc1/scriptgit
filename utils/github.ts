@@ -204,3 +204,25 @@ export function githubMarkdownForDisplay(
     protectedCode[Number(index)] || ""
   )
 }
+
+/** 判断当前登录用户对目标仓库是否拥有管理员权限（可修改简介、切可见性、删仓） */
+export function canAdminRepo(
+  repo: { ownerLogin?: string; permissions?: { admin: boolean; push: boolean; pull: boolean } } | null | undefined,
+  fullName: string,
+  currentLogin: string
+): boolean {
+  if (repo?.permissions) return Boolean(repo.permissions.admin)
+  const owner = (repo?.ownerLogin || fullName.split("/")[0] || "").trim().toLowerCase()
+  const me = currentLogin.trim().toLowerCase()
+  return Boolean(owner && me && owner === me)
+}
+
+/** 判断当前登录用户对目标仓库是否拥有写入权限（可编辑/提交文件、增删分支、合并 PR、触发 Actions） */
+export function canWriteRepo(
+  repo: { ownerLogin?: string; permissions?: { admin: boolean; push: boolean; pull: boolean } } | null | undefined,
+  fullName: string,
+  currentLogin: string
+): boolean {
+  if (repo?.permissions) return Boolean(repo.permissions.push || repo.permissions.admin)
+  return canAdminRepo(repo, fullName, currentLogin)
+}

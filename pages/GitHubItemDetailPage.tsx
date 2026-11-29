@@ -38,6 +38,7 @@ import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
+import { getVerifiedUser } from "../services/authStore"
 import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
 import { relativeTime } from "../utils/format"
 import {
@@ -52,9 +53,11 @@ import {
 export function GitHubItemDetailPage({
   fullName,
   number,
+  canWrite,
 }: {
   fullName: string
   number: number
+  canWrite?: boolean
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [item, setItem] = useState<GitHubIssueItem | null>(null)
@@ -217,21 +220,31 @@ export function GitHubItemDetailPage({
         topBarTrailing: item ? (
           <Menu title="操作" systemImage="ellipsis.circle">
             <Button title="发表评论" systemImage="bubble.left" action={() => void handleComment()} />
-            {item.isPullRequest && item.state === "open" && !item.merged ? (
-              <>
-                <Button title="合并 PR（Merge）" systemImage="arrow.triangle.merge" action={() => void handleMergePr("merge")} />
-                <Button title="压缩合并（Squash）" systemImage="arrow.triangle.merge" action={() => void handleMergePr("squash")} />
-                <Button title="变基合并（Rebase）" systemImage="arrow.triangle.merge" action={() => void handleMergePr("rebase")} />
-              </>
-            ) : null}
-            {!item.merged ? (
-              <Button
-                title={item.state === "open" ? `关闭 ${kind}` : `重新打开 ${kind}`}
-                systemImage={item.state === "open" ? "xmark.circle" : "arrow.uturn.left.circle"}
-                role={item.state === "open" ? "destructive" : undefined}
-                action={() => void handleToggleState()}
-              />
-            ) : null}
+            {(() => {
+              const me = (getVerifiedUser()?.login || "").toLowerCase()
+              const owner = (fullName.split("/")[0] || "").toLowerCase()
+              const allowRepoWrite = canWrite !== undefined ? canWrite : Boolean(me && me === owner)
+              const isAuthor = Boolean(me && item.author.login.toLowerCase() === me)
+              return (
+                <>
+                  {allowRepoWrite && item.isPullRequest && item.state === "open" && !item.merged ? (
+                    <>
+                      <Button title="合并 PR（Merge）" systemImage="arrow.triangle.merge" action={() => void handleMergePr("merge")} />
+                      <Button title="压缩合并（Squash）" systemImage="arrow.triangle.merge" action={() => void handleMergePr("squash")} />
+                      <Button title="变基合并（Rebase）" systemImage="arrow.triangle.merge" action={() => void handleMergePr("rebase")} />
+                    </>
+                  ) : null}
+                  {!item.merged && (allowRepoWrite || isAuthor) ? (
+                    <Button
+                      title={item.state === "open" ? `关闭 ${kind}` : `重新打开 ${kind}`}
+                      systemImage={item.state === "open" ? "xmark.circle" : "arrow.uturn.left.circle"}
+                      role={item.state === "open" ? "destructive" : undefined}
+                      action={() => void handleToggleState()}
+                    />
+                  ) : null}
+                </>
+              )
+            })()}
             {item.htmlUrl ? (
               <Button
                 title="在浏览器打开"

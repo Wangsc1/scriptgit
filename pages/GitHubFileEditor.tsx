@@ -35,6 +35,7 @@ export function GitHubFileEditor({
   branch,
   file,
   isNew = false,
+  readOnly = false,
   onClose,
   onSaved,
 }: {
@@ -42,10 +43,12 @@ export function GitHubFileEditor({
   branch: string
   file: RemoteTextFile
   isNew?: boolean
+  readOnly?: boolean
   onClose: () => void
   onSaved?: () => void
 }) {
   const session = useMemo(() => new GitHubFileSession(file, branch), [])
+  const effectiveReadOnly = readOnly || !!session.readOnlyReason
   const baselineTextRef = useRef<string>(file.text ?? "")
   const [createdSha, setCreatedSha] = useState(file.sha || "")
   const editor = useMemo(() => {
@@ -55,7 +58,7 @@ export function GitHubFileEditor({
         controller: createLocalCodeEditorController({
           content: file.text,
           ext: editorExtension(file.path),
-          readOnly: !!session.readOnlyReason,
+          readOnly: effectiveReadOnly,
         }),
         error: "",
       }
@@ -125,7 +128,7 @@ export function GitHubFileEditor({
     }
     selection.subscribe(onSelection)
 
-    if (controller && !session.readOnlyReason) {
+    if (controller && !effectiveReadOnly) {
       controller.onContentChanged = () => {
         if (!aliveRef.current) return
         const currentlyDirty = controller.content !== baselineTextRef.current
@@ -160,7 +163,7 @@ export function GitHubFileEditor({
     if (busy || closingRef.current) return
     closingRef.current = true
     try {
-      if (controller && !session.readOnlyReason) {
+      if (controller && !effectiveReadOnly) {
         const live = await controller.getContent()
         const dirty = isNew && !createdSha ? live.length > 0 : session.isDirty(live)
         if (dirty) {
@@ -179,7 +182,7 @@ export function GitHubFileEditor({
   }
 
   async function handleCommit() {
-    if (!controller || busy || session.readOnlyReason) return
+    if (!controller || busy || effectiveReadOnly) return
     const msg = commitMessage.trim()
     if (!msg) return
     setShowCommitAlert(false)
@@ -236,7 +239,7 @@ export function GitHubFileEditor({
       overlay={busy ? { alignment: "center", content: <BusyOverlay title="正在提交到 GitHub…" /> } : undefined}
       toolbar={{
         topBarLeading: <Button title="返回" action={() => void handleClose()} disabled={busy} />,
-        topBarTrailing: !session.readOnlyReason && controller ? (
+        topBarTrailing: !effectiveReadOnly && controller ? (
           <Button
             title="提交"
             action={() => setShowCommitAlert(true)}
@@ -277,7 +280,7 @@ export function GitHubFileEditor({
           {status}
         </Text>
       ) : null}
-      {hasChanges && controller !== null && !session.readOnlyReason ? (
+      {hasChanges && controller !== null && !effectiveReadOnly ? (
         <FileChangeSwitcher
           selection={selection}
           disabled={busy}

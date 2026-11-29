@@ -41,6 +41,7 @@ import {
   updateGist,
 } from "../api/githubApi"
 import type { GitHubGist, GitHubGistFile } from "../types/github"
+import { getVerifiedUser } from "../services/authStore"
 import { isGistPinned, togglePinnedGist } from "../services/remoteStore"
 import { deleteGistSnapshot, getGistSnapshot, saveGistSnapshot } from "../services/detailCache"
 import { AvatarView } from "../components/AvatarView"
@@ -105,12 +106,14 @@ function GistFileEditorView({
   gistId,
   filename,
   initialContent,
+  readOnly = false,
   onClose,
   onSaved,
 }: {
   gistId: string
   filename: string
   initialContent: string
+  readOnly?: boolean
   onClose: () => void
   onSaved: (updated: GitHubGist) => void
 }) {
@@ -121,7 +124,7 @@ function GistFileEditorView({
         controller: createLocalCodeEditorController({
           content: initialContent,
           ext: editorExt(filename),
-          readOnly: false,
+          readOnly,
         }),
         error: "",
       }
@@ -264,7 +267,7 @@ function GistFileEditorView({
       overlay={busy ? { alignment: "center", content: <BusyOverlay title="正在保存到 Gist…" /> } : undefined}
       toolbar={{
         topBarLeading: <Button title="返回" action={() => void handleClose()} disabled={busy} />,
-        topBarTrailing: controller ? (
+        topBarTrailing: !readOnly && controller ? (
           <Button title="保存" action={() => void handleSave()} disabled={busy} />
         ) : undefined,
       }}
@@ -568,6 +571,12 @@ export function GistDetailPage({
 
   const displayTitle = gist?.files[0]?.filename || "Gist 详情"
   const webUrl = gist?.htmlUrl || `https://gist.github.com/${gistId}`
+  const currentLogin = getVerifiedUser()?.login || ""
+  const isOwnGist = Boolean(
+    currentLogin &&
+      gist?.owner?.login &&
+      gist.owner.login.toLowerCase() === currentLogin.toLowerCase()
+  )
   const markdownPreviewFile = useMemo(
     () =>
       gist?.files.find(
@@ -639,10 +648,11 @@ export function GistDetailPage({
         onChanged: (presented: boolean) => { if (!presented) setEditingFile(null) },
         content: editingFile ? (
           <GistFileEditorView
-            key={`${gistId}:${editingFile.filename}`}
+            key={`${gistId}:${editingFile.filename}:${isOwnGist}`}
             gistId={gistId}
             filename={editingFile.filename}
             initialContent={editingFile.content}
+            readOnly={!isOwnGist}
             onClose={() => setEditingFile(null)}
             onSaved={(updated) => {
               setGist(updated)
@@ -677,8 +687,12 @@ export function GistDetailPage({
               systemImage={pinned ? "pin.slash" : "pin"}
               action={handleTogglePin}
             />
-            <Button title="新增文件" systemImage="doc.badge.plus" action={() => void handleAddFile()} />
-            <Button title="修改描述" systemImage="pencil" action={handleEditDescription} />
+            {isOwnGist ? (
+              <Button title="新增文件" systemImage="doc.badge.plus" action={() => void handleAddFile()} />
+            ) : null}
+            {isOwnGist ? (
+              <Button title="修改描述" systemImage="pencil" action={handleEditDescription} />
+            ) : null}
             <Button
               title="复制 Gist 链接"
               systemImage="link"
@@ -696,12 +710,14 @@ export function GistDetailPage({
                 }
               }}
             />
-            <Button
-              title="删除 Gist"
-              systemImage="trash"
-              role="destructive"
-              action={() => setShowDeleteAlert(true)}
-            />
+            {isOwnGist ? (
+              <Button
+                title="删除 Gist"
+                systemImage="trash"
+                role="destructive"
+                action={() => setShowDeleteAlert(true)}
+              />
+            ) : null}
           </Menu>
         ) : undefined,
       }}
@@ -781,7 +797,7 @@ export function GistDetailPage({
           <HStack alignment="center">
             <Text>代码与文件（{gist?.files.length ?? 0}）</Text>
             <Spacer />
-            {gist ? <Button title="新增" action={() => void handleAddFile()} /> : null}
+            {gist && isOwnGist ? <Button title="新增" action={() => void handleAddFile()} /> : null}
           </HStack>
         }
       >
@@ -818,12 +834,16 @@ export function GistDetailPage({
                         showToast("已复制 Raw 链接", "success")
                       }}
                     />,
-                    <Button
-                      title="重命名"
-                      tint="systemOrange"
-                      action={() => void handleRenameFile(file)}
-                    />,
-                    ...(gist.files.length > 1
+                    ...(isOwnGist
+                      ? [
+                          <Button
+                            title="重命名"
+                            tint="systemOrange"
+                            action={() => void handleRenameFile(file)}
+                          />,
+                        ]
+                      : []),
+                    ...(isOwnGist && gist.files.length > 1
                       ? [
                           <Button
                             title="删除"

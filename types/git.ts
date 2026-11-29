@@ -284,6 +284,12 @@ export interface GitHubRepo {
   archived?: boolean
   homepage?: string | null
   fork: boolean
+  /** 当前认证用户对该仓库的权限（仓库详情与本人仓库列表接口返回） */
+  permissions?: {
+    admin: boolean
+    push: boolean
+    pull: boolean
+  }
   /** 仓库详情接口才返回；列表中的 fork 需按需补查 */
   parent?: GitHubRepoParent
 }

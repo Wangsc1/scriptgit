@@ -56,11 +56,13 @@ export function GitHubFilesPage({
   initialBranch = "",
   dirPath = "",
   knownBranches,
+  canWrite = true,
 }: {
   fullName: string
   initialBranch?: string
   dirPath?: string
   knownBranches?: string[]
+  canWrite?: boolean
 }) {
   const isRoot = !dirPath
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -321,11 +323,12 @@ export function GitHubFilesPage({
         onChanged: (presented: boolean) => { if (!presented) setEditing(null) },
         content: editing ? (
           <GitHubFileEditor
-            key={`${editing.file.path}:${editing.file.sha}:${editing.isNew}`}
+            key={`${editing.file.path}:${editing.file.sha}:${editing.isNew}:${canWrite}`}
             fullName={fullName}
             branch={branch}
             file={editing.file}
             isNew={editing.isNew}
+            readOnly={!canWrite}
             onClose={() => setEditing(null)}
             onSaved={() => void reloadDir(branch, true)}
           />
@@ -344,7 +347,7 @@ export function GitHubFilesPage({
         ) : <></>,
       }}
       toolbar={{
-        topBarTrailing: branch ? (
+        topBarTrailing: branch && canWrite ? (
           <Menu title="新建" systemImage="plus">
             <Button title="新建文本文件" systemImage="doc.badge.plus" action={() => void handleCreateNewFile()} />
             <Button title="上传文件" systemImage="arrow.up.doc" action={() => void handleUploadFile(false)} />
@@ -404,6 +407,7 @@ export function GitHubFilesPage({
                       initialBranch={branch}
                       dirPath={entry.path}
                       knownBranches={branches}
+                      canWrite={canWrite}
                     />
                   }
                 >
@@ -437,16 +441,20 @@ export function GitHubFilesPage({
                         showToast("已复制 Raw 链接", "success")
                       }}
                     />,
-                    <Button
-                      title="重命名"
-                      tint="systemOrange"
-                      action={() => void handleRenameEntry(entry)}
-                    />,
-                    <Button
-                      title="删除"
-                      tint="systemRed"
-                      action={() => void handleDeleteEntry(entry)}
-                    />,
+                    ...(canWrite
+                      ? [
+                          <Button
+                            title="重命名"
+                            tint="systemOrange"
+                            action={() => void handleRenameEntry(entry)}
+                          />,
+                          <Button
+                            title="删除"
+                            tint="systemRed"
+                            action={() => void handleDeleteEntry(entry)}
+                          />,
+                        ]
+                      : []),
                   ],
                 }}
               >

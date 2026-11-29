@@ -32,6 +32,7 @@ import {
 import type { GitHubRepo } from "../types/git"
 import {
   deleteRepo,
+  forkRepo,
   getBranchCommitStats,
   getRepo,
   getRepoHomeSummary,
@@ -44,8 +45,10 @@ import {
   type RepoHomeSummary,
 } from "../api/githubApi"
 import type { ActionRun, GitHubBranch } from "../types/github"
-import { isRepoPinned, togglePinnedRepo } from "../services/remoteStore"
+import { getVerifiedUser, hasToken } from "../services/authStore"
+import { isRepoPinned, readCachedRepos, togglePinnedRepo, writeCachedRepos } from "../services/remoteStore"
 import { deleteRepoSnapshot, getRepoSnapshot, saveRepoSnapshot } from "../services/detailCache"
+import { canAdminRepo, canWriteRepo } from "../utils/github"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
@@ -78,6 +81,9 @@ const BADGE_BG = {
   orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
   red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
   gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
+  pillIdle: { light: "rgba(118, 118, 128, 0.10)", dark: "rgba(118, 118, 128, 0.22)" },
+  pillBorderIdle: { light: "rgba(60, 60, 67, 0.16)", dark: "rgba(235, 235, 245, 0.18)" },
+  pillBorderStar: { light: "rgba(255, 149, 0, 0.48)", dark: "rgba(255, 159, 10, 0.58)" },
 } as const
 
 function actionRunBrief(run: ActionRun): { icon: string; color: any; label: string } {
@@ -221,6 +227,14 @@ export function RepoDetailPage({
   const readmeLoadedRef = useRef(readmeLoaded)
   readmeLoadedRef.current = readmeLoaded
 
+  const currentLogin = getVerifiedUser()?.login || ""
+  const canAdmin = canAdminRepo(repo, fullName, currentLogin)
+  const canWrite = canWriteRepo(repo, fullName, currentLogin)
+  const isOwnRepo = Boolean(
+    currentLogin &&
+      (repo?.ownerLogin || fullName.split("/")[0] || "").toLowerCase() === currentLogin.toLowerCase()
+  )
+
   useEffect(() => {
     aliveRef.current = true
     const snap = getRepoSnapshot(fullName)
@@ -358,6 +372,10 @@ export function RepoDetailPage({
   }
 
   async function handleToggleStar() {
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token", "warning")
+      return
+    }
     const target = !starred
     setBusyMessage(target ? "正在添加星标…" : "正在取消星标…")
     try {
@@ -379,6 +397,45 @@ export function RepoDetailPage({
       showToast(target ? "已添加星标" : "已取消星标", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("星标操作失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleForkRepo() {
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token", "warning")
+      return
+    }
+    if (isOwnRepo) {
+      showToast("这是你自己的仓库，无需 Fork", "warning")
+      return
+    }
+    const ok = await Dialog.confirm({
+      title: "Fork 仓库到你的账号？",
+      message: `将「${fullName}」复刻到 @${currentLogin || "你的账号"} 下的仓库列表。`,
+      confirmLabel: "确认 Fork",
+    })
+    if (ok !== true) return
+    setBusyMessage(`正在 Fork ${fullName}…`)
+    try {
+      const forked = await forkRepo(fullName)
+      if (!aliveRef.current) return
+      try {
+        const cached = readCachedRepos().repos
+        const nextCached = [forked, ...cached.filter((r) => r.fullName.toLowerCase() !== forked.fullName.toLowerCase())]
+        writeCachedRepos(nextCached)
+      } catch {
+        // 忽略缓存写入异常
+      }
+      if (repo) {
+        const nextRepo = { ...repo, forksCount: (repo.forksCount || 0) + 1 }
+        setRepo(nextRepo)
+        onRepoUpdated?.(nextRepo)
+      }
+      showToast(`已 Fork 为 ${forked.fullName}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("Fork 失败：" + String(e?.message || e), "error")
     } finally {
       if (aliveRef.current) setBusyMessage(null)
     }
@@ -577,23 +634,34 @@ export function RepoDetailPage({
               systemImage={starred ? "star.slash" : "star"}
               action={() => void handleToggleStar()}
             />
+            {!isOwnRepo ? (
+              <Button
+                title="Fork 仓库"
+                systemImage="arrow.triangle.branch"
+                action={() => void handleForkRepo()}
+              />
+            ) : null}
             <Button
               title={pinned ? "取消置顶" : "置顶仓库"}
               systemImage={pinned ? "pin.slash" : "pin"}
               action={handleTogglePin}
             />
-            <Button
-              title="修改仓库简介"
-              systemImage="pencil"
-              action={() => void handleEditDescription()}
-              disabled={!repo}
-            />
-            <Button
-              title={repo?.private ? "设为公开仓库" : "设为私有仓库"}
-              systemImage={repo?.private ? "globe" : "lock"}
-              action={() => void handleToggleVisibility()}
-              disabled={!repo}
-            />
+            {canAdmin ? (
+              <Button
+                title="修改仓库简介"
+                systemImage="pencil"
+                action={() => handleEditDescription()}
+                disabled={!repo}
+              />
+            ) : null}
+            {canAdmin ? (
+              <Button
+                title={repo?.private ? "设为公开仓库" : "设为私有仓库"}
+                systemImage={repo?.private ? "globe" : "lock"}
+                action={() => void handleToggleVisibility()}
+                disabled={!repo}
+              />
+            ) : null}
             <Button
               title="复制 GitHub 链接"
               systemImage="link"
@@ -611,12 +679,14 @@ export function RepoDetailPage({
                 }
               }}
             />
-            <Button
-              title="删除仓库"
-              systemImage="trash"
-              role="destructive"
-              action={() => setShowDeleteAlert(true)}
-            />
+            {canAdmin ? (
+              <Button
+                title="删除仓库"
+                systemImage="trash"
+                role="destructive"
+                action={() => setShowDeleteAlert(true)}
+              />
+            ) : null}
           </Menu>
         ),
       }}
@@ -655,25 +725,72 @@ export function RepoDetailPage({
             </Text>
           ) : null}
 
-          <HStack alignment="center" spacing={12}>
+          <HStack alignment="center" spacing={10} padding={{ top: 2 }}>
             <Button buttonStyle="plain" action={() => void handleToggleStar()}>
-              <HStack alignment="center" spacing={3}>
+              <HStack
+                alignment="center"
+                spacing={6}
+                padding={{ horizontal: 12, vertical: 7 }}
+                background={
+                  <RoundedRectangle
+                    cornerRadius={10}
+                    fill={starred ? BADGE_BG.orange : BADGE_BG.pillIdle}
+                  />
+                }
+                overlay={
+                  <RoundedRectangle
+                    cornerRadius={10}
+                    stroke={{
+                      shapeStyle: starred ? BADGE_BG.pillBorderStar : BADGE_BG.pillBorderIdle,
+                      strokeStyle: { lineWidth: 1 },
+                    }}
+                  />
+                }
+                fixedSize
+              >
                 <Image
                   systemName={starred ? "star.fill" : "star"}
-                  font={12}
-                  foregroundStyle={starred ? COLOR_ORANGE : COLOR_SECONDARY_LABEL}
+                  font={13}
+                  fontWeight="semibold"
+                  foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
                 />
-                <Text font={12} foregroundStyle={starred ? COLOR_ORANGE : COLOR_SECONDARY_LABEL}>
-                  {repo?.stargazersCount ?? 0}
+                <Text
+                  font={13}
+                  fontWeight="semibold"
+                  foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
+                  lineLimit={1}
+                >
+                  {`${starred ? "已星标" : "Star"} · ${repo?.stargazersCount ?? 0}`}
                 </Text>
               </HStack>
             </Button>
-            <HStack alignment="center" spacing={3}>
-              <ForkIcon size={12} />
-              <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {repo?.forksCount ?? 0}
-              </Text>
-            </HStack>
+
+            <Button buttonStyle="plain" action={() => void handleForkRepo()}>
+              <HStack
+                alignment="center"
+                spacing={6}
+                padding={{ horizontal: 12, vertical: 7 }}
+                background={<RoundedRectangle cornerRadius={10} fill={BADGE_BG.pillIdle} />}
+                overlay={
+                  <RoundedRectangle
+                    cornerRadius={10}
+                    stroke={{
+                      shapeStyle: BADGE_BG.pillBorderIdle,
+                      strokeStyle: { lineWidth: 1 },
+                    }}
+                  />
+                }
+                fixedSize
+              >
+                <ForkIcon size={13} lightColor="#1c1c1e" darkColor="#f2f2f7" />
+                <Text font={13} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                  {`Fork · ${repo?.forksCount ?? 0}`}
+                </Text>
+              </HStack>
+            </Button>
+          </HStack>
+
+          <HStack alignment="center" spacing={10}>
             {repo?.language ? (
               <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
                 {repo.language}
@@ -692,7 +809,7 @@ export function RepoDetailPage({
       </Section>
 
       <Section>
-        <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={0} />}>
+        <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={0} canWrite={canWrite} />}>
           <NavItemRow
             icon="smallcircle.filled.circle"
             title="Issues"
@@ -702,7 +819,7 @@ export function RepoDetailPage({
           />
         </NavigationLink>
 
-        <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={1} />}>
+        <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={1} canWrite={canWrite} />}>
           <NavItemRow
             icon="arrow.triangle.merge"
             title="Pull Requests"
@@ -712,7 +829,7 @@ export function RepoDetailPage({
           />
         </NavigationLink>
 
-        <NavigationLink destination={<ActionsPage fullName={fullName} />}>
+        <NavigationLink destination={<ActionsPage fullName={fullName} canWrite={canWrite} />}>
           <NavItemRow
             icon="play.circle.fill"
             title="Actions"
@@ -782,7 +899,13 @@ export function RepoDetailPage({
         </HStack>
 
         <NavigationLink
-          destination={<GitHubFilesPage fullName={fullName} initialBranch={branch || repo?.defaultBranch || ""} />}
+          destination={
+            <GitHubFilesPage
+              fullName={fullName}
+              initialBranch={branch || repo?.defaultBranch || ""}
+              canWrite={canWrite}
+            />
+          }
         >
           <NavItemRow
             icon="chevron.left.forwardslash.chevron.right"
@@ -810,6 +933,7 @@ export function RepoDetailPage({
             <RemoteBranchesPage
               fullName={fullName}
               defaultBranch={repo?.defaultBranch || branch || "main"}
+              canWrite={canWrite}
               onChanged={() => void loadAll(branch, false)}
             />
           }

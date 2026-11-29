@@ -130,6 +130,13 @@ function mapRepo(data: any): GitHubRepo {
     archived: !!data.archived,
     homepage: data.homepage ?? null,
     fork: !!data.fork,
+    permissions: data.permissions && typeof data.permissions === "object"
+      ? {
+          admin: !!data.permissions.admin,
+          push: !!(data.permissions.push || data.permissions.maintain || data.permissions.admin),
+          pull: data.permissions.pull !== false,
+        }
+      : undefined,
     parent: parent
       ? {
           fullName: parent.full_name,
@@ -1356,6 +1363,12 @@ export async function starRepo(fullName: string): Promise<void> {
 /** 取消仓库星标 */
 export async function unstarRepo(fullName: string): Promise<void> {
   await ghFetch(`/user/starred/${encodeRepo(fullName)}`, { method: "DELETE" })
+}
+
+/** 将目标仓库 Fork 到当前登录账号 */
+export async function forkRepo(fullName: string): Promise<GitHubRepo> {
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/forks`, { method: "POST" })
+  return mapRepo(data)
 }
 
 /** 更新仓库元信息（简介 / 可见性 / 默认分支 / 主页 / 归档） */

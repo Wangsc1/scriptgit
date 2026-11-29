@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.14')
+    assert.equal(pkg.version, '2.15')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -209,6 +209,7 @@ async function main() {
       if (url.endsWith('/notifications') && opts.method === 'PUT') {
         return { ok: true, status: 202, json: async () => { throw new SyntaxError('JSON Parse error: Unexpected EOF') }, text: async () => '', headers: new Map() }
       }
+      if (url.endsWith('/repos/crhywun/g1-acq/forks') && opts.method === 'POST') return okJson({ name: 'g1-acq', full_name: 'Wangsc1/g1-acq', clone_url: '', html_url: 'https://github.com/Wangsc1/g1-acq', owner: { login: 'Wangsc1', avatar_url: '' }, private: false, description: 'forked', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', stargazers_count: 0, fork: true, permissions: { admin: true, push: true, pull: true } }, 202)
       if (url.endsWith('/repos/Wangsc1/scriptgit') && opts.method === 'PATCH') return okJson({ name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: '', private: true, description: 'edited', default_branch: 'main', updated_at: '', stargazers_count: 0, fork: false })
       return okJson({})
     }
@@ -275,6 +276,9 @@ async function main() {
     await api.deleteGist('gist1')
     const patchedRepo = await api.updateRepoSettings('Wangsc1/scriptgit', { description: 'edited', private: true })
     assert.equal(patchedRepo.private, true)
+    const forked = await api.forkRepo('crhywun/g1-acq')
+    assert.equal(forked.fullName, 'Wangsc1/g1-acq')
+    assert.equal(forked.permissions.admin, true)
     const homeSummary = await api.getRepoHomeSummary('Wangsc1/scriptgit', 'main', 3)
     assert.equal(homeSummary.commitsCount, 11)
     assert.equal(homeSummary.latestCommit.message, 'feat: home summary')
@@ -371,6 +375,8 @@ async function main() {
     assert.ok(detailSrc.includes('getRepoReadme'), 'RepoDetailPage fetches README')
     assert.ok(detailSrc.includes('content={readme.content}'), 'RepoDetailPage passes content prop to GitHubMarkdown')
     assert.ok(detailSrc.includes('getRepoHomeSummary'), 'RepoDetailPage fetches repo home summary stats')
+    assert.ok(detailSrc.includes('handleForkRepo'), 'RepoDetailPage makes Fork button interactive')
+    assert.ok(detailSrc.includes('canAdmin ?'), 'RepoDetailPage hides admin-only menu items for other users repos')
     assert.equal(detailSrc.includes('latestCommitSubtitle'), false, 'Commits row displays count only without commit detail subtitle')
     assert.equal(detailSrc.includes('BADGE_BG.card'), false, 'Releases row does not render inner preview box')
     assert.ok(detailSrc.includes('latestReleaseSubtitle'), 'Releases row shows version and time inline')
@@ -379,6 +385,25 @@ async function main() {
     assert.equal(detailSrc.includes('tuningfork'), false, 'RepoDetailPage uses custom ForkIcon instead of tuningfork')
     assert.ok(detailSrc.includes('ForkIcon'), 'RepoDetailPage uses ForkIcon')
     h2.unmount()
+
+    const ghPerm = load('utils/github.ts')
+    assert.equal(ghPerm.canAdminRepo({ ownerLogin: 'crhywun' }, 'crhywun/g1-acq', 'Wangsc1'), false)
+    assert.equal(ghPerm.canWriteRepo({ ownerLogin: 'crhywun' }, 'crhywun/g1-acq', 'Wangsc1'), false)
+    assert.equal(ghPerm.canAdminRepo({ ownerLogin: 'Wangsc1' }, 'Wangsc1/scriptgit', 'Wangsc1'), true)
+    assert.equal(ghPerm.canWriteRepo({ ownerLogin: 'crhywun', permissions: { admin: false, push: true, pull: true } }, 'crhywun/g1-acq', 'Wangsc1'), true)
+    assert.equal(ghPerm.canAdminRepo({ ownerLogin: 'crhywun', permissions: { admin: false, push: true, pull: true } }, 'crhywun/g1-acq', 'Wangsc1'), false)
+
+    // 确认他人仓库在 RepoDetailPage 的右上角菜单中隐藏修改简介/私有/删仓菜单项
+    const hOther = mount(RepoDetailPage, { fullName: 'crhywun/g1-acq', initialRepo: { name: 'g1-acq', fullName: 'crhywun/g1-acq', ownerLogin: 'crhywun', url: '', private: false, description: 'other', defaultBranch: 'main', updatedAt: '2026-11-29T00:00:00Z', stargazersCount: 1864, forksCount: 428, fork: false } })
+    const sOtherMenu = JSON.stringify(expand(hOther.tree.props.toolbar.topBarTrailing))
+    assert.equal(sOtherMenu.includes('修改仓库简介'), false, 'other repo hides edit description in menu')
+    assert.equal(sOtherMenu.includes('设为私有仓库'), false, 'other repo hides set private in menu')
+    assert.equal(sOtherMenu.includes('删除仓库'), false, 'other repo hides delete repo in menu')
+    assert.ok(sOtherMenu.includes('Fork 仓库'), 'other repo offers Fork action in menu')
+    const sOther = JSON.stringify(expand(hOther.tree))
+    assert.ok(sOther.includes('Star · 1864') || sOther.includes('已星标 · 1864'), 'prominent clickable Star pill shown')
+    assert.ok(sOther.includes('Fork · 428'), 'prominent clickable Fork pill shown')
+    hOther.unmount()
 
     const editorSrc = fs.readFileSync(path.join(root, 'pages/GitHubFileEditor.tsx'), 'utf8')
     assert.ok(editorSrc.includes('FileChangeSwitcher'), 'GitHubFileEditor displays bottom +/- FileChangeSwitcher after editing')

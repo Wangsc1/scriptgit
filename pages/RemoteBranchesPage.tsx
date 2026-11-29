@@ -64,10 +64,12 @@ function BranchTag({ text, fgColor, bgColor }: { text: string; fgColor: string; 
 export function RemoteBranchesPage({
   fullName,
   defaultBranch: initialDefault,
+  canWrite = true,
   onChanged,
 }: {
   fullName: string
   defaultBranch: string
+  canWrite?: boolean
   onChanged?: () => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -210,14 +212,14 @@ export function RemoteBranchesPage({
         ),
       }}
       toolbar={{
-        topBarTrailing: (
+        topBarTrailing: canWrite ? (
           <Button
             title="新建分支"
             systemImage="plus"
             disabled={branches.length === 0}
             action={() => { setCreateError(null); setShowCreate(true) }}
           />
-        ),
+        ) : undefined,
       }}
     >
       {branchNames.length >= 2 ? (
@@ -264,7 +266,7 @@ export function RemoteBranchesPage({
                 spacing={8}
                 padding={{ vertical: 2 }}
                 trailingSwipeActions={
-                  !isDefault
+                  canWrite && !isDefault
                     ? {
                         allowsFullSwipe: false,
                         actions: [
