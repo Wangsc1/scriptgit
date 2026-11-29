@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.13')
+    assert.equal(pkg.version, '2.14')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -134,6 +134,11 @@ async function main() {
         text: async () => JSON.stringify(data),
         headers: new Map(Object.entries(extraHeaders)),
       })
+      if (url.includes('/search/repositories?')) return okJson({ total_count: 1, items: [{ name: 'black', full_name: 'psf/black', clone_url: 'https://github.com/psf/black.git', html_url: 'https://github.com/psf/black', owner: { login: 'psf', avatar_url: '' }, private: false, disabled: false, description: 'The uncompromising Python code formatter', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', stargazers_count: 39000, forks_count: 2500, open_issues_count: 100, language: 'Python', archived: false, fork: false }] })
+      if (url.includes('/search/users?') && url.includes('type%3Aorg')) return okJson({ total_count: 1, items: [{ login: 'black-org', avatar_url: '', type: 'Organization', html_url: 'https://github.com/black-org' }] })
+      if (url.includes('/search/users?') && url.includes('type%3Auser')) return okJson({ total_count: 1, items: [{ login: 'black-dev', avatar_url: '', type: 'User', html_url: 'https://github.com/black-dev' }] })
+      if (url.endsWith('/users/black-dev')) return okJson({ login: 'black-dev', name: 'Black Dev', avatar_url: '', bio: 'builder', company: null, location: null, blog: null, type: 'User', public_repos: 5, followers: 10, following: 2, html_url: 'https://github.com/black-dev' })
+      if (url.includes('/users/black-dev/repos?')) return okJson([{ name: 'demo', full_name: 'black-dev/demo', clone_url: '', html_url: '', owner: { login: 'black-dev', avatar_url: '' }, private: false, disabled: false, description: 'demo', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', stargazers_count: 1, fork: false }])
       if (url.includes('/user/repos')) return okJson([
         { name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: 'https://github.com/Wangsc1/scriptgit.git', html_url: 'https://github.com/Wangsc1/scriptgit', owner: { login: 'Wangsc1', avatar_url: 'https://avatars.githubusercontent.com/u/1' }, private: false, disabled: false, description: 'GitHub client', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', pushed_at: '2026-11-29T01:00:00Z', stargazers_count: 10, forks_count: 2, open_issues_count: 3, language: 'TypeScript', archived: false, fork: false },
         { name: 'scripts', full_name: 'Wangsc1/scripts', clone_url: 'https://github.com/Wangsc1/scripts.git', html_url: 'https://github.com/Wangsc1/scripts', owner: { login: 'Wangsc1', avatar_url: '' }, private: false, disabled: true, description: 'DMCA disabled fork', default_branch: 'main', updated_at: '2020-11-09T00:00:00Z', pushed_at: '2020-11-09T00:00:00Z', stargazers_count: 0, forks_count: 0, open_issues_count: 0, language: 'JavaScript', archived: false, fork: true },
@@ -211,6 +216,16 @@ async function main() {
     const api = load('api/githubApi.ts')
     const repos = await api.listAllMyRepos()
     assert.equal(repos.length, 1, 'filters out disabled DMCA repos like Wangsc1/scripts')
+    const searchReposRes = await api.searchRepositories('black')
+    assert.equal(searchReposRes.repos[0].fullName, 'psf/black')
+    const searchUsersRes = await api.searchAccounts('black', 'user')
+    assert.equal(searchUsersRes.items[0].login, 'black-dev')
+    const searchOrgsRes = await api.searchAccounts('black', 'org')
+    assert.equal(searchOrgsRes.items[0].login, 'black-org')
+    const prof = await api.getGitHubProfile('black-dev')
+    assert.equal(prof.name, 'Black Dev')
+    const profRepos = await api.listAccountRepos('black-dev', 'user')
+    assert.equal(profRepos.repos[0].fullName, 'black-dev/demo')
     assert.equal(repos[0].language, 'TypeScript')
     assert.equal(repos[0].forksCount, 2)
     const starred = await api.listStarredRepos()
@@ -324,7 +339,20 @@ async function main() {
     assert.equal(listSrc.includes('FilledSegmentedControl'), false, 'RepoListPage uses top overview tiles instead of redundant segmented control')
     assert.equal(listSrc.includes('tuningfork'), false, 'RepoListPage uses custom ForkIcon instead of tuningfork')
     assert.ok(listSrc.includes('ForkIcon'), 'RepoListPage uses ForkIcon')
+    assert.ok(listSrc.includes('title="搜索 GitHub"'), 'RepoListPage top-right menu opens GitHub search')
+    assert.equal(listSrc.includes('打开任意仓库'), false, 'RepoListPage replaced open-any-repo prompt with GitHub search')
     h1.unmount()
+
+    const { GitHubSearchPage } = load('pages/GitHubSearchPage.tsx')
+    const hs = mount(GitHubSearchPage, {})
+    assert.equal(hs.tree.type, 'List')
+    assert.equal(hs.tree.props.navigationTitle, '搜索 GitHub')
+    const searchSrc = fs.readFileSync(path.join(root, 'pages/GitHubSearchPage.tsx'), 'utf8')
+    assert.ok(searchSrc.includes('的仓库') && searchSrc.includes('的人员') && searchSrc.includes('的组织'), 'GitHubSearchPage provides repo/user/org search categories')
+    assert.equal(searchSrc.includes('的议题'), false, 'GitHubSearchPage omits issues search')
+    assert.equal(searchSrc.includes('的拉取请求'), false, 'GitHubSearchPage omits PR search')
+    assert.equal(searchSrc.includes('的代码'), false, 'GitHubSearchPage omits code search')
+    hs.unmount()
 
     const { RepoDetailPage } = load('pages/RepoDetailPage.tsx')
     const h2 = mount(RepoDetailPage, { fullName: 'Wangsc1/scriptgit', initialRepo: { name: 'scriptgit', fullName: 'Wangsc1/scriptgit', url: '', private: false, description: 'test', defaultBranch: 'main', updatedAt: '2026-11-29T00:00:00Z', stargazersCount: 3, fork: false } })

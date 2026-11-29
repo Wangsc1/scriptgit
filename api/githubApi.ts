@@ -1183,6 +1183,128 @@ export async function searchGitHubUsers(query: string, page = 1): Promise<GitHub
   }
 }
 
+export interface GitHubAccountSummary {
+  login: string
+  avatarUrl: string
+  type: "User" | "Organization"
+  htmlUrl: string
+}
+
+export interface GitHubProfile {
+  login: string
+  name: string | null
+  avatarUrl: string
+  bio: string | null
+  company: string | null
+  location: string | null
+  blog: string | null
+  type: "User" | "Organization"
+  publicRepos: number
+  followers: number
+  following: number
+  htmlUrl: string
+}
+
+/** 搜索 GitHub 仓库（公开及当前 Token 有权访问的仓库） */
+export async function searchRepositories(
+  query: string,
+  page = 1,
+  perPage = 30
+): Promise<{ repos: GitHubRepo[]; total: number; hasMore: boolean }> {
+  const q = query.trim()
+  if (!q) return { repos: [], total: 0, hasMore: false }
+  const safePage = Math.max(1, Math.min(34, Math.floor(page)))
+  const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const data = await ghFetch(
+    `/search/repositories?q=${encodeURIComponent(q)}&per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  const items = Array.isArray(data?.items) ? data.items : []
+  const total = Math.max(0, Number(data?.total_count || 0))
+  return {
+    repos: items.filter((item: any) => !item?.disabled).map(mapRepo),
+    total,
+    hasMore: safePage * safePerPage < Math.min(total, 1000) && items.length >= safePerPage,
+  }
+}
+
+/** 搜索 GitHub 人员（type:user）或组织（type:org） */
+export async function searchAccounts(
+  query: string,
+  kind: "user" | "org",
+  page = 1,
+  perPage = 30
+): Promise<{ items: GitHubAccountSummary[]; total: number; hasMore: boolean }> {
+  const q = query.trim()
+  if (!q) return { items: [], total: 0, hasMore: false }
+  const safePage = Math.max(1, Math.min(34, Math.floor(page)))
+  const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const fullQuery = `${q} type:${kind}`
+  const data = await ghFetch(
+    `/search/users?q=${encodeURIComponent(fullQuery)}&per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  const raw = Array.isArray(data?.items) ? data.items : []
+  const total = Math.max(0, Number(data?.total_count || 0))
+  const items: GitHubAccountSummary[] = raw
+    .map((item: any) => ({
+      login: String(item.login || ""),
+      avatarUrl: String(item.avatar_url || ""),
+      type: item.type === "Organization" ? ("Organization" as const) : ("User" as const),
+      htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
+    }))
+    .filter((a: GitHubAccountSummary) => a.login)
+  return {
+    items,
+    total,
+    hasMore: safePage * safePerPage < Math.min(total, 1000) && raw.length >= safePerPage,
+  }
+}
+
+/** 获取指定 GitHub 人员或组织的公开主页资料 */
+export async function getGitHubProfile(login: string): Promise<GitHubProfile> {
+  const clean = login.trim()
+  if (!clean) throw new Error("用户名不能为空")
+  const data = await ghFetch(`/users/${encodeURIComponent(clean)}`, { requireToken: false })
+  return {
+    login: String(data?.login || clean),
+    name: data?.name ? String(data.name) : null,
+    avatarUrl: String(data?.avatar_url || ""),
+    bio: data?.bio ? String(data.bio) : null,
+    company: data?.company ? String(data.company) : null,
+    location: data?.location ? String(data.location) : null,
+    blog: data?.blog ? String(data.blog) : null,
+    type: data?.type === "Organization" ? "Organization" : "User",
+    publicRepos: Number(data?.public_repos || 0),
+    followers: Number(data?.followers || 0),
+    following: Number(data?.following || 0),
+    htmlUrl: String(data?.html_url || `https://github.com/${clean}`),
+  }
+}
+
+/** 拉取指定人员或组织的公开仓库列表（按最近更新倒序） */
+export async function listAccountRepos(
+  login: string,
+  kind: "user" | "org",
+  page = 1,
+  perPage = 30
+): Promise<{ repos: GitHubRepo[]; hasMore: boolean }> {
+  const clean = login.trim()
+  if (!clean) return { repos: [], hasMore: false }
+  const safePage = Math.max(1, Math.floor(page))
+  const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
+  const base = kind === "org" ? `/orgs/${encodeURIComponent(clean)}/repos` : `/users/${encodeURIComponent(clean)}/repos`
+  const data = await ghFetch(
+    `${base}?sort=updated&direction=desc&per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { repos: [], hasMore: false }
+  return {
+    repos: data.filter((item: any) => !item?.disabled).map(mapRepo),
+    hasMore: data.length >= safePerPage,
+  }
+}
+
 // ===== 纯远端仓库管理、提交、分支、对比、Releases 与 Gists API =====
 
 /** 拉取当前登录账号的全部可访问仓库（按最近更新倒序；自动过滤 GitHub 已禁用的 disabled 仓库以与网页端一致） */

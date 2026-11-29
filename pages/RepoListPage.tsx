@@ -3,7 +3,7 @@
  *
  * - 直接从 GitHub API 拉取本人仓库、点过星标的仓库与手动关注的外部仓库，缓存于本地 Storage 秒开
  * - 支持顶部四格概览（我的仓库 / 已星标 / 已置顶 / 私有）、原生液态玻璃分段筛选（全部 / 星标 / 置顶 / 私有）、关键词搜索
- * - 支持新建仓库、按 owner/repo 打开任意仓库、左滑置顶 / 取消星标 / 切换可见性 / 删除
+ * - 支持新建仓库、全局搜索 GitHub（仓库/人员/组织）、左滑置顶 / 取消星标 / 切换可见性 / 删除
  */
 
 import {
@@ -37,7 +37,6 @@ import {
   createRepo,
   createRepoTextFile,
   deleteRepo,
-  getRepo,
   listAllMyRepos,
   listStarredRepos,
   unstarRepo,
@@ -52,7 +51,6 @@ import {
   removeBookmarkedRepo,
   removePinnedRepo,
   togglePinnedRepo,
-  upsertBookmarkedRepo,
   writeCachedRepos,
   writeCachedStarredRepos,
 } from "../services/remoteStore"
@@ -69,6 +67,7 @@ import { FormRow } from "../components/FormRow"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { RepoDetailPage } from "./RepoDetailPage"
+import { GitHubSearchPage } from "./GitHubSearchPage"
 import { relativeTime } from "../utils/format"
 import {
   COLOR_ACCENT,
@@ -353,6 +352,7 @@ export function RepoListPage() {
   const [createInitReadme, setCreateInitReadme] = useState(true)
   const [createBusy, setCreateBusy] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [showSearch, setShowSearch] = useState(false)
 
   const [pendingDelete, setPendingDelete] = useState<GitHubRepo | null>(null)
 
@@ -507,30 +507,6 @@ export function RepoListPage() {
     )
   }, [personalRepos, starredRepos, allUniqueRepos, filter, query, pinSet])
 
-  async function handleOpenAnyRepo() {
-    const input = await Dialog.prompt({
-      title: "打开 GitHub 仓库",
-      message: "输入 owner/repo（例如 facebook/react），将加入关注列表并立即访问。",
-      placeholder: "owner/repo",
-      confirmLabel: "打开",
-      cancelLabel: "取消",
-    })
-    if (!input || !input.trim()) return
-    const cleaned = input.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "")
-    setBusyMessage(`正在读取 ${cleaned}…`)
-    try {
-      const detail = await getRepo(cleaned)
-      const nextBookmarks = upsertBookmarkedRepo(detail)
-      if (!aliveRef.current) return
-      setBookmarked(nextBookmarks)
-      showToast(`已添加 ${detail.fullName}`, "success")
-    } catch (e: any) {
-      if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
-    } finally {
-      if (aliveRef.current) setBusyMessage(null)
-    }
-  }
-
   async function handleCreateRepo() {
     const name = createName.trim()
     if (!name) {
@@ -667,6 +643,11 @@ export function RepoListPage() {
             }
           : undefined
       }
+      navigationDestination={{
+        isPresented: showSearch,
+        onChanged: (presented: boolean) => { if (!presented) setShowSearch(false) },
+        content: showSearch ? <GitHubSearchPage /> : <Text />,
+      }}
       sheet={{
         isPresented: showCreate,
         onChanged: (presented: boolean) => {
@@ -738,9 +719,9 @@ export function RepoListPage() {
                 />
               ) : null}
               <Button
-                title="打开任意仓库（owner/repo）"
+                title="搜索 GitHub"
                 systemImage="magnifyingglass"
-                action={() => void handleOpenAnyRepo()}
+                action={() => setShowSearch(true)}
               />
             </Menu>
           </ToolbarItem>
@@ -784,10 +765,10 @@ export function RepoListPage() {
             <Text font="subheadline" foregroundStyle={COLOR_SECONDARY_LABEL} multilineTextAlignment="center">
               前往底部「设置」页填入 GitHub Personal Access Token 后，即可直接管理全部远端仓库、星标仓库、代码、Issues、PR、Actions 与 Gist。
             </Text>
-            <Button buttonStyle="plain" action={() => void handleOpenAnyRepo()}>
+            <Button buttonStyle="plain" action={() => setShowSearch(true)}>
               <ZStack alignment="center" background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}>
                 <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} padding={{ horizontal: 16, vertical: 10 }}>
-                  先浏览公开仓库（owner/repo）
+                  先搜索公开仓库、人员或组织
                 </Text>
               </ZStack>
             </Button>

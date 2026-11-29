@@ -25,6 +25,7 @@ const KEYS = {
   cachedStarredGists: PREFIX + "cachedStarredGists",
   cachedNotifications: PREFIX + "cachedNotifications",
   cachedNotificationActivities: PREFIX + "cachedNotificationActivities",
+  searchHistory: PREFIX + "searchHistory",
 } as const
 
 export interface RemoteReposCache {
@@ -212,6 +213,29 @@ export function writeCachedNotificationActivities(
   const slice = keys.length > 120 ? keys.slice(keys.length - 120) : keys
   for (const k of slice) trimmed[k] = map[k]
   Storage.set(KEYS.cachedNotificationActivities, trimmed)
+}
+
+// === GitHub 搜索历史 ===
+
+export function readSearchHistory(): string[] {
+  const raw = Storage.get<string[]>(KEYS.searchHistory)
+  return Array.isArray(raw) ? raw.filter((v) => typeof v === "string" && v.trim().length > 0) : []
+}
+
+export function addSearchHistory(term: string): string[] {
+  const clean = term.trim()
+  if (!clean) return readSearchHistory()
+  const current = readSearchHistory()
+  const next = [
+    clean,
+    ...current.filter((item) => item.toLowerCase() !== clean.toLowerCase()),
+  ].slice(0, 8)
+  Storage.set(KEYS.searchHistory, next)
+  return next
+}
+
+export function clearSearchHistory(): void {
+  Storage.remove(KEYS.searchHistory)
 }
 
 export function clearRemoteCaches(): void {
