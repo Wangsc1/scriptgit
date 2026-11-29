@@ -32,6 +32,7 @@ import {
 import type { GitHubCodeSearchHit, GitHubTreeItem } from "../types/github"
 import type { RemoteTextFile } from "../services/githubFileSession"
 import { hasToken } from "../services/authStore"
+import { getRepoSnapshot } from "../services/detailCache"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
 import { ImageViewer } from "../components/ImageViewer"
@@ -81,9 +82,10 @@ export function RepoCodeSearchPage({
   const [codeSearchedQuery, setCodeSearchedQuery] = useState("")
 
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
-  const [editing, setEditing] = useState<RemoteTextFile | null>(null)
+  const [editing, setEditing] = useState<{ file: RemoteTextFile; branch: string } | null>(null)
   const [previewImage, setPreviewImage] = useState<{ id: string; url: string } | null>(null)
   const aliveRef = useRef(true)
+  const defaultBranch = getRepoSnapshot(fullName)?.repo.defaultBranch || branch
 
   useEffect(() => {
     aliveRef.current = true
@@ -153,12 +155,26 @@ export function RepoCodeSearchPage({
     }
   }
 
-  async function openRepoFile(filePath: string) {
+  async function openRepoFile(filePath: string, preferredBranch = branch) {
     const name = filePath.split("/").pop() || filePath
+    const tryBranches =
+      preferredBranch && preferredBranch !== branch
+        ? [preferredBranch, branch]
+        : [branch]
     if (IMAGE_EXT_RE.test(filePath)) {
       setBusyMessage(`正在加载 ${name}…`)
       try {
-        const url = await loadRepoImageDataUrl(fullName, branch, filePath)
+        let url = ""
+        let lastErr: any = null
+        for (const b of tryBranches) {
+          try {
+            url = await loadRepoImageDataUrl(fullName, b, filePath)
+            break
+          } catch (e) {
+            lastErr = e
+          }
+        }
+        if (!url) throw lastErr
         if (aliveRef.current) setPreviewImage({ id: `${filePath}-${Date.now()}`, url })
       } catch (e: any) {
         if (aliveRef.current) showToast("加载图片失败：" + String(e?.message || e), "error")
@@ -169,8 +185,20 @@ export function RepoCodeSearchPage({
     }
     setBusyMessage(`正在读取 ${name}…`)
     try {
-      const loaded = await loadRepoTextFile(fullName, branch, filePath)
-      if (aliveRef.current) setEditing(loaded)
+      let loaded: RemoteTextFile | null = null
+      let targetBranch = branch
+      let lastErr: any = null
+      for (const b of tryBranches) {
+        try {
+          loaded = await loadRepoTextFile(fullName, b, filePath)
+          targetBranch = b
+          break
+        } catch (e) {
+          lastErr = e
+        }
+      }
+      if (!loaded) throw lastErr
+      if (aliveRef.current) setEditing({ file: loaded, branch: targetBranch })
     } catch (e: any) {
       if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
     } finally {
@@ -204,10 +232,10 @@ export function RepoCodeSearchPage({
         onChanged: (presented: boolean) => { if (!presented) setEditing(null) },
         content: editing ? (
           <GitHubFileEditor
-            key={`${editing.path}:${editing.sha}:${canWrite}`}
+            key={`${editing.branch}:${editing.file.path}:${editing.file.sha}:${canWrite}`}
             fullName={fullName}
-            branch={branch}
-            file={editing}
+            branch={editing.branch}
+            file={editing.file}
             isNew={false}
             readOnly={!canWrite}
             onClose={() => setEditing(null)}
@@ -240,12 +268,23 @@ export function RepoCodeSearchPage({
         <HStack alignment="center" spacing={8}>
           <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
           <TextField
-            title={mode === "files" ? "输入文件名或路径关键词" : "输入代码关键词（默认分支）"}
+            title={mode === "files" ? "输入文件名或路径关键词" : `输入代码关键词（${defaultBranch} 分支）`}
             value={query}
-            onChanged={setQuery}
+            onChanged={(v) => {
+              setQuery(v)
+              if (mode === "code" && v.trim() !== codeSearchedQuery) {
+                setCodeHasMore(false)
+              }
+            }}
           />
           {query ? (
-            <Button buttonStyle="plain" action={() => setQuery("")}>
+            <Button
+              buttonStyle="plain"
+              action={() => {
+                setQuery("")
+                if (mode === "code") setCodeHasMore(false)
+              }}
+            >
               <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
             </Button>
           ) : null}
@@ -352,7 +391,7 @@ export function RepoCodeSearchPage({
                 key={hit.path}
                 buttonStyle="plain"
                 frame={{ maxWidth: Infinity, alignment: "leading" }}
-                action={() => void openRepoFile(hit.path)}
+                action={() => void openRepoFile(hit.path, defaultBranch)}
               >
                 <VStack
                   alignment="leading"

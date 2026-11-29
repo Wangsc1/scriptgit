@@ -27,11 +27,15 @@ import type { ActionRun, ActionWorkflow } from "../types/github"
 import {
   deleteWorkflowRun,
   dispatchWorkflow,
+  getRepo,
   listWorkflows,
   listWorkflowRuns,
   rerunFailedJobs,
   rerunWorkflowRun,
 } from "../api/githubApi"
+import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getRepoSnapshot } from "../services/detailCache"
+import { canWriteRepo } from "../utils/github"
 import { AvatarView } from "../components/AvatarView"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
@@ -183,11 +187,23 @@ function ActionRunRow({
 
 export function ActionsPage({
   fullName,
-  canWrite = true,
+  canWrite,
+  onClose,
 }: {
   fullName: string
   canWrite?: boolean
+  onClose?: () => void
 }) {
+  const [resolvedCanWrite, setResolvedCanWrite] = useState<boolean>(() => {
+    if (canWrite !== undefined) return canWrite
+    if (!hasToken()) return false
+    const snap = getRepoSnapshot(fullName)
+    if (snap) return canWriteRepo(snap.repo, fullName, getVerifiedUser()?.login || "")
+    const me = (getVerifiedUser()?.login || "").toLowerCase()
+    const owner = (fullName.split("/")[0] || "").toLowerCase()
+    return Boolean(me && me === owner)
+  })
+  const allowWrite = canWrite !== undefined ? canWrite : resolvedCanWrite
   const [runs, setRuns] = useState<ActionRun[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -206,6 +222,19 @@ export function ActionsPage({
     for (const timer of delayedTimersRef.current) clearTimeout(timer)
     delayedTimersRef.current.clear()
   }, [])
+
+  useEffect(() => {
+    if (canWrite !== undefined || !hasToken()) return
+    const snap = getRepoSnapshot(fullName)
+    if (snap) return
+    void getRepo(fullName)
+      .then((repo) => {
+        if (aliveRef.current) {
+          setResolvedCanWrite(canWriteRepo(repo, fullName, getVerifiedUser()?.login || ""))
+        }
+      })
+      .catch(() => {})
+  }, [fullName, canWrite])
 
   // 工作流筛选
   const [workflows, setWorkflows] = useState<ActionWorkflow[]>([])
@@ -389,14 +418,19 @@ export function ActionsPage({
             key={`${fullName}-${selectedRunId}`}
             fullName={fullName}
             runId={selectedRunId}
-            canWrite={canWrite}
+            canWrite={allowWrite}
           />
         ) : (
           <Text>加载中…</Text>
         ),
       }}
       toolbar={{
-        topBarTrailing: canWrite ? (
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
+        topBarTrailing: allowWrite && hasToken() ? (
           <Menu
             title="触发"
             systemImage={dispatching ? "hourglass" : "play.circle"}
@@ -469,7 +503,7 @@ export function ActionsPage({
             key={run.id}
             run={run}
             artifactCount={artifactCounts[run.id] || 0}
-            canWrite={canWrite}
+            canWrite={allowWrite}
             onSelect={() => setSelectedRunId(run.id)}
             onDelete={() => handleDeleteRun(run)}
             onRerun={() => handleRerunRun(run)}

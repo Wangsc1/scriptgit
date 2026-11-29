@@ -536,7 +536,7 @@ export function GistsPage() {
       const nextBookmarks = upsertBookmarkedGist(detail)
       if (!aliveRef.current) return
       setBookmarked(nextBookmarks)
-      showToast(`已添加 ${detail.files[0]?.filename || detail.id.slice(0, 8)}`, "success")
+      setSelectedGist({ gist: detail, starred: starredSet.has(detail.id) })
     } catch (e: any) {
       if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
     } finally {
@@ -764,7 +764,7 @@ export function GistsPage() {
             </Button>
           </ToolbarItem>
           <ToolbarItem placement="primaryAction">
-            <Menu title="添加" fontWeight="semibold" systemImage="plus">
+            <Menu title="更多" systemImage="ellipsis.circle">
               {configured ? (
                 <Button
                   title="新建 Gist"
@@ -790,7 +790,10 @@ export function GistsPage() {
             pinnedCount={stats.pinnedCount}
             secretCount={stats.secretCount}
             activeFilter={filter}
-            onSelectFilter={setFilter}
+            onSelectFilter={(next) => {
+              setFilter(next)
+              setRenderLimit(30)
+            }}
           />
         </Section>
       ) : null}
@@ -858,9 +861,16 @@ export function GistsPage() {
           {hasAnyGists ? (
             <HStack alignment="center" spacing={8}>
               <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-              <TextField title="搜索文件名、描述或语言" value={query} onChanged={setQuery} />
+              <TextField
+                title="搜索文件名、描述或语言"
+                value={query}
+                onChanged={(v) => {
+                  setQuery(v)
+                  setRenderLimit(30)
+                }}
+              />
               {query ? (
-                <Button buttonStyle="plain" action={() => setQuery("")}>
+                <Button buttonStyle="plain" action={() => { setQuery(""); setRenderLimit(30) }}>
                   <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
                 </Button>
               ) : null}

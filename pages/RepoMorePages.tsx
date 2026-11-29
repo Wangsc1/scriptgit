@@ -207,11 +207,13 @@ export function MemberProfilePage({
   kind,
   initialAvatarUrl,
   renderRepoDestination,
+  onClose,
 }: {
   login: string
   kind?: "user" | "org"
   initialAvatarUrl?: string
   renderRepoDestination?: RepoDestinationBuilder
+  onClose?: () => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [profile, setProfile] = useState<GitHubProfile | null>(null)
@@ -357,6 +359,11 @@ export function MemberProfilePage({
           : undefined
       }
       toolbar={{
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
         topBarTrailing: (
           <Menu title="更多" systemImage="ellipsis.circle">
             <Button
@@ -1110,9 +1117,11 @@ export function RepoStargazersPage({
 export function TopicSearchReposPage({
   topic,
   renderRepoDestination,
+  onClose,
 }: {
   topic: string
   renderRepoDestination?: RepoDestinationBuilder
+  onClose?: () => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [repos, setRepos] = useState<GitHubRepo[]>([])
@@ -1163,6 +1172,17 @@ export function TopicSearchReposPage({
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, false)}
+      toolbar={
+        onClose
+          ? {
+              topBarLeading: (
+                <Button action={onClose}>
+                  <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+                </Button>
+              ),
+            }
+          : undefined
+      }
       toast={
         toastState
           ? {

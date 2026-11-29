@@ -184,10 +184,12 @@ export function GitHubItemDetailPage({
   fullName,
   number,
   canWrite,
+  onClose,
 }: {
   fullName: string
   number: number
   canWrite?: boolean
+  onClose?: () => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [item, setItem] = useState<GitHubIssueItem | null>(null)
@@ -218,6 +220,7 @@ export function GitHubItemDetailPage({
     return undefined
   })
   const aliveRef = useRef(true)
+  const pendingReactionsRef = useRef<Set<string>>(new Set())
 
   async function load() {
     setError(null)
@@ -352,6 +355,9 @@ export function GitHubItemDetailPage({
       showToast("请先在设置页配置 GitHub Token", "warning")
       return
     }
+    const lockKey = `issue:${number}:${content}`
+    if (pendingReactionsRef.current.has(lockKey)) return
+    pendingReactionsRef.current.add(lockKey)
     const me = (getVerifiedUser()?.login || "").toLowerCase()
     const existing = issueReactions.find(
       (r) => r.content === content && me && r.userLogin.toLowerCase() === me
@@ -370,6 +376,8 @@ export function GitHubItemDetailPage({
       }
     } catch (e: any) {
       if (aliveRef.current) showToast("回应失败：" + String(e?.message || e), "error")
+    } finally {
+      pendingReactionsRef.current.delete(lockKey)
     }
   }
 
@@ -378,6 +386,9 @@ export function GitHubItemDetailPage({
       showToast("请先在设置页配置 GitHub Token", "warning")
       return
     }
+    const lockKey = `comment:${commentId}:${content}`
+    if (pendingReactionsRef.current.has(lockKey)) return
+    pendingReactionsRef.current.add(lockKey)
     const me = (getVerifiedUser()?.login || "").toLowerCase()
     const list = commentReactions[commentId] || []
     const existing = list.find(
@@ -404,6 +415,8 @@ export function GitHubItemDetailPage({
       }
     } catch (e: any) {
       if (aliveRef.current) showToast("回应失败：" + String(e?.message || e), "error")
+    } finally {
+      pendingReactionsRef.current.delete(lockKey)
     }
   }
 
@@ -423,7 +436,13 @@ export function GitHubItemDetailPage({
     setLabelsLoading(true)
     try {
       const list = await listRepoLabels(fullName)
-      if (aliveRef.current) setRepoLabels(list)
+      if (!aliveRef.current) return
+      const seen = new Set(list.map((l) => l.name))
+      const merged = [
+        ...list,
+        ...item.labels.filter((l) => !seen.has(l.name)),
+      ]
+      setRepoLabels(merged)
     } catch (e: any) {
       if (aliveRef.current) setSheetError("读取仓库标签失败：" + String(e?.message || e))
     } finally {
@@ -587,6 +606,11 @@ export function GitHubItemDetailPage({
         ) : <Text />,
       }}
       toolbar={{
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
         topBarTrailing: item ? (
           <Menu title="操作" systemImage="ellipsis.circle">
             {hasToken() ? (

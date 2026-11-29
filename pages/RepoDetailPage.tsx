@@ -202,6 +202,7 @@ export function RepoDetailPage({
   onRepoUpdated,
   onRepoDeleted,
   onStarChanged,
+  onClose,
 }: {
   fullName: string
   initialRepo?: GitHubRepo
@@ -209,6 +210,7 @@ export function RepoDetailPage({
   onRepoUpdated?: (repo: GitHubRepo) => void
   onRepoDeleted?: (fullName: string) => void
   onStarChanged?: (fullName: string, starred: boolean, repo?: GitHubRepo) => void
+  onClose?: () => void
 }) {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -255,8 +257,8 @@ export function RepoDetailPage({
     readmeLoaded: cachedSnap?.readmeLoaded ?? false,
     readmeLoading: !(cachedSnap?.readmeLoaded),
     starred: initialStarred !== undefined ? Boolean(initialStarred) : Boolean(cachedSnap?.starred),
-    subscription: "participating",
-    forkStatus: null,
+    subscription: cachedSnap?.subscription ?? "participating",
+    forkStatus: cachedSnap?.forkStatus ?? null,
     loading: !seedRepo,
     refreshing: false,
     error: null,
@@ -427,6 +429,8 @@ export function RepoDetailPage({
           readme: nextReadme,
           readmeLoaded: nextReadmeLoaded,
           starred: nextStarred,
+          subscription: nextSub,
+          forkStatus: nextForkStatus,
         })
       }
     } catch (e: any) {
@@ -449,6 +453,8 @@ export function RepoDetailPage({
     readme: { path: string; content: string } | null
     readmeLoaded: boolean
     starred: boolean
+    subscription: GitHubSubscriptionLevel
+    forkStatus: GitHubForkStatus | null
   }>) {
     const activeRepo = overrides?.repo ?? repo
     if (!activeRepo) return
@@ -461,6 +467,8 @@ export function RepoDetailPage({
       readme: overrides && "readme" in overrides ? (overrides.readme ?? null) : readme,
       readmeLoaded: overrides?.readmeLoaded ?? readmeLoadedRef.current,
       starred: overrides?.starred ?? starred,
+      subscription: overrides?.subscription ?? subscription,
+      forkStatus: overrides && "forkStatus" in overrides ? (overrides.forkStatus ?? null) : forkStatus,
     })
   }
 
@@ -663,7 +671,9 @@ export function RepoDetailPage({
     try {
       const res = await syncForkBranch(fullName, targetBranch)
       if (!aliveRef.current) return
-      patchView({ forkStatus: forkStatus ? { ...forkStatus, behindBy: 0, status: "identical" } : null })
+      const nextFork = forkStatus ? { ...forkStatus, behindBy: 0, status: "identical" } : null
+      patchView({ forkStatus: nextFork })
+      persistSnapshot({ forkStatus: nextFork })
       showToast(res.message || "已与上游同步", "success")
       await loadAll(targetBranch, false)
     } catch (e: any) {
@@ -687,6 +697,7 @@ export function RepoDetailPage({
       await setRepoSubscription(fullName, level)
       if (!aliveRef.current) return
       patchView({ subscription: level })
+      persistSnapshot({ subscription: level })
       const label =
         level === "all"
           ? "已订阅全部动态"
@@ -874,6 +885,11 @@ export function RepoDetailPage({
         ),
       }}
       toolbar={{
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
         topBarTrailing: (
           <Menu title="更多" systemImage="ellipsis.circle">
             <Button

@@ -81,32 +81,34 @@ function ShareUnsupportedView({ raw }: { raw: string }) {
 }
 
 function IntentTargetView({ target, raw }: { target: GitHubRouteTarget | null; raw: string }) {
+  const dismiss = Navigation.useDismiss()
   const renderRepoDestination = (repo: any) => (
     <RepoDetailPage key={repo.fullName} fullName={repo.fullName} initialRepo={repo} />
   )
 
   if (!target) {
-    return raw ? <GitHubSearchPage /> : <ShareUnsupportedView raw={raw} />
+    return raw ? <GitHubSearchPage onClose={dismiss} /> : <ShareUnsupportedView raw={raw} />
   }
 
   switch (target.kind) {
     case "repo":
-      return <RepoDetailPage fullName={target.fullName} />
+      return <RepoDetailPage fullName={target.fullName} onClose={dismiss} />
     case "issue_or_pr":
-      return <GitHubItemDetailPage fullName={target.fullName} number={target.number} />
+      return <GitHubItemDetailPage fullName={target.fullName} number={target.number} onClose={dismiss} />
     case "commit":
-      return <CommitDetailPage fullName={target.fullName} sha={target.sha} />
+      return <CommitDetailPage fullName={target.fullName} sha={target.sha} onClose={dismiss} />
     case "releases":
-      return <ReleasesPage fullName={target.fullName} />
+      return <ReleasesPage fullName={target.fullName} onClose={dismiss} />
     case "actions":
-      return <ActionsPage fullName={target.fullName} />
+      return <ActionsPage fullName={target.fullName} onClose={dismiss} />
     case "gist":
-      return <GistDetailPage gistId={target.gistId} />
+      return <GistDetailPage gistId={target.gistId} onClose={dismiss} />
     case "profile":
       return (
         <MemberProfilePage
           login={target.login}
           renderRepoDestination={renderRepoDestination}
+          onClose={dismiss}
         />
       )
     case "topic":
@@ -114,6 +116,7 @@ function IntentTargetView({ target, raw }: { target: GitHubRouteTarget | null; r
         <TopicSearchReposPage
           topic={target.topic}
           renderRepoDestination={renderRepoDestination}
+          onClose={dismiss}
         />
       )
   }

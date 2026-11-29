@@ -6,7 +6,12 @@
  */
 
 import type { GitHubRepo } from "../types/git"
-import type { GitHubBranch, GitHubGist } from "../types/github"
+import type {
+  GitHubBranch,
+  GitHubForkStatus,
+  GitHubGist,
+  GitHubSubscriptionLevel,
+} from "../types/github"
 import type { RepoHomeSummary } from "../api/githubApi"
 
 export interface RepoDetailSnapshot {
@@ -17,6 +22,8 @@ export interface RepoDetailSnapshot {
   readme: { path: string; content: string } | null
   readmeLoaded: boolean
   starred: boolean
+  subscription?: GitHubSubscriptionLevel
+  forkStatus?: GitHubForkStatus | null
   updatedAt: number
 }
 

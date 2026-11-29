@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.26')
+    assert.equal(pkg.version, '2.27')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1039,6 +1039,52 @@ async function main() {
     const callsAfterFirst = storageSetCalls
     assert.equal(rsPerf.writeCachedRepos(sampleRepo), false, 'unchanged repos skip redundant Storage.set write')
     assert.equal(storageSetCalls, callsAfterFirst, 'Storage.set not called when cache signature is identical')
+
+    // (5) v2.27 代码审查回归断言：URL 非法编码安全解码、分享页 xmark 关闭按钮、二级页默认权限收口与 GistsPage ellipsis.circle
+    assert.deepEqual(
+      router.parseGitHubShareInput('https://github.com/Wangsc1/scriptgit%'),
+      { kind: 'repo', fullName: 'Wangsc1/scriptgit%' },
+      'malformed percent encoding never throws URIError'
+    )
+    const intentSrc = fs.readFileSync(path.join(root, 'intent.tsx'), 'utf8')
+    assert.match(intentSrc, /onClose=\{dismiss\}/, 'intent.tsx injects dismiss close button to all target pages')
+    const gistsPageSrc = fs.readFileSync(path.join(root, 'pages/GistsPage.tsx'), 'utf8')
+    assert.match(gistsPageSrc, /<Menu title="更多" systemImage="ellipsis\.circle">/, 'GistsPage top-right menu uses ellipsis.circle')
+
+    // ActionsPage 在未显式传 canWrite 时，对他人仓库默认隐藏触发工作流按钮
+    const { ActionsPage: ActionsCheck } = load('pages/ActionsPage.tsx')
+    const hActOther = mount(ActionsCheck, { fullName: 'crhywun/g1-acq', onClose: () => {} })
+    assert.equal(hActOther.tree.props.toolbar.topBarTrailing, undefined, 'ActionsPage hides dispatch menu on foreign repo when canWrite omitted')
+    assert.ok(hActOther.tree.props.toolbar.topBarLeading, 'ActionsPage renders xmark close button when onClose provided')
+    hActOther.unmount()
+
+    // ReleasesPage 在未显式传 canWrite 时，对自己仓库自动显示发布 Release 按钮
+    auth.saveVerifiedUser({ login: 'Wangsc1', id: 26079238, avatarUrl: '' })
+    const { ReleasesPage: ReleasesCheck } = load('pages/ReleasesPage.tsx')
+    const hRelSelf = mount(ReleasesCheck, { fullName: 'Wangsc1/scriptgit', onClose: () => {} })
+    assert.ok(hRelSelf.tree.props.toolbar.topBarTrailing, 'ReleasesPage auto-resolves write permission for own repo')
+    assert.ok(hRelSelf.tree.props.toolbar.topBarLeading, 'ReleasesPage renders xmark close button when onClose provided')
+    hRelSelf.unmount()
+
+    // RepoDetailSnapshot 持久化 subscription 与 forkStatus，重进不闪回
+    const sharedDetailCache = load('services/detailCache.ts')
+    sharedDetailCache.saveRepoSnapshot('Wangsc1/openbear', {
+      repo: { name: 'openbear', fullName: 'Wangsc1/openbear', ownerLogin: 'Wangsc1', url: '', private: false, description: '', defaultBranch: 'main', updatedAt: '', stargazersCount: 1, fork: true, parent: { fullName: 'danger-dream/openbear', url: '', defaultBranch: 'main' } },
+      branches: [{ name: 'main', sha: '', protected: false }],
+      branch: 'main',
+      summary: null,
+      readme: null,
+      readmeLoaded: true,
+      starred: true,
+      subscription: 'all',
+      forkStatus: { aheadBy: 0, behindBy: 3, status: 'behind' },
+    })
+    const { RepoDetailPage: RepoDetailSnapCheck } = load('pages/RepoDetailPage.tsx', { '../services/detailCache': sharedDetailCache })
+    const hSnapRestore = mount(RepoDetailSnapCheck, { fullName: 'Wangsc1/openbear' })
+    const snapTree = JSON.stringify(expand(hSnapRestore.tree))
+    assert.ok(snapTree.includes('同步上游 (3)'), 'RepoDetailPage restores forkStatus from fresh snapshot immediately')
+    assert.ok(snapTree.includes('bell.badge.fill'), 'RepoDetailPage restores subscription=all from fresh snapshot immediately')
+    hSnapRestore.unmount()
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

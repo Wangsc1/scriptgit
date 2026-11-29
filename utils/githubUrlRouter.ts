@@ -61,6 +61,14 @@ function extractCandidateUrl(raw: string): string {
   return text
 }
 
+function safeDecodeSegment(seg: string): string {
+  try {
+    return decodeURIComponent(seg)
+  } catch {
+    return seg
+  }
+}
+
 /** 从分享的 URL 或文本中识别可直达的 GitHub 目标页面 */
 export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
   const candidate = extractCandidateUrl(raw)
@@ -80,7 +88,7 @@ export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
     const segs = ghMatch[1]
       .replace(/\/+$/, "")
       .split("/")
-      .map((s) => decodeURIComponent(s.trim()))
+      .map((s) => safeDecodeSegment(s.trim()))
       .filter(Boolean)
     if (segs.length === 0) return null
 

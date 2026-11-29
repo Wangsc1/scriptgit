@@ -397,7 +397,7 @@ function SearchAccountsResultPage({
 }
 
 /** 搜索主页面（参考 GitHub 官方 App：输入关键词后呈现 仓库 / 人员 / 组织 三项入口） */
-export function GitHubSearchPage() {
+export function GitHubSearchPage({ onClose }: { onClose?: () => void } = {}) {
   const [query, setQuery] = useState("")
   const [history, setHistory] = useState<string[]>(() => readSearchHistory())
 
@@ -411,6 +411,17 @@ export function GitHubSearchPage() {
       tabBarVisibility="hidden"
       onAppear={() => setHistory(readSearchHistory())}
       scrollDismissesKeyboard="interactively"
+      toolbar={
+        onClose
+          ? {
+              topBarLeading: (
+                <Button action={onClose}>
+                  <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+                </Button>
+              ),
+            }
+          : undefined
+      }
     >
       <Section>
         <HStack alignment="center" spacing={8} padding={{ vertical: 2 }}>

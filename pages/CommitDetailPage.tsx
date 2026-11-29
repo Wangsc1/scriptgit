@@ -51,9 +51,11 @@ function fileStatusMeta(status: GitHubCommitFile["status"]): { label: string; co
 export function CommitDetailPage({
   fullName,
   sha,
+  onClose,
 }: {
   fullName: string
   sha: string
+  onClose?: () => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [detail, setDetail] = useState<GitHubCommitDetail | null>(null)
@@ -107,6 +109,11 @@ export function CommitDetailPage({
           : undefined
       }
       toolbar={{
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
         topBarTrailing: detail ? (
           <Menu title="更多" systemImage="ellipsis.circle">
             <Button

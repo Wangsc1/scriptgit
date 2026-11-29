@@ -2566,18 +2566,26 @@ export async function setRepoSubscription(
   })
 }
 
-/** 获取仓库的全部可用标签列表 */
+/** 获取仓库的全部可用标签列表（自动分页拉全，最多 10 页 1000 个标签） */
 export async function listRepoLabels(fullName: string): Promise<GitHubLabel[]> {
-  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/labels?per_page=100`, {
-    requireToken: false,
-  })
-  if (!Array.isArray(data)) return []
-  return data
-    .map((l: any) => ({
-      name: String(l?.name || ""),
-      color: String(l?.color || "6e7781"),
-    }))
-    .filter((l: GitHubLabel) => l.name)
+  const all: GitHubLabel[] = []
+  for (let page = 1; page <= 10; page++) {
+    const data = await ghFetch(
+      `/repos/${encodeRepo(fullName)}/labels?per_page=100&page=${page}`,
+      { requireToken: false }
+    )
+    if (!Array.isArray(data)) break
+    all.push(
+      ...data
+        .map((l: any) => ({
+          name: String(l?.name || ""),
+          color: String(l?.color || "6e7781"),
+        }))
+        .filter((l: GitHubLabel) => l.name)
+    )
+    if (data.length < 100) break
+  }
+  return all
 }
 
 /** 更新 Issue / PR 的标题、正文或标签列表 */

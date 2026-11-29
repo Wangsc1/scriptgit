@@ -22,10 +22,13 @@ import {
 import {
   createRepoRelease,
   generateReleaseNotes,
+  getRepo,
   listRepoReleases,
 } from "../api/githubApi"
 import type { GitHubRelease } from "../types/github"
-import { hasToken } from "../services/authStore"
+import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getRepoSnapshot } from "../services/detailCache"
+import { canWriteRepo } from "../utils/github"
 import { AvatarView } from "../components/AvatarView"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
@@ -61,23 +64,38 @@ function ReleaseBadge({ text, fgColor, bgColor }: { text: string; fgColor: strin
 
 export function ReleasesPage({
   fullName,
-  canWrite = false,
-  defaultBranch = "main",
+  canWrite,
+  defaultBranch,
+  onClose,
 }: {
   fullName: string
   canWrite?: boolean
   defaultBranch?: string
+  onClose?: () => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [releases, setReleases] = useState<GitHubRelease[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<string | null>(null)
+  const [resolvedCanWrite, setResolvedCanWrite] = useState<boolean>(() => {
+    if (canWrite !== undefined) return canWrite
+    if (!hasToken()) return false
+    const snap = getRepoSnapshot(fullName)
+    if (snap) return canWriteRepo(snap.repo, fullName, getVerifiedUser()?.login || "")
+    const me = (getVerifiedUser()?.login || "").toLowerCase()
+    const owner = (fullName.split("/")[0] || "").toLowerCase()
+    return Boolean(me && me === owner)
+  })
+  const [resolvedDefaultBranch, setResolvedDefaultBranch] = useState<string>(
+    () => defaultBranch || getRepoSnapshot(fullName)?.repo.defaultBranch || "main"
+  )
+  const allowWrite = canWrite !== undefined ? canWrite : resolvedCanWrite
 
   // 发布新 Release 表单
   const [showCreate, setShowCreate] = useState(false)
   const [tagName, setTagName] = useState("")
-  const [targetBranch, setTargetBranch] = useState(defaultBranch || "main")
+  const [targetBranch, setTargetBranch] = useState(resolvedDefaultBranch)
   const [relName, setRelName] = useState("")
   const [relBody, setRelBody] = useState("")
   const [isPrerelease, setIsPrerelease] = useState(false)
@@ -104,6 +122,19 @@ export function ReleasesPage({
   useEffect(() => {
     aliveRef.current = true
     void load()
+    if ((canWrite === undefined || !defaultBranch) && hasToken() && !getRepoSnapshot(fullName)) {
+      void getRepo(fullName)
+        .then((repo) => {
+          if (!aliveRef.current) return
+          if (canWrite === undefined) {
+            setResolvedCanWrite(canWriteRepo(repo, fullName, getVerifiedUser()?.login || ""))
+          }
+          if (!defaultBranch && repo.defaultBranch) {
+            setResolvedDefaultBranch(repo.defaultBranch)
+          }
+        })
+        .catch(() => {})
+    }
     return () => { aliveRef.current = false }
   }, [fullName])
 
@@ -163,12 +194,17 @@ export function ReleasesPage({
       tabBarVisibility="hidden"
       refreshable={load}
       toolbar={{
-        topBarTrailing: canWrite && hasToken() ? (
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
+        topBarTrailing: allowWrite && hasToken() ? (
           <Button
             title="发布 Release"
             systemImage="plus"
             action={() => {
-              setTargetBranch(defaultBranch || "main")
+              setTargetBranch(defaultBranch || resolvedDefaultBranch || "main")
               setCreateError(null)
               setShowCreate(true)
             }}

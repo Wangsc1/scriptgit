@@ -346,6 +346,7 @@ export function GistDetailPage({
   onUpdated,
   onDeleted,
   onStarChanged,
+  onClose,
 }: {
   gistId: string
   initialGist?: GitHubGist
@@ -353,6 +354,7 @@ export function GistDetailPage({
   onUpdated?: (gist: GitHubGist) => void
   onDeleted?: (id: string) => void
   onStarChanged?: (id: string, starred: boolean, gist?: GitHubGist) => void
+  onClose?: () => void
 }) {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -684,6 +686,11 @@ export function GistDetailPage({
         ),
       }}
       toolbar={{
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
         topBarTrailing: gist ? (
           <Menu title="更多" systemImage="ellipsis.circle">
             <Button
