@@ -179,6 +179,7 @@ export function NotificationsPage() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [selectedNotification, setSelectedNotification] = useState<GitHubNotification | null>(null)
 
   const aliveRef = useRef(true)
   const seqRef = useRef(0)
@@ -385,6 +386,17 @@ export function NotificationsPage() {
           ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> }
           : undefined
       }
+      navigationDestination={{
+        isPresented: selectedNotification !== null,
+        onChanged: (presented: boolean) => { if (!presented) setSelectedNotification(null) },
+        content: selectedNotification ? (
+          <NotificationDestination
+            key={selectedNotification.id}
+            notification={selectedNotification}
+            onOpened={(opened) => void handleMarkRead(opened, true)}
+          />
+        ) : <Text />,
+      }}
       toast={
         toastState
           ? {
@@ -544,15 +556,18 @@ export function NotificationsPage() {
                     ],
                   }}
                 >
-                  <NavigationLink
-                    destination={
-                      <NotificationDestination
-                        notification={n}
-                        onOpened={(opened) => void handleMarkRead(opened, true)}
-                      />
-                    }
+                  <Button
+                    buttonStyle="plain"
+                    frame={{ maxWidth: Infinity, alignment: "leading" }}
+                    action={() => setSelectedNotification(n)}
                   >
-                    <HStack alignment="top" spacing={11} padding={{ vertical: 5 }}>
+                    <HStack
+                      alignment="top"
+                      spacing={11}
+                      padding={{ vertical: 5 }}
+                      frame={{ maxWidth: Infinity, alignment: "leading" }}
+                      contentShape={{ kind: "interaction", shape: "rect" }}
+                    >
                       <VStack alignment="center" spacing={6} padding={{ top: 1 }} frame={{ width: 30 }}>
                         <ZStack
                           alignment="center"
@@ -595,7 +610,7 @@ export function NotificationsPage() {
                         </HStack>
                       </VStack>
                     </HStack>
-                  </NavigationLink>
+                  </Button>
                 </HStack>
               )
             })

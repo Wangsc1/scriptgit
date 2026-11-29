@@ -360,7 +360,12 @@ export function RepoListPage() {
   const [createInitReadme, setCreateInitReadme] = useState(true)
   const [createBusy, setCreateBusy] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
-  const [showSearch, setShowSearch] = useState(false)
+  const [activeRoute, setActiveRoute] = useState<
+    | { kind: "search" }
+    | { kind: "repo"; repo: GitHubRepo; starred: boolean }
+    | null
+  >(null)
+  const [renderLimit, setRenderLimit] = useState(30)
 
   const [pendingDelete, setPendingDelete] = useState<GitHubRepo | null>(null)
 
@@ -661,9 +666,55 @@ export function RepoListPage() {
           : undefined
       }
       navigationDestination={{
-        isPresented: showSearch,
-        onChanged: (presented: boolean) => { if (!presented) setShowSearch(false) },
-        content: showSearch ? <GitHubSearchPage /> : <Text />,
+        isPresented: activeRoute !== null,
+        onChanged: (presented: boolean) => { if (!presented) setActiveRoute(null) },
+        content: activeRoute?.kind === "search" ? (
+          <GitHubSearchPage />
+        ) : activeRoute?.kind === "repo" ? (
+          <RepoDetailPage
+            key={activeRoute.repo.fullName}
+            fullName={activeRoute.repo.fullName}
+            initialRepo={activeRoute.repo}
+            initialStarred={activeRoute.starred}
+            onRepoUpdated={(updated) => {
+              const hasVisibleDiff = (r: GitHubRepo) =>
+                r.description !== updated.description ||
+                r.private !== updated.private ||
+                r.stargazersCount !== updated.stargazersCount ||
+                (r.forksCount ?? 0) !== (updated.forksCount ?? 0) ||
+                (r.pushedAt || r.updatedAt) !== (updated.pushedAt || updated.updatedAt) ||
+                r.defaultBranch !== updated.defaultBranch
+              setMyRepos((prev) => {
+                const idx = prev.findIndex((r) => sameFullName(r.fullName, updated.fullName))
+                if (idx < 0 || !hasVisibleDiff(prev[idx])) return prev
+                const next = prev.slice()
+                next[idx] = updated
+                return next
+              })
+              setStarredRepos((prev) => {
+                const idx = prev.findIndex((r) => sameFullName(r.fullName, updated.fullName))
+                if (idx < 0 || !hasVisibleDiff(prev[idx])) return prev
+                const next = prev.slice()
+                next[idx] = updated
+                return next
+              })
+            }}
+            onRepoDeleted={(deletedFullName) => {
+              setMyRepos((prev) => prev.filter((r) => !sameFullName(r.fullName, deletedFullName)))
+              setStarredRepos((prev) => prev.filter((r) => !sameFullName(r.fullName, deletedFullName)))
+              setBookmarked(removeBookmarkedRepo(deletedFullName))
+              setPinned(removePinnedRepo(deletedFullName))
+            }}
+            onStarChanged={(targetName, nowStarred, nextRepo) => {
+              setStarredRepos((prev) => {
+                const filtered = prev.filter((r) => !sameFullName(r.fullName, targetName))
+                const next = nowStarred && nextRepo ? [nextRepo, ...filtered] : filtered
+                try { writeCachedStarredRepos(next) } catch { /* 忽略 */ }
+                return next
+              })
+            }}
+          />
+        ) : <Text />,
       }}
       sheet={{
         isPresented: showCreate,
@@ -738,7 +789,7 @@ export function RepoListPage() {
               <Button
                 title="搜索 GitHub 仓库"
                 systemImage="magnifyingglass"
-                action={() => setShowSearch(true)}
+                action={() => setActiveRoute({ kind: "search" })}
               />
             </Menu>
           </ToolbarItem>
@@ -753,7 +804,10 @@ export function RepoListPage() {
             pinnedCount={stats.pinnedCount}
             privateCount={stats.privateCount}
             activeFilter={filter}
-            onSelectFilter={setFilter}
+            onSelectFilter={(next) => {
+              setFilter(next)
+              setRenderLimit(30)
+            }}
           />
         </Section>
       ) : null}
@@ -782,7 +836,7 @@ export function RepoListPage() {
             <Text font="subheadline" foregroundStyle={COLOR_SECONDARY_LABEL} multilineTextAlignment="center">
               前往底部「设置」页填入 GitHub Personal Access Token 后，即可直接管理全部远端仓库、星标仓库、代码、Issues、PR、Actions 与 Gist。
             </Text>
-            <Button buttonStyle="plain" action={() => setShowSearch(true)}>
+            <Button buttonStyle="plain" action={() => setActiveRoute({ kind: "search" })}>
               <ZStack alignment="center" background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}>
                 <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} padding={{ horizontal: 16, vertical: 10 }}>
                   先搜索公开仓库、人员或组织
@@ -808,9 +862,16 @@ export function RepoListPage() {
           {hasAnyRepos ? (
             <HStack alignment="center" spacing={8}>
               <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-              <TextField title="搜索仓库名、简介或语言" value={query} onChanged={setQuery} />
+              <TextField
+                title="搜索仓库名、简介或语言"
+                value={query}
+                onChanged={(v) => {
+                  setQuery(v)
+                  setRenderLimit(30)
+                }}
+              />
               {query ? (
-                <Button buttonStyle="plain" action={() => setQuery("")}>
+                <Button buttonStyle="plain" action={() => { setQuery(""); setRenderLimit(30) }}>
                   <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
                 </Button>
               ) : null}
@@ -821,94 +882,89 @@ export function RepoListPage() {
               {loading ? "正在从 GitHub 加载仓库…" : filter === "starred" ? "暂无星标仓库" : "没有匹配的仓库"}
             </Text>
           ) : (
-            visibleRepos.map((repo) => {
-              const isPinned = pinSet.has(repo.fullName.toLowerCase())
-              const isStarred = starredSet.has(repo.fullName.toLowerCase())
-              const isOwned = myRepoSet.has(repo.fullName.toLowerCase())
-              return (
-                <HStack
-                  key={`${filter}:${repo.fullName}`}
-                  alignment="center"
-                  trailingSwipeActions={{
-                    allowsFullSwipe: false,
-                    actions: filter === "starred"
-                      ? [
-                          <Button
-                            title={isPinned ? "取消置顶" : "置顶"}
-                            tint="systemOrange"
-                            action={() => handleTogglePin(repo)}
-                          />,
-                          <Button
-                            title="取消星标"
-                            tint="systemRed"
-                            action={() => void handleUnstar(repo)}
-                          />,
-                        ]
-                      : [
-                          <Button
-                            title={isPinned ? "取消置顶" : "置顶"}
-                            tint="systemOrange"
-                            action={() => handleTogglePin(repo)}
-                          />,
-                          ...(isOwned
-                            ? [
-                                <Button
-                                  title={repo.private ? "设为公开" : "设为私有"}
-                                  tint="systemPurple"
-                                  action={() => void handleToggleVisibility(repo)}
-                                />,
-                              ]
-                            : []),
-                          <Button
-                            title={isOwned ? "删除" : "移除"}
-                            tint="systemRed"
-                            action={() => setPendingDelete(repo)}
-                          />,
-                        ],
-                  }}
-                >
-                  <NavigationLink
-                    destination={
-                      <RepoDetailPage
-                        fullName={repo.fullName}
-                        initialRepo={repo}
-                        initialStarred={isStarred}
-                        onRepoUpdated={(updated) => {
-                          setMyRepos((prev) =>
-                            prev.map((r) => (sameFullName(r.fullName, updated.fullName) ? updated : r))
-                          )
-                          setStarredRepos((prev) =>
-                            prev.map((r) => (sameFullName(r.fullName, updated.fullName) ? updated : r))
-                          )
-                        }}
-                        onRepoDeleted={(deletedFullName) => {
-                          setMyRepos((prev) => prev.filter((r) => !sameFullName(r.fullName, deletedFullName)))
-                          setStarredRepos((prev) => prev.filter((r) => !sameFullName(r.fullName, deletedFullName)))
-                          setBookmarked(removeBookmarkedRepo(deletedFullName))
-                          setPinned(removePinnedRepo(deletedFullName))
-                        }}
-                        onStarChanged={(targetName, nowStarred, nextRepo) => {
-                          setStarredRepos((prev) => {
-                            const filtered = prev.filter((r) => !sameFullName(r.fullName, targetName))
-                            const next = nowStarred && nextRepo ? [nextRepo, ...filtered] : filtered
-                            try { writeCachedStarredRepos(next) } catch { /* 忽略 */ }
-                            return next
-                          })
-                        }}
-                      />
-                    }
+            <>
+              {visibleRepos.slice(0, renderLimit).map((repo) => {
+                const isPinned = pinSet.has(repo.fullName.toLowerCase())
+                const isStarred = starredSet.has(repo.fullName.toLowerCase())
+                const isOwned = myRepoSet.has(repo.fullName.toLowerCase())
+                return (
+                  <HStack
+                    key={`${filter}:${repo.fullName}`}
+                    alignment="center"
+                    trailingSwipeActions={{
+                      allowsFullSwipe: false,
+                      actions: filter === "starred"
+                        ? [
+                            <Button
+                              title={isPinned ? "取消置顶" : "置顶"}
+                              tint="systemOrange"
+                              action={() => handleTogglePin(repo)}
+                            />,
+                            <Button
+                              title="取消星标"
+                              tint="systemRed"
+                              action={() => void handleUnstar(repo)}
+                            />,
+                          ]
+                        : [
+                            <Button
+                              title={isPinned ? "取消置顶" : "置顶"}
+                              tint="systemOrange"
+                              action={() => handleTogglePin(repo)}
+                            />,
+                            ...(isOwned
+                              ? [
+                                  <Button
+                                    title={repo.private ? "设为公开" : "设为私有"}
+                                    tint="systemPurple"
+                                    action={() => void handleToggleVisibility(repo)}
+                                  />,
+                                ]
+                              : []),
+                            <Button
+                              title={isOwned ? "删除" : "移除"}
+                              tint="systemRed"
+                              action={() => setPendingDelete(repo)}
+                            />,
+                          ],
+                    }}
                   >
-                    <RepoRow
-                      repo={repo}
-                      pinned={isPinned}
-                      starred={isStarred}
-                      currentLogin={currentLogin}
-                      forceFullName={filter === "starred"}
-                    />
-                  </NavigationLink>
-                </HStack>
-              )
-            })
+                    <Button
+                      buttonStyle="plain"
+                      frame={{ maxWidth: Infinity, alignment: "leading" }}
+                      action={() => setActiveRoute({ kind: "repo", repo, starred: isStarred })}
+                    >
+                      <HStack
+                        alignment="center"
+                        spacing={6}
+                        frame={{ maxWidth: Infinity, alignment: "leading" }}
+                        contentShape={{ kind: "interaction", shape: "rect" }}
+                      >
+                        <RepoRow
+                          repo={repo}
+                          pinned={isPinned}
+                          starred={isStarred}
+                          currentLogin={currentLogin}
+                          forceFullName={filter === "starred"}
+                        />
+                        <Image
+                          systemName="chevron.right"
+                          font={12}
+                          fontWeight="semibold"
+                          foregroundStyle={COLOR_TERTIARY_LABEL}
+                        />
+                      </HStack>
+                    </Button>
+                  </HStack>
+                )
+              })}
+              {visibleRepos.length > renderLimit ? (
+                <Button
+                  title={`显示更多仓库（还有 ${visibleRepos.length - renderLimit} 个）`}
+                  action={() => setRenderLimit((n) => n + 40)}
+                />
+              ) : null}
+            </>
           )}
         </Section>
       )}

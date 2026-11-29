@@ -327,6 +327,8 @@ export function GistsPage() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const [selectedGist, setSelectedGist] = useState<{ gist: GitHubGist; starred: boolean } | null>(null)
+  const [renderLimit, setRenderLimit] = useState(30)
 
   // 新建 Gist 表单
   const [showCreate, setShowCreate] = useState(false)
@@ -640,6 +642,52 @@ export function GistsPage() {
       onAppear={handleAppear}
       refreshable={() => refreshGists(false)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
+      navigationDestination={{
+        isPresented: selectedGist !== null,
+        onChanged: (presented: boolean) => { if (!presented) setSelectedGist(null) },
+        content: selectedGist ? (
+          <GistDetailPage
+            key={selectedGist.gist.id}
+            gistId={selectedGist.gist.id}
+            initialGist={selectedGist.gist}
+            initialStarred={selectedGist.starred}
+            onUpdated={(updated) => {
+              const hasDiff = (g: GitHubGist) =>
+                g.description !== updated.description ||
+                g.updatedAt !== updated.updatedAt ||
+                g.files.length !== updated.files.length
+              setMyGists((prev) => {
+                const idx = prev.findIndex((g) => g.id === updated.id)
+                if (idx < 0 || !hasDiff(prev[idx])) return prev
+                const next = prev.slice()
+                next[idx] = updated
+                return next
+              })
+              setStarredGists((prev) => {
+                const idx = prev.findIndex((g) => g.id === updated.id)
+                if (idx < 0 || !hasDiff(prev[idx])) return prev
+                const next = prev.slice()
+                next[idx] = updated
+                return next
+              })
+            }}
+            onDeleted={(deletedId) => {
+              setMyGists((prev) => prev.filter((g) => g.id !== deletedId))
+              setStarredGists((prev) => prev.filter((g) => g.id !== deletedId))
+              setBookmarked(removeBookmarkedGist(deletedId))
+              setPinned(removePinnedGist(deletedId))
+            }}
+            onStarChanged={(targetId, nowStarred, nextGist) => {
+              setStarredGists((prev) => {
+                const filtered = prev.filter((g) => g.id !== targetId)
+                const next = nowStarred && nextGist ? [nextGist, ...filtered] : filtered
+                try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
+                return next
+              })
+            }}
+          />
+        ) : <Text />,
+      }}
       toast={
         toastState
           ? {
@@ -829,7 +877,7 @@ export function GistsPage() {
               {filter === "starred" ? "暂无星标 Gist" : filter === "pinned" ? "暂无置顶 Gist" : "没有匹配的 Gist"}
             </Text>
           ) : (
-            visibleGists.map((gist) => {
+            visibleGists.slice(0, renderLimit).map((gist) => {
               const isPinned = pinSet.has(gist.id)
               const isStarred = starredSet.has(gist.id)
               const isOwned = myGistSet.has(gist.id)
@@ -874,45 +922,42 @@ export function GistsPage() {
                         ],
                   }}
                 >
-                  <NavigationLink
-                    destination={
-                      <GistDetailPage
-                        gistId={gist.id}
-                        initialGist={gist}
-                        initialStarred={isStarred}
-                        onUpdated={(updated) => {
-                          setMyGists((prev) => prev.map((g) => (g.id === updated.id ? updated : g)))
-                          setStarredGists((prev) => prev.map((g) => (g.id === updated.id ? updated : g)))
-                        }}
-                        onDeleted={(deletedId) => {
-                          setMyGists((prev) => prev.filter((g) => g.id !== deletedId))
-                          setStarredGists((prev) => prev.filter((g) => g.id !== deletedId))
-                          setBookmarked(removeBookmarkedGist(deletedId))
-                          setPinned(removePinnedGist(deletedId))
-                        }}
-                        onStarChanged={(targetId, nowStarred, nextGist) => {
-                          setStarredGists((prev) => {
-                            const filtered = prev.filter((g) => g.id !== targetId)
-                            const next = nowStarred && nextGist ? [nextGist, ...filtered] : filtered
-                            try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
-                            return next
-                          })
-                        }}
-                      />
-                    }
+                  <Button
+                    buttonStyle="plain"
+                    frame={{ maxWidth: Infinity, alignment: "leading" }}
+                    action={() => setSelectedGist({ gist, starred: isStarred })}
                   >
-                    <GistRow
-                      gist={gist}
-                      pinned={isPinned}
-                      starred={isStarred}
-                      currentLogin={currentLogin}
-                      forceShowOwner={filter === "starred"}
-                    />
-                  </NavigationLink>
+                    <HStack
+                      alignment="center"
+                      spacing={6}
+                      frame={{ maxWidth: Infinity, alignment: "leading" }}
+                      contentShape={{ kind: "interaction", shape: "rect" }}
+                    >
+                      <GistRow
+                        gist={gist}
+                        pinned={isPinned}
+                        starred={isStarred}
+                        currentLogin={currentLogin}
+                        forceShowOwner={filter === "starred"}
+                      />
+                      <Image
+                        systemName="chevron.right"
+                        font={12}
+                        fontWeight="semibold"
+                        foregroundStyle={COLOR_TERTIARY_LABEL}
+                      />
+                    </HStack>
+                  </Button>
                 </HStack>
               )
             })
           )}
+          {visibleGists.length > renderLimit ? (
+            <Button
+              title={`显示更多 Gist（还有 ${visibleGists.length - renderLimit} 个）`}
+              action={() => setRenderLimit((n) => n + 40)}
+            />
+          ) : null}
         </Section>
       )}
     </List>

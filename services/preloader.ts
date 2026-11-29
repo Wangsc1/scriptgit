@@ -1,11 +1,11 @@
 /**
- * services/preloader.ts - 启动并行预加载器
+ * services/preloader.ts - 错峰启动后台预加载器
  *
- * 进入 App 时在后台并发预加载：
- * - 第一波：仓库 + 星标仓库、Gist + 星标 Gist、消息通知 + GraphQL 动态摘要（同步落盘 Storage 缓存）
- * - 第二波：自动预热排在最前的若干个仓库详情（分支/统计/README）与 Gist 详情（完整文件内容）
- *
- * 切换到 Gist / 消息 Tab 或点进常用仓库/Gist 时，首帧直接命中预加载结果，无需再次等待加载。
+ * 性能优化：
+ * - 启动让出首帧 80ms，确保缓存首屏先完成 SwiftUI 绘制再发网络请求；
+ * - 第一波优先同步首页仓库与星标；Gist 与消息通知延后 450ms 后台启动，避免启动期主线程拥堵；
+ * - 详情快照预热延后 1200ms 且串行温和预热前 2 个最常用仓库/Gist，避免瞬间并发 20+ 请求阻塞交互；
+ * - 写入缓存内容与原快照完全一致时跳过 emit 广播，杜绝无意义的整页跨桥重绘。
  */
 
 import { Widget } from "scripting"
@@ -61,6 +61,10 @@ const listeners = new Map<PreloadChannel, Set<() => void>>()
 const resetListeners = new Set<() => void>()
 let startedToken: string | null = null
 let runSeq = 0
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 
 function emit(channel: PreloadChannel): void {
   const set = listeners.get(channel)
@@ -125,8 +129,11 @@ export function resetPreloadState(): void {
 async function warmTopRepos(
   myRepos: GitHubRepo[],
   starredRepos: GitHubRepo[],
-  seq: number
+  seq: number,
+  stagger = true
 ): Promise<void> {
+  if (stagger) await delay(1200)
+  if (seq !== runSeq) return
   const pinnedSet = new Set(readPinnedRepos().map((s) => s.toLowerCase()))
   const starredSet = new Set(starredRepos.map((r) => r.fullName.toLowerCase()))
   const ordered = [...myRepos].sort((a, b) => {
@@ -137,44 +144,45 @@ async function warmTopRepos(
     const tb = new Date(b.pushedAt || b.updatedAt || 0).getTime() || 0
     return tb - ta
   })
-  const targets = ordered.slice(0, 4)
-  await Promise.allSettled(
-    targets.map(async (repo) => {
-      if (seq !== runSeq) return
-      const existing = getRepoSnapshot(repo.fullName)
-      if (existing && Date.now() - existing.updatedAt < 15_000) return
-      const branch = repo.defaultBranch || "main"
-      const [detailRes, branchesRes, summaryRes, readmeRes] = await Promise.allSettled([
-        repo.fork && !repo.parent ? getRepo(repo.fullName) : Promise.resolve(repo),
-        listRepoBranchDetails(repo.fullName),
-        getRepoHomeSummary(repo.fullName, branch, repo.openIssuesCount),
-        getRepoReadme(repo.fullName, branch),
-      ])
-      if (seq !== runSeq) return
-      const resolvedRepo = detailRes.status === "fulfilled" ? detailRes.value : repo
-      const branchList =
-        branchesRes.status === "fulfilled" && branchesRes.value.length > 0
-          ? branchesRes.value
-          : [{ name: branch, sha: "", protected: false }]
-      const rm = readmeRes.status === "fulfilled" ? readmeRes.value : null
-      saveRepoSnapshot(repo.fullName, {
-        repo: resolvedRepo,
-        branches: branchList,
-        branch,
-        summary: summaryRes.status === "fulfilled" ? summaryRes.value : null,
-        readme: rm ? { path: rm.path, content: rm.content } : null,
-        readmeLoaded: readmeRes.status === "fulfilled",
-        starred: starredSet.has(repo.fullName.toLowerCase()),
-      })
+  const targets = ordered.slice(0, 2)
+  for (const repo of targets) {
+    if (seq !== runSeq) return
+    const existing = getRepoSnapshot(repo.fullName)
+    if (existing && Date.now() - existing.updatedAt < 15_000) continue
+    const branch = repo.defaultBranch || "main"
+    const [detailRes, branchesRes, summaryRes, readmeRes] = await Promise.allSettled([
+      repo.fork && !repo.parent ? getRepo(repo.fullName) : Promise.resolve(repo),
+      listRepoBranchDetails(repo.fullName),
+      getRepoHomeSummary(repo.fullName, branch, repo.openIssuesCount),
+      getRepoReadme(repo.fullName, branch),
+    ])
+    if (seq !== runSeq) return
+    const resolvedRepo = detailRes.status === "fulfilled" ? detailRes.value : repo
+    const branchList =
+      branchesRes.status === "fulfilled" && branchesRes.value.length > 0
+        ? branchesRes.value
+        : [{ name: branch, sha: "", protected: false }]
+    const rm = readmeRes.status === "fulfilled" ? readmeRes.value : null
+    saveRepoSnapshot(repo.fullName, {
+      repo: resolvedRepo,
+      branches: branchList,
+      branch,
+      summary: summaryRes.status === "fulfilled" ? summaryRes.value : null,
+      readme: rm ? { path: rm.path, content: rm.content } : null,
+      readmeLoaded: readmeRes.status === "fulfilled",
+      starred: starredSet.has(repo.fullName.toLowerCase()),
     })
-  )
+  }
 }
 
 async function warmTopGists(
   myGists: GitHubGist[],
   starredGists: GitHubGist[],
-  seq: number
+  seq: number,
+  stagger = true
 ): Promise<void> {
+  if (stagger) await delay(1500)
+  if (seq !== runSeq) return
   const pinnedSet = new Set(readPinnedGists())
   const starredSet = new Set(starredGists.map((g) => g.id))
   const ordered = [...myGists].sort((a, b) => {
@@ -185,29 +193,35 @@ async function warmTopGists(
     const tb = new Date(b.updatedAt || 0).getTime() || 0
     return tb - ta
   })
-  const targets = ordered.slice(0, 4)
-  await Promise.allSettled(
-    targets.map(async (gist) => {
-      if (seq !== runSeq) return
-      const existing = getGistSnapshot(gist.id)
-      if (existing && Date.now() - existing.updatedAt < 15_000) return
+  const targets = ordered.slice(0, 2)
+  for (const gist of targets) {
+    if (seq !== runSeq) return
+    const existing = getGistSnapshot(gist.id)
+    if (existing && Date.now() - existing.updatedAt < 15_000) continue
+    try {
       const full = await getGist(gist.id)
       if (seq !== runSeq) return
       saveGistSnapshot(gist.id, {
         gist: full,
         starred: starredSet.has(gist.id),
       })
-    })
-  )
+    } catch {
+      // 忽略单条预热失败
+    }
+  }
 }
 
-/** 启动全局并行预加载（幂等：同一 Token 在同一会话内不重复触发） */
-export async function startAppPreload(force = false): Promise<void> {
+/** 启动全局错峰预加载（幂等：同一 Token 在同一会话内不重复触发） */
+export async function startAppPreload(force = false, stagger = true): Promise<void> {
   if (!hasToken()) return
   const token = getToken()
   if (!force && startedToken === token) return
   startedToken = token
   const seq = ++runSeq
+
+  // 让出首帧绘制，避免启动瞬间抢占 SwiftUI 首次布局
+  if (stagger) await delay(80)
+  if (seq !== runSeq) return
 
   const preloadRepos = async () => {
     channelStates.repos.inFlight = true
@@ -219,25 +233,32 @@ export async function startAppPreload(force = false): Promise<void> {
       if (seq !== runSeq) return
       const mine = mineRes.status === "fulfilled" ? mineRes.value : []
       const starred = starredRes.status === "fulfilled" ? starredRes.value : []
+      let changed = false
       if (mineRes.status === "fulfilled") {
         try {
-          writeCachedRepos(mine)
-          if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
-            Widget.reloadAll()
+          if (writeCachedRepos(mine)) {
+            changed = true
+            if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+              Widget.reloadAll()
+            }
           }
         } catch {
           // 忽略缓存或小组件异常
         }
       }
       if (starredRes.status === "fulfilled") {
-        try { writeCachedStarredRepos(starred) } catch { /* 忽略 */ }
+        try {
+          if (writeCachedStarredRepos(starred)) changed = true
+        } catch {
+          /* 忽略 */
+        }
       }
       if (mineRes.status === "fulfilled" || starredRes.status === "fulfilled") {
         channelStates.repos.completedAt = Date.now()
-        emit("repos")
+        if (changed) emit("repos")
       }
       if (mine.length > 0) {
-        void warmTopRepos(mine, starred, seq)
+        void warmTopRepos(mine, starred, seq, stagger)
       }
     } finally {
       if (seq === runSeq) channelStates.repos.inFlight = false
@@ -245,6 +266,8 @@ export async function startAppPreload(force = false): Promise<void> {
   }
 
   const preloadGists = async () => {
+    if (stagger) await delay(450)
+    if (seq !== runSeq) return
     channelStates.gists.inFlight = true
     try {
       const [mineRes, starredRes] = await Promise.allSettled([
@@ -254,18 +277,19 @@ export async function startAppPreload(force = false): Promise<void> {
       if (seq !== runSeq) return
       const mine = mineRes.status === "fulfilled" ? mineRes.value.gists : []
       const starred = starredRes.status === "fulfilled" ? starredRes.value.gists : []
+      let changed = false
       if (mineRes.status === "fulfilled") {
-        try { writeCachedGists(mine) } catch { /* 忽略 */ }
+        try { if (writeCachedGists(mine)) changed = true } catch { /* 忽略 */ }
       }
       if (starredRes.status === "fulfilled") {
-        try { writeCachedStarredGists(starred) } catch { /* 忽略 */ }
+        try { if (writeCachedStarredGists(starred)) changed = true } catch { /* 忽略 */ }
       }
       if (mineRes.status === "fulfilled" || starredRes.status === "fulfilled") {
         channelStates.gists.completedAt = Date.now()
-        emit("gists")
+        if (changed) emit("gists")
       }
       if (mine.length > 0) {
-        void warmTopGists(mine, starred, seq)
+        void warmTopGists(mine, starred, seq, stagger)
       }
     } finally {
       if (seq === runSeq) channelStates.gists.inFlight = false
@@ -273,23 +297,31 @@ export async function startAppPreload(force = false): Promise<void> {
   }
 
   const preloadNotifications = async () => {
+    if (stagger) await delay(550)
+    if (seq !== runSeq) return
     channelStates.notifications.inFlight = true
     try {
       const res = await listNotifications({ all: true, participating: false, page: 1, perPage: 50 })
       if (seq !== runSeq) return
-      try { writeCachedNotifications(res.notifications) } catch { /* 忽略 */ }
+      const listChanged = (() => {
+        try { return writeCachedNotifications(res.notifications) } catch { return true }
+      })()
       channelStates.notifications.completedAt = Date.now()
-      emit("notifications")
       const acts = await fetchNotificationActivities(res.notifications)
       if (seq !== runSeq) return
+      let actsChanged = false
       if (Object.keys(acts).length > 0) {
         try {
-          writeCachedNotificationActivities({ ...readCachedNotificationActivities(), ...acts })
+          actsChanged = writeCachedNotificationActivities({
+            ...readCachedNotificationActivities(),
+            ...acts,
+          })
         } catch {
           // 忽略
         }
-        emit("notifications")
       }
+      // 合并通知与 GraphQL 摘要为单次广播，避免消息页连续闪绘两次
+      if (listChanged || actsChanged) emit("notifications")
     } catch {
       // Token 未开启 notifications 权限时静默跳过，交由消息页提示
     } finally {

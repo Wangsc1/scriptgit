@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.25')
+    assert.equal(pkg.version, '2.26')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -311,7 +311,7 @@ async function main() {
     const store2 = new Map()
     global.Storage = { get: (k) => store2.get(k), set: (k, v) => { store2.set(k, v); return true }, remove: (k) => { store2.delete(k); return true } }
     preloader.resetPreloadState()
-    await preloader.startAppPreload(true)
+    await preloader.startAppPreload(true, false)
     await new Promise((r) => setTimeout(r, 30))
     assert.equal(preloader.isPreloadFresh('repos'), true)
     assert.equal(preloader.isPreloadFresh('gists'), true)
@@ -1024,6 +1024,21 @@ async function main() {
     assert.ok(topicTree.includes('"ai"') && topicTree.includes('"agent"'), 'RepoDetailPage renders topic pills')
     assert.ok(topicTree.includes('bell'), 'RepoDetailPage renders watch subscription bell menu')
     hTopics.unmount()
+
+    // (4) remoteStore 内存写穿缓存与去重写入校验
+    let storageSetCalls = 0
+    const mem = new Map()
+    global.Storage = {
+      get: (k) => mem.get(k),
+      set: (k, v) => { storageSetCalls++; mem.set(k, v); return true },
+      remove: (k) => { mem.delete(k); return true },
+    }
+    const rsPerf = load('services/remoteStore.ts')
+    const sampleRepo = [{ name: 'a', fullName: 'o/a', url: '', private: false, description: 'd', defaultBranch: 'main', updatedAt: '2026-11-29T00:00:00Z', stargazersCount: 1, fork: false }]
+    assert.equal(rsPerf.writeCachedRepos(sampleRepo), true)
+    const callsAfterFirst = storageSetCalls
+    assert.equal(rsPerf.writeCachedRepos(sampleRepo), false, 'unchanged repos skip redundant Storage.set write')
+    assert.equal(storageSetCalls, callsAfterFirst, 'Storage.set not called when cache signature is identical')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

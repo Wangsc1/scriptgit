@@ -7,7 +7,7 @@
  * - 独立截图/配图支持圆角与点击全屏查看；代码块内部完全保护不被拆分
  */
 
-import { HStack, Image, Markdown, RoundedRectangle, Text, VStack } from "scripting"
+import { HStack, Image, Markdown, RoundedRectangle, Text, VStack, useMemo } from "scripting"
 import { githubMarkdownForDisplay } from "../utils/github"
 
 const IMAGE_TOKEN_RE =
@@ -353,12 +353,12 @@ export function GitHubMarkdown({
   branch?: string
   onImageTap?: (url: string) => void
 }) {
-  const markdown = githubMarkdownForDisplay(
-    content ?? markdownProp ?? "",
-    fullName,
-    branch || "HEAD"
-  )
-  const blocks = splitMarkdownBlocks(markdown)
+  const rawContent = content ?? markdownProp ?? ""
+  const resolvedBranch = branch || "HEAD"
+  const blocks = useMemo(() => {
+    const markdown = githubMarkdownForDisplay(rawContent, fullName, resolvedBranch)
+    return splitMarkdownBlocks(markdown)
+  }, [rawContent, fullName, resolvedBranch])
 
   return (
     <VStack

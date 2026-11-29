@@ -232,7 +232,7 @@ export function GitHubItemDetailPage({
       setComments(nextComments)
       setIssueReactions(nextIssueReactions)
 
-      const targets = nextComments.slice(0, 20)
+      const targets = nextComments.slice(0, 8)
       if (targets.length > 0) {
         void Promise.allSettled(
           targets.map(async (c) => [c.id, await listCommentReactions(fullName, c.id)] as const)
