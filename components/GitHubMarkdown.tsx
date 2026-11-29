@@ -90,14 +90,16 @@ function SegmentList({
 
 export function GitHubMarkdown({
   content,
+  markdown: markdownProp,
   fullName,
   onImageTap,
 }: {
-  content: string
+  content?: string
+  markdown?: string
   fullName: string
   onImageTap?: (url: string) => void
 }) {
-  const markdown = githubMarkdownForDisplay(content, fullName)
+  const markdown = githubMarkdownForDisplay(content ?? markdownProp ?? "", fullName)
   const blocks: Array<{ type: "text" | "quote"; value: string }> = []
   let cursor = 0
   let quoteMatch: RegExpExecArray | null

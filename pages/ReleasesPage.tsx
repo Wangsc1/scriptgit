@@ -151,7 +151,7 @@ export function ReleasesPage({ fullName }: { fullName: string }) {
               </HStack>
               {rel.body ? (
                 <GitHubMarkdown
-                  markdown={rel.body}
+                  content={rel.body}
                   fullName={fullName}
                   onImageTap={setPreviewImage}
                 />

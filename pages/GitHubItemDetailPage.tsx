@@ -336,7 +336,7 @@ export function GitHubItemDetailPage({
             <>
               <Section header={<Text>正文</Text>}>
                 {item.body.trim() ? (
-                  <GitHubMarkdown markdown={item.body} fullName={fullName} onImageTap={setPreviewUrl} />
+                  <GitHubMarkdown content={item.body} fullName={fullName} onImageTap={setPreviewUrl} />
                 ) : (
                   <Text foregroundStyle={COLOR_SECONDARY_LABEL}>无正文说明</Text>
                 )}
@@ -366,7 +366,7 @@ export function GitHubItemDetailPage({
                           {relativeTime(comment.createdAt)}
                         </Text>
                       </HStack>
-                      <GitHubMarkdown markdown={comment.body} fullName={fullName} onImageTap={setPreviewUrl} />
+                      <GitHubMarkdown content={comment.body} fullName={fullName} onImageTap={setPreviewUrl} />
                     </VStack>
                   ))
                 )}

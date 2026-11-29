@@ -59,25 +59,41 @@ export function clearGitHubApiCaches(): void {
   commitCheckCache.clear()
 }
 
-function readRedirectLocation(res: any): string | null {
+function readResponseHeader(res: any, name: string): string | null {
   const headers = res?.headers
   if (!headers) return null
+  const lower = name.toLowerCase()
   if (typeof headers.get === "function") {
-    const loc = headers.get("location") || headers.get("Location")
-    return typeof loc === "string" && loc.trim() ? loc.trim() : null
+    const val = headers.get(lower) || headers.get(name)
+    return typeof val === "string" && val.trim() ? val.trim() : null
   }
   if (typeof headers.forEach === "function") {
     let found: string | null = null
     headers.forEach((value: string, key: string) => {
-      if (String(key).toLowerCase() === "location" && value) found = String(value).trim()
+      if (String(key).toLowerCase() === lower && value) found = String(value).trim()
     })
     return found
   }
   if (typeof headers === "object") {
-    const loc = (headers as any).location || (headers as any).Location
-    return typeof loc === "string" && loc.trim() ? loc.trim() : null
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === lower && typeof v === "string" && v.trim()) {
+        return v.trim()
+      }
+    }
   }
   return null
+}
+
+function readRedirectLocation(res: any): string | null {
+  return readResponseHeader(res, "location")
+}
+
+export function parseLastPageFromLink(linkHeader: string | null): number | null {
+  if (!linkHeader) return null
+  const m = linkHeader.match(/<[^>]*[?&]page=(\d+)[^>]*>;\s*rel=["']?last["']?/i)
+  if (!m) return null
+  const n = Number(m[1])
+  return Number.isFinite(n) && n >= 0 ? n : null
 }
 
 /** 创建仓库时的表单字段（对齐 GitHub 新建仓库页） */
@@ -241,6 +257,34 @@ async function ghFetch(
   options?: { method?: string; body?: unknown; requireToken?: boolean }
 ): Promise<any> {
   return await githubFetch(API_BASE + path, options)
+}
+
+async function ghFetchWithLink(
+  path: string,
+  options?: { requireToken?: boolean }
+): Promise<{ data: any; link: string | null }> {
+  const token = getToken()
+  if (!token && options?.requireToken !== false) {
+    throw new Error("未配置 GitHub Token")
+  }
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch(API_BASE + path, {
+    method: "GET",
+    headers,
+    timeout: 20,
+    debugLabel: "scriptgit GitHub API",
+  })
+  if (!res.ok) {
+    const error = new Error(`GitHub API 请求失败（HTTP ${res.status}）`) as Error & { status: number }
+    error.status = res.status
+    throw error
+  }
+  const data = res.status === 204 ? null : await res.json()
+  return { data, link: readResponseHeader(res, "link") }
 }
 
 function commitAvatarCacheKey(fullName: string, oid: string): string {
@@ -1579,18 +1623,8 @@ export async function mergePullRequest(
   }
 }
 
-/** 拉取仓库 Releases 列表 */
-export async function listRepoReleases(
-  fullName: string,
-  page = 1,
-  perPage = 30
-): Promise<{ releases: GitHubRelease[]; hasMore: boolean }> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/releases?per_page=${perPage}&page=${page}`,
-    { requireToken: false }
-  )
-  if (!Array.isArray(data)) return { releases: [], hasMore: false }
-  const releases: GitHubRelease[] = data.map((item: any) => ({
+function mapRelease(item: any): GitHubRelease {
+  return {
     id: Number(item.id || 0),
     tagName: String(item.tag_name || ""),
     name: String(item.name || item.tag_name || ""),
@@ -1613,7 +1647,124 @@ export async function listRepoReleases(
           })
         )
       : [],
-  }))
+  }
+}
+
+/** 仓库首页各模块摘要（提交数/最新提交、开放 Issues/PR 数、最新 Actions 运行、Releases 数与最新版） */
+export interface RepoHomeSummary {
+  commitsCount: number | null
+  latestCommit: { sha: string; message: string; date: string; authorName: string } | null
+  openPullsCount: number | null
+  openIssuesCount: number | null
+  actionsTotalCount: number | null
+  latestActionRun: ActionRun | null
+  releasesCount: number | null
+  latestRelease: GitHubRelease | null
+}
+
+/** 仅查询指定分支的提交总数与最新一条提交 */
+export async function getBranchCommitStats(
+  fullName: string,
+  branch?: string
+): Promise<{ commitsCount: number | null; latestCommit: RepoHomeSummary["latestCommit"] }> {
+  const qs = branch ? `?sha=${encodeURIComponent(branch)}&per_page=1` : "?per_page=1"
+  try {
+    const { data, link } = await ghFetchWithLink(`/repos/${encodeRepo(fullName)}/commits${qs}`, {
+      requireToken: false,
+    })
+    if (!Array.isArray(data)) return { commitsCount: null, latestCommit: null }
+    const lastPage = parseLastPageFromLink(link)
+    const count = lastPage !== null ? lastPage : data.length
+    const first = data[0]
+    const latestCommit = first
+      ? {
+          sha: String(first.sha || ""),
+          message: String(first.commit?.message || ""),
+          date: String(first.commit?.author?.date || first.commit?.committer?.date || ""),
+          authorName: String(first.author?.login || first.commit?.author?.name || ""),
+        }
+      : null
+    return { commitsCount: count, latestCommit }
+  } catch (e: any) {
+    if (e?.status === 409) return { commitsCount: 0, latestCommit: null }
+    return { commitsCount: null, latestCommit: null }
+  }
+}
+
+/** 并发拉取仓库首页 4 个轻量摘要（均为 per_page=1） */
+export async function getRepoHomeSummary(
+  fullName: string,
+  branch?: string,
+  repoOpenIssuesAndPrs?: number
+): Promise<RepoHomeSummary> {
+  const encoded = encodeRepo(fullName)
+  const [commitsRes, pullsRes, actionsRes, releasesRes] = await Promise.allSettled([
+    getBranchCommitStats(fullName, branch),
+    ghFetchWithLink(`/repos/${encoded}/pulls?state=open&per_page=1`, { requireToken: false }),
+    ghFetch(`/repos/${encoded}/actions/runs?per_page=1`, { requireToken: false }),
+    ghFetchWithLink(`/repos/${encoded}/releases?per_page=1`, { requireToken: false }),
+  ])
+
+  let commitsCount: number | null = null
+  let latestCommit: RepoHomeSummary["latestCommit"] = null
+  if (commitsRes.status === "fulfilled") {
+    commitsCount = commitsRes.value.commitsCount
+    latestCommit = commitsRes.value.latestCommit
+  }
+
+  let openPullsCount: number | null = null
+  if (pullsRes.status === "fulfilled" && Array.isArray(pullsRes.value.data)) {
+    const lastPage = parseLastPageFromLink(pullsRes.value.link)
+    openPullsCount = lastPage !== null ? lastPage : pullsRes.value.data.length
+  }
+
+  const openIssuesCount =
+    typeof repoOpenIssuesAndPrs === "number"
+      ? openPullsCount !== null
+        ? Math.max(0, repoOpenIssuesAndPrs - openPullsCount)
+        : repoOpenIssuesAndPrs
+      : null
+
+  let actionsTotalCount: number | null = null
+  let latestActionRun: ActionRun | null = null
+  if (actionsRes.status === "fulfilled" && actionsRes.value && typeof actionsRes.value === "object") {
+    actionsTotalCount = Number(actionsRes.value.total_count ?? 0)
+    const runs = Array.isArray(actionsRes.value.workflow_runs) ? actionsRes.value.workflow_runs : []
+    if (runs[0]) latestActionRun = mapRun(runs[0])
+  }
+
+  let releasesCount: number | null = null
+  let latestRelease: GitHubRelease | null = null
+  if (releasesRes.status === "fulfilled" && Array.isArray(releasesRes.value.data)) {
+    const lastPage = parseLastPageFromLink(releasesRes.value.link)
+    releasesCount = lastPage !== null ? lastPage : releasesRes.value.data.length
+    if (releasesRes.value.data[0]) latestRelease = mapRelease(releasesRes.value.data[0])
+  }
+
+  return {
+    commitsCount,
+    latestCommit,
+    openPullsCount,
+    openIssuesCount,
+    actionsTotalCount,
+    latestActionRun,
+    releasesCount,
+    latestRelease,
+  }
+}
+
+/** 拉取仓库 Releases 列表 */
+export async function listRepoReleases(
+  fullName: string,
+  page = 1,
+  perPage = 30
+): Promise<{ releases: GitHubRelease[]; hasMore: boolean }> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/releases?per_page=${perPage}&page=${page}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { releases: [], hasMore: false }
+  const releases: GitHubRelease[] = data.map(mapRelease)
   return { releases, hasMore: data.length >= perPage }
 }
 

@@ -1,8 +1,9 @@
 /**
- * pages/RepoDetailPage.tsx - 类 GitHub 官方 App 仓库首页（v2.2 纯远端版）
+ * pages/RepoDetailPage.tsx - 类 GitHub 官方 App 仓库首页（v2.3 纯远端版）
  *
- * - 进入或从子页返回时自动静默刷新仓库元信息、分支列表、星标状态与 README
- * - 顶部仓库信息卡（GitHub 风格 Fork 图标）+ 分支切换 + 7 大远端功能入口 + 底部 README.md 预览
+ * - 进入或从子页返回时自动静默刷新仓库元信息、分支列表、星标状态、模块统计与 README
+ * - 参考 GitHub 官方 App 展示 Issues/PR 开放数、Actions 最新运行状态、Releases 总数与最新版卡片、
+ *   当前分支切换、代码入口、提交总数与最新提交、分支与对比，以及底部 README.md 实时渲染
  */
 
 import {
@@ -25,19 +26,23 @@ import {
   useEffect,
   useRef,
   useState,
+  type VirtualNode,
 } from "scripting"
 import type { GitHubRepo } from "../types/git"
 import {
   deleteRepo,
+  getBranchCommitStats,
   getRepo,
+  getRepoHomeSummary,
   getRepoReadme,
   isRepoStarred,
   listRepoBranchDetails,
   starRepo,
   unstarRepo,
   updateRepoSettings,
+  type RepoHomeSummary,
 } from "../api/githubApi"
-import type { GitHubBranch } from "../types/github"
+import type { ActionRun, GitHubBranch } from "../types/github"
 import { isRepoPinned, togglePinnedRepo } from "../services/remoteStore"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
@@ -52,7 +57,7 @@ import { RemoteBranchesPage } from "./RemoteBranchesPage"
 import { GitHubWorkPage } from "./GitHubWorkPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
-import { relativeTime } from "../utils/format"
+import { commitTitle, relativeTime } from "../utils/format"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -70,18 +75,34 @@ const BADGE_BG = {
   orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
   red: { light: "rgba(255, 59, 48, 0.12)", dark: "rgba(255, 69, 58, 0.22)" },
   gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
+  card: { light: "rgba(118, 118, 128, 0.09)", dark: "rgba(118, 118, 128, 0.20)" },
 } as const
+
+function actionRunBrief(run: ActionRun): { icon: string; color: any; label: string } {
+  if (run.status === "in_progress") return { icon: "arrow.triangle.2.circlepath", color: COLOR_ORANGE, label: "进行中" }
+  if (run.status === "queued") return { icon: "clock", color: COLOR_ORANGE, label: "排队中" }
+  switch (run.conclusion) {
+    case "success": return { icon: "checkmark.circle.fill", color: COLOR_GREEN, label: "成功" }
+    case "failure": return { icon: "xmark.circle.fill", color: COLOR_RED, label: "失败" }
+    case "cancelled": return { icon: "minus.circle.fill", color: COLOR_SECONDARY_LABEL, label: "已取消" }
+    default: return { icon: "circle.fill", color: COLOR_SECONDARY_LABEL, label: run.conclusion || run.status }
+  }
+}
 
 function NavItemRow({
   icon,
   title,
+  subtitle,
   trailing,
+  trailingNode,
   fgColor,
   bgColor,
 }: {
   icon: string
   title: string
+  subtitle?: string
   trailing?: string
+  trailingNode?: VirtualNode
   fgColor: string
   bgColor: { light: string; dark: string }
 }) {
@@ -95,15 +116,24 @@ function NavItemRow({
       >
         <Image systemName={icon} font={14} fontWeight="semibold" foregroundStyle={fgColor as any} />
       </ZStack>
-      <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL}>
-        {title}
-      </Text>
-      <Spacer />
-      {trailing ? (
-        <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-          {trailing}
+      <VStack alignment="leading" spacing={2}>
+        <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+          {title}
         </Text>
-      ) : null}
+        {subtitle ? (
+          <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </VStack>
+      <Spacer minLength={6} />
+      {trailingNode ?? (
+        trailing !== undefined ? (
+          <Text font={14} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+            {trailing}
+          </Text>
+        ) : null
+      )}
     </HStack>
   )
 }
@@ -152,6 +182,7 @@ export function RepoDetailPage({
   const [repo, setRepo] = useState<GitHubRepo | null>(initialRepo ?? null)
   const [branches, setBranches] = useState<GitHubBranch[]>([])
   const [branch, setBranch] = useState<string>(initialRepo?.defaultBranch || "")
+  const [summary, setSummary] = useState<RepoHomeSummary | null>(null)
   const [readme, setReadme] = useState<{ path: string; content: string } | null>(null)
   const [readmeLoaded, setReadmeLoaded] = useState(false)
   const [readmeLoading, setReadmeLoading] = useState(true)
@@ -221,10 +252,21 @@ export function RepoDetailPage({
       setBranch(nextBranch)
       setLoading(false)
 
-      const rm = await getRepoReadme(fullName, nextBranch || undefined)
+      const [summaryRes, readmeRes] = await Promise.allSettled([
+        getRepoHomeSummary(fullName, nextBranch || undefined, activeRepo?.openIssuesCount),
+        getRepoReadme(fullName, nextBranch || undefined),
+      ])
       if (!aliveRef.current || seq !== loadSeqRef.current) return
-      setReadme(rm ? { path: rm.path, content: rm.content } : null)
-      setReadmeLoaded(true)
+      if (summaryRes.status === "fulfilled") {
+        setSummary(summaryRes.value)
+      }
+      if (readmeRes.status === "fulfilled") {
+        const rm = readmeRes.value
+        setReadme(rm ? { path: rm.path, content: rm.content } : null)
+        setReadmeLoaded(true)
+      } else if (!readmeLoadedRef.current) {
+        setReadme(null)
+      }
     } catch (e: any) {
       if (!aliveRef.current || seq !== loadSeqRef.current) return
       setError(String(e?.message || e))
@@ -242,17 +284,30 @@ export function RepoDetailPage({
     if (!nextBranch || nextBranch === branch) return
     setBranch(nextBranch)
     setReadmeLoading(true)
-    try {
-      const rm = await getRepoReadme(fullName, nextBranch)
-      if (aliveRef.current) {
-        setReadme(rm ? { path: rm.path, content: rm.content } : null)
-        setReadmeLoaded(true)
-      }
-    } catch {
-      if (aliveRef.current) setReadme(null)
-    } finally {
-      if (aliveRef.current) setReadmeLoading(false)
+    const [commitRes, readmeRes] = await Promise.allSettled([
+      getBranchCommitStats(fullName, nextBranch),
+      getRepoReadme(fullName, nextBranch),
+    ])
+    if (!aliveRef.current) return
+    if (commitRes.status === "fulfilled") {
+      setSummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              commitsCount: commitRes.value.commitsCount,
+              latestCommit: commitRes.value.latestCommit,
+            }
+          : null
+      )
     }
+    if (readmeRes.status === "fulfilled") {
+      const rm = readmeRes.value
+      setReadme(rm ? { path: rm.path, content: rm.content } : null)
+      setReadmeLoaded(true)
+    } else {
+      setReadme(null)
+    }
+    setReadmeLoading(false)
   }
 
   function handleAppear() {
@@ -360,6 +415,41 @@ export function RepoDetailPage({
 
   const displayTitle = repo?.name || fullName.split("/")[1] || fullName
   const webUrl = repo?.htmlUrl || `https://github.com/${fullName}`
+
+  const issuesTrailing =
+    summary?.openIssuesCount != null
+      ? String(summary.openIssuesCount)
+      : repo?.openIssuesCount != null
+        ? String(repo.openIssuesCount)
+        : undefined
+  const pullsTrailing =
+    summary?.openPullsCount != null ? String(summary.openPullsCount) : undefined
+  const commitsTrailing =
+    summary?.commitsCount != null ? String(summary.commitsCount) : undefined
+  const latestCommitSubtitle = summary?.latestCommit
+    ? [
+        commitTitle(summary.latestCommit.message),
+        summary.latestCommit.date ? relativeTime(summary.latestCommit.date) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined
+
+  const latestRun = summary?.latestActionRun ?? null
+  const runBrief = latestRun ? actionRunBrief(latestRun) : null
+  const actionsSubtitle = latestRun && runBrief
+    ? [
+        latestRun.workflowName || latestRun.name,
+        runBrief.label,
+        latestRun.updatedAt ? relativeTime(latestRun.updatedAt) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined
+
+  const latestRelease = summary?.latestRelease ?? null
+  const releasesTrailing =
+    summary?.releasesCount != null ? String(summary.releasesCount) : undefined
 
   return (
     <List
@@ -525,16 +615,110 @@ export function RepoDetailPage({
             ) : null}
           </HStack>
         </VStack>
+      </Section>
 
+      <Section>
+        <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={0} />}>
+          <NavItemRow
+            icon="smallcircle.filled.circle"
+            title="Issues"
+            trailing={issuesTrailing}
+            fgColor={COLOR_GREEN}
+            bgColor={BADGE_BG.green}
+          />
+        </NavigationLink>
+
+        <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={1} />}>
+          <NavItemRow
+            icon="arrow.triangle.merge"
+            title="Pull Requests"
+            trailing={pullsTrailing}
+            fgColor={COLOR_ACCENT}
+            bgColor={BADGE_BG.blue}
+          />
+        </NavigationLink>
+
+        <NavigationLink destination={<ActionsPage fullName={fullName} />}>
+          <NavItemRow
+            icon="play.circle.fill"
+            title="Actions"
+            subtitle={actionsSubtitle}
+            trailingNode={
+              runBrief || summary?.actionsTotalCount != null ? (
+                <HStack alignment="center" spacing={5}>
+                  {runBrief ? (
+                    <Image systemName={runBrief.icon} font={13} foregroundStyle={runBrief.color} />
+                  ) : null}
+                  {summary?.actionsTotalCount != null ? (
+                    <Text font={14} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                      {String(summary.actionsTotalCount)}
+                    </Text>
+                  ) : null}
+                </HStack>
+              ) : undefined
+            }
+            fgColor={COLOR_ORANGE}
+            bgColor={BADGE_BG.orange}
+          />
+        </NavigationLink>
+
+        <NavigationLink destination={<ReleasesPage fullName={fullName} />}>
+          <VStack alignment="leading" spacing={8} padding={{ vertical: 2 }}>
+            <NavItemRow
+              icon="tag.fill"
+              title="Releases"
+              trailing={releasesTrailing}
+              fgColor={COLOR_RED}
+              bgColor={BADGE_BG.red}
+            />
+            {latestRelease ? (
+              <VStack
+                alignment="leading"
+                spacing={4}
+                padding={{ horizontal: 12, vertical: 9 }}
+                frame={{ maxWidth: Infinity, alignment: "leading" }}
+                background={<RoundedRectangle cornerRadius={10} fill={BADGE_BG.card} />}
+              >
+                <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                  {latestRelease.tagName || latestRelease.name}
+                </Text>
+                <HStack alignment="center" spacing={5}>
+                  {latestRelease.publishedAt ? (
+                    <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                      {relativeTime(latestRelease.publishedAt)}
+                    </Text>
+                  ) : null}
+                  <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>·</Text>
+                  <Text
+                    font={12}
+                    fontWeight="medium"
+                    foregroundStyle={
+                      latestRelease.draft
+                        ? COLOR_SECONDARY_LABEL
+                        : latestRelease.prerelease
+                          ? COLOR_ORANGE
+                          : COLOR_GREEN
+                    }
+                  >
+                    {latestRelease.draft ? "草稿" : latestRelease.prerelease ? "预发布" : "最新"}
+                  </Text>
+                </HStack>
+              </VStack>
+            ) : null}
+          </VStack>
+        </NavigationLink>
+      </Section>
+
+      <Section>
         {branches.length > 0 ? (
           <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
             <ZStack
               alignment="center"
-              frame={{ width: 28, height: 28 }}
-              background={<RoundedRectangle cornerRadius={7} fill={BADGE_BG.blue} />}
+              frame={{ width: 30, height: 30 }}
+              background={<RoundedRectangle cornerRadius={8} fill={BADGE_BG.blue} />}
               fixedSize
             >
-              <Image systemName="arrow.triangle.branch" font={13} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
+              <Image systemName="arrow.triangle.branch" font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
             </ZStack>
             <Picker
               title="当前分支"
@@ -554,9 +738,7 @@ export function RepoDetailPage({
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>加载仓库信息…</Text>
           </HStack>
         ) : null}
-      </Section>
 
-      <Section header={<Text>远端管理</Text>}>
         <NavigationLink
           destination={<GitHubFilesPage fullName={fullName} initialBranch={branch || repo?.defaultBranch || ""} />}
         >
@@ -575,6 +757,8 @@ export function RepoDetailPage({
           <NavItemRow
             icon="clock.arrow.circlepath"
             title="提交历史"
+            subtitle={latestCommitSubtitle}
+            trailing={commitsTrailing}
             fgColor={COLOR_GREEN}
             bgColor={BADGE_BG.green}
           />
@@ -597,43 +781,6 @@ export function RepoDetailPage({
             bgColor={BADGE_BG.purple}
           />
         </NavigationLink>
-
-        <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={0} />}>
-          <NavItemRow
-            icon="smallcircle.filled.circle"
-            title="Issues"
-            trailing={repo?.openIssuesCount != null && repo.openIssuesCount > 0 ? String(repo.openIssuesCount) : undefined}
-            fgColor={COLOR_GREEN}
-            bgColor={BADGE_BG.green}
-          />
-        </NavigationLink>
-
-        <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={1} />}>
-          <NavItemRow
-            icon="arrow.triangle.merge"
-            title="Pull Requests"
-            fgColor={COLOR_ACCENT}
-            bgColor={BADGE_BG.blue}
-          />
-        </NavigationLink>
-
-        <NavigationLink destination={<ActionsPage fullName={fullName} />}>
-          <NavItemRow
-            icon="hammer.fill"
-            title="Actions"
-            fgColor={COLOR_ORANGE}
-            bgColor={BADGE_BG.orange}
-          />
-        </NavigationLink>
-
-        <NavigationLink destination={<ReleasesPage fullName={fullName} />}>
-          <NavItemRow
-            icon="tag.fill"
-            title="Releases"
-            fgColor={COLOR_RED}
-            bgColor={BADGE_BG.red}
-          />
-        </NavigationLink>
       </Section>
 
       <Section header={<Text>{readme?.path || "README.md"}</Text>}>
@@ -644,7 +791,7 @@ export function RepoDetailPage({
           </HStack>
         ) : readme ? (
           <GitHubMarkdown
-            markdown={readme.content}
+            content={readme.content}
             fullName={fullName}
             onImageTap={(url) => setPreviewImageUrl(url)}
           />

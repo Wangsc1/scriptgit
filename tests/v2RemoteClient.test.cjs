@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.2')
+    assert.equal(pkg.version, '2.3')
   })
 
   // 2. utils/patchDiff.ts: unified diff patch -> FileDiff with word-level inline highlights
@@ -106,11 +106,21 @@ async function main() {
     global.Keychain = { contains: () => true, get: () => 'ghp_test_token', set: () => true, remove: () => true }
     global.fetch = async (url, opts = {}) => {
       calls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : undefined })
-      const okJson = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data), headers: new Map() })
+      const okJson = (data, status = 200, extraHeaders = {}) => ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => data,
+        text: async () => JSON.stringify(data),
+        headers: new Map(Object.entries(extraHeaders)),
+      })
       if (url.includes('/user/repos')) return okJson([{ name: 'scriptgit', full_name: 'Wangsc1/scriptgit', clone_url: 'https://github.com/Wangsc1/scriptgit.git', html_url: 'https://github.com/Wangsc1/scriptgit', owner: { login: 'Wangsc1', avatar_url: 'https://avatars.githubusercontent.com/u/1' }, private: false, description: 'GitHub client', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', pushed_at: '2026-11-29T01:00:00Z', stargazers_count: 10, forks_count: 2, open_issues_count: 3, language: 'TypeScript', archived: false, fork: false }])
       if (url.includes('/user/starred?')) return okJson([{ name: 'react', full_name: 'facebook/react', clone_url: 'https://github.com/facebook/react.git', html_url: 'https://github.com/facebook/react', owner: { login: 'facebook', avatar_url: '' }, private: false, description: 'React', default_branch: 'main', updated_at: '2026-11-29T00:00:00Z', stargazers_count: 220000, forks_count: 45000, open_issues_count: 100, language: 'JavaScript', archived: false, fork: false }])
       if (url.includes('/user/starred/facebook/react') && (!opts.method || opts.method === 'GET')) return okJson({}, 204)
       if (url.includes('/user/starred/facebook/react') && (opts.method === 'PUT' || opts.method === 'DELETE')) return okJson({}, 204)
+      if (url.includes('/pulls?state=open&per_page=1')) return okJson([{ id: 1 }], 200, { link: '<https://api.github.com/x?page=2>; rel="last"' })
+      if (url.includes('/actions/runs?per_page=1')) return okJson({ total_count: 12, workflow_runs: [{ id: 101, name: 'CI', workflow_id: 1, status: 'completed', conclusion: 'success', head_branch: 'main', head_sha: 'a'.repeat(40), event: 'push', created_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-29T01:00:00Z', html_url: '', run_number: 12, actor: { login: 'Wangsc1', avatar_url: '' } }] })
+      if (url.includes('/releases?per_page=1')) return okJson([{ id: 1, tag_name: 'v1.0.6', name: 'v1.0.6', body: 'Notes', draft: false, prerelease: false, published_at: '2026-11-29T00:00:00Z', created_at: '2026-11-29T00:00:00Z', html_url: '', author: { login: 'Wangsc1', avatar_url: '' }, assets: [] }], 200, { link: '<https://api.github.com/r?page=7>; rel="last"' })
+      if (url.includes('/commits?sha=main&per_page=1')) return okJson([{ sha: 'b'.repeat(40), commit: { message: 'feat: home summary', author: { name: 'Wangsc1', date: '2026-11-29T01:00:00Z' } }, author: { login: 'Wangsc1' } }], 200, { link: '<https://api.github.com/c?page=11>; rel="last"' })
       if (url.includes('/readme')) return okJson({ path: 'README.md', content: Buffer.from('# Hello\n').toString('base64'), html_url: 'https://github.com/Wangsc1/scriptgit/blob/main/README.md' })
       if (url.includes('/contents/new.md') && opts.method === 'PUT') return okJson({ content: { sha: 'abc123' } }, 201)
       if (url.includes('/contents/old.md') && opts.method === 'DELETE') return okJson({}, 200)
@@ -171,6 +181,15 @@ async function main() {
     await api.deleteGist('gist1')
     const patchedRepo = await api.updateRepoSettings('Wangsc1/scriptgit', { description: 'edited', private: true })
     assert.equal(patchedRepo.private, true)
+    const homeSummary = await api.getRepoHomeSummary('Wangsc1/scriptgit', 'main', 3)
+    assert.equal(homeSummary.commitsCount, 11)
+    assert.equal(homeSummary.latestCommit.message, 'feat: home summary')
+    assert.equal(homeSummary.openPullsCount, 2)
+    assert.equal(homeSummary.openIssuesCount, 1)
+    assert.equal(homeSummary.actionsTotalCount, 12)
+    assert.equal(homeSummary.latestActionRun.conclusion, 'success')
+    assert.equal(homeSummary.releasesCount, 7)
+    assert.equal(homeSummary.latestRelease.tagName, 'v1.0.6')
   })
 
   // 5. Render smoke tests for all primary v2.0 UI pages
@@ -207,9 +226,18 @@ async function main() {
     assert.ok(s2.includes('README.md'), 'RepoDetailPage displays README section')
     const detailSrc = fs.readFileSync(path.join(root, 'pages/RepoDetailPage.tsx'), 'utf8')
     assert.ok(detailSrc.includes('getRepoReadme'), 'RepoDetailPage fetches README')
+    assert.ok(detailSrc.includes('content={readme.content}'), 'RepoDetailPage passes content prop to GitHubMarkdown')
+    assert.ok(detailSrc.includes('getRepoHomeSummary'), 'RepoDetailPage fetches repo home summary stats')
     assert.equal(detailSrc.includes('tuningfork'), false, 'RepoDetailPage uses custom ForkIcon instead of tuningfork')
     assert.ok(detailSrc.includes('ForkIcon'), 'RepoDetailPage uses ForkIcon')
     h2.unmount()
+
+    const { GitHubMarkdown } = load('components/GitHubMarkdown.tsx')
+    const hm = mount(GitHubMarkdown, { content: '# ScriptGit Title\n\nHello world', fullName: 'Wangsc1/scriptgit' })
+    const sm = JSON.stringify(expand(hm.tree))
+    assert.ok(sm.includes('ScriptGit Title'), 'GitHubMarkdown renders README heading text')
+    assert.ok(sm.includes('Hello world'), 'GitHubMarkdown renders README body text')
+    hm.unmount()
 
     const filesMod = load('pages/GitHubFilesPage.tsx')
     const treeRowsCollapsed = filesMod.buildVisibleRemoteTreeRows(
