@@ -21,6 +21,7 @@ import {
   Section,
   Spacer,
   Text,
+  TextField,
   VStack,
   ZStack,
   useEffect,
@@ -47,6 +48,7 @@ import { isRepoPinned, togglePinnedRepo } from "../services/remoteStore"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
+import { FormSheet } from "../components/FormSheet"
 import { GitHubMarkdown } from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
@@ -193,6 +195,10 @@ export function RepoDetailPage({
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
+  const [showEditDesc, setShowEditDesc] = useState(false)
+  const [descDraft, setDescDraft] = useState("")
+  const [descSaving, setDescSaving] = useState(false)
+  const [descError, setDescError] = useState<string | null>(null)
 
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
@@ -341,27 +347,28 @@ export function RepoDetailPage({
     }
   }
 
-  async function handleEditDescription() {
+  function handleEditDescription() {
     if (!repo) return
-    const next = await Dialog.prompt({
-      title: "修改仓库简介",
-      message: `编辑 ${repo.fullName} 的描述信息`,
-      defaultValue: repo.description || "",
-      confirmLabel: "保存",
-      cancelLabel: "取消",
-    })
-    if (next == null) return
-    setBusyMessage("正在保存简介…")
+    setDescDraft(repo.description || "")
+    setDescError(null)
+    setShowEditDesc(true)
+  }
+
+  async function handleSaveDescription() {
+    if (!repo || descSaving) return
+    setDescSaving(true)
+    setDescError(null)
     try {
-      const updated = await updateRepoSettings(repo.fullName, { description: next.trim() })
+      const updated = await updateRepoSettings(repo.fullName, { description: descDraft.trim() })
       if (!aliveRef.current) return
       setRepo(updated)
       onRepoUpdated?.(updated)
+      setShowEditDesc(false)
       showToast("简介已更新", "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("更新失败：" + String(e?.message || e), "error")
+      if (aliveRef.current) setDescError("更新失败：" + String(e?.message || e))
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (aliveRef.current) setDescSaving(false)
     }
   }
 
@@ -479,6 +486,38 @@ export function RepoDetailPage({
         content: previewImageUrl ? (
           <ImageViewer key={previewImageUrl} url={previewImageUrl} onClose={() => setPreviewImageUrl(null)} />
         ) : <></>,
+      }}
+      sheet={{
+        isPresented: showEditDesc,
+        onChanged: (presented: boolean) => {
+          if (!presented && !descSaving) {
+            setShowEditDesc(false)
+            setDescError(null)
+          }
+        },
+        content: (
+          <FormSheet
+            navigationTitle="修改仓库简介"
+            confirmTitle={descSaving ? "保存中…" : "保存"}
+            confirmDisabled={descSaving}
+            error={descError}
+            onCancel={() => { setShowEditDesc(false); setDescError(null) }}
+            onConfirm={() => void handleSaveDescription()}
+          >
+            <Section
+              header={<Text textCase={null}>{repo?.fullName || fullName}</Text>}
+              footer={<Text>留空保存可清空仓库简介。</Text>}
+            >
+              <TextField
+                title="输入仓库简介"
+                value={descDraft}
+                onChanged={setDescDraft}
+                axis="vertical"
+                lineLimit={{ min: 4, max: 14 }}
+              />
+            </Section>
+          </FormSheet>
+        ),
       }}
       alert={{
         title: "永久删除 GitHub 仓库？",

@@ -8,12 +8,14 @@
 import {
   Button,
   Capsule,
+  DragGesture,
   HStack,
   Image,
   List,
   Menu,
   Navigation,
   ProgressView,
+  ScrollView,
   Section,
   Spacer,
   Text,
@@ -21,16 +23,20 @@ import {
   ZStack,
   useEffect,
   useMemo,
+  useObservable,
   useRef,
   useState,
 } from "scripting"
 import { deleteGist, getGist, updateGist } from "../api/githubApi"
 import type { GitHubGist, GitHubGistFile } from "../types/github"
+import { DiffViewer } from "../components/DiffViewer"
+import { FileChangeSwitcher } from "../components/FileChangeSwitcher"
 import { LocalCodeEditor } from "../components/LocalCodeEditor"
 import { createLocalCodeEditorController } from "../services/localCodeEditor"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
+import { countDiffLines, diffTextsToFileDiff, type FileDiff } from "../utils/patchDiff"
 import { formatBytes, relativeTime } from "../utils/format"
 import {
   COLOR_ACCENT,
@@ -82,12 +88,76 @@ function GistFileEditorView({
   const controller = editor.controller
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState("")
+  const selection = useObservable(0)
+  const [viewKind, setViewKind] = useState(0)
+  const [hasChanges, setHasChanges] = useState(false)
+  const hasChangesRef = useRef(false)
+  const everChangedRef = useRef(false)
+  const [diff, setDiff] = useState<FileDiff | null>(null)
+  const diffRef = useRef<FileDiff | null>(null)
+  const [diffRevision, setDiffRevision] = useState(0)
+  const [diffBusy, setDiffBusy] = useState(false)
   const aliveRef = useRef(true)
+  const tabTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const statsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  async function computeDiff(background = false) {
+    if (!controller) return
+    if (!background && selection.value !== 1) return
+    if (!background) setDiffBusy(true)
+    try {
+      const draft = background ? controller.content : await controller.getContent()
+      if (!aliveRef.current) return
+      if (!background && selection.value !== 1) return
+      const nextDiff = diffTextsToFileDiff(filename, baselineRef.current, draft, false)
+      diffRef.current = nextDiff
+      setDiff(nextDiff)
+      if (!background) setDiffRevision((n) => n + 1)
+    } finally {
+      if (aliveRef.current && !background) setDiffBusy(false)
+    }
+  }
 
   useEffect(() => {
     aliveRef.current = true
+    const onSelection = (value: number) => {
+      if (!aliveRef.current) return
+      setViewKind(value)
+      if (tabTimerRef.current) clearTimeout(tabTimerRef.current)
+      if (value === 1) {
+        if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
+        setDiffBusy(true)
+        tabTimerRef.current = setTimeout(() => void computeDiff(false), 0)
+      }
+    }
+    selection.subscribe(onSelection)
+
+    if (controller) {
+      controller.onContentChanged = () => {
+        if (!aliveRef.current) return
+        if (controller.content !== baselineRef.current) everChangedRef.current = true
+        const showSwitcher = everChangedRef.current
+        if (hasChangesRef.current !== showSwitcher) {
+          hasChangesRef.current = showSwitcher
+          setHasChanges(showSwitcher)
+        }
+        if (diffRef.current !== null) {
+          diffRef.current = null
+          setDiff(null)
+        }
+        if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
+        if (showSwitcher) {
+          statsTimerRef.current = setTimeout(() => void computeDiff(true), 400)
+        }
+      }
+    }
+
     return () => {
       aliveRef.current = false
+      selection.unsubscribe(onSelection)
+      if (tabTimerRef.current) clearTimeout(tabTimerRef.current)
+      if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
+      if (controller) controller.onContentChanged = undefined
       controller?.dispose()
     }
   }, [controller])
@@ -120,6 +190,10 @@ function GistFileEditorView({
       })
       if (!aliveRef.current) return
       baselineRef.current = live
+      const cleanDiff = diffTextsToFileDiff(filename, live, live, false)
+      diffRef.current = cleanDiff
+      setDiff(cleanDiff)
+      setDiffRevision((n) => n + 1)
       setStatus("已保存到 Gist")
       onSaved(updated)
     } catch (e: any) {
@@ -128,6 +202,8 @@ function GistFileEditorView({
       if (aliveRef.current) setBusy(false)
     }
   }
+
+  const { added, deleted } = useMemo(() => countDiffLines(diff), [diff])
 
   return (
     <VStack
@@ -155,7 +231,63 @@ function GistFileEditorView({
           {status}
         </Text>
       ) : null}
-      {controller ? <LocalCodeEditor controller={controller} onBack={handleClose} /> : null}
+      {hasChanges && controller ? (
+        <FileChangeSwitcher
+          selection={selection}
+          disabled={busy}
+          stats={diff ? { added, deleted } : null}
+          content={<LocalCodeEditor controller={controller} onBack={handleClose} />}
+          changes={
+            viewKind === 1 ? (
+              <ScrollView
+                frame={{ maxWidth: Infinity, maxHeight: Infinity }}
+                background={{ light: "white", dark: "#242424" }}
+                ignoresSafeArea={{ regions: "all", edges: "bottom" }}
+                simultaneousGesture={DragGesture({
+                  minDistance: 20,
+                  coordinateSpace: "local",
+                }).onEnded(
+                  (details: {
+                    startLocation: { x: number }
+                    translation: { width: number; height: number }
+                  }) => {
+                    if (
+                      details.startLocation.x <= 24 &&
+                      details.translation.width >= 80 &&
+                      details.translation.width > Math.abs(details.translation.height) * 1.5
+                    ) {
+                      void handleClose()
+                    }
+                  }
+                )}
+              >
+                <VStack spacing={6} padding={{ horizontal: 5, top: 10, bottom: 110 }}>
+                  {diffBusy || !diff ? (
+                    <ProgressView />
+                  ) : (
+                    <>
+                      <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 6 }}>
+                        −{deleted} +{added}
+                      </Text>
+                      {added === 0 && deleted === 0 ? (
+                        <Text foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 6 }}>
+                          当前内容与已保存版本一致，暂无改动。
+                        </Text>
+                      ) : (
+                        <DiffViewer key={diffRevision} diff={diff} compact nativeAppearance />
+                      )}
+                    </>
+                  )}
+                </VStack>
+              </ScrollView>
+            ) : (
+              <Text />
+            )
+          }
+        />
+      ) : controller ? (
+        <LocalCodeEditor controller={controller} onBack={handleClose} />
+      ) : null}
     </VStack>
   )
 }

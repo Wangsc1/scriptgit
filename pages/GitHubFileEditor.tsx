@@ -1,25 +1,33 @@
 /**
- * pages/GitHubFileEditor.tsx - 远端代码在线编辑器（v2.0）
+ * pages/GitHubFileEditor.tsx - 远端代码在线编辑器（v2.9）
  *
- * 使用 CodeMirror 6（LocalCodeEditor，已适配 iOS 26 键盘底色与节流 IPC），
- * 支持编辑现有远端文件或新建远端文件，并直接填写提交消息提交到 GitHub 目标分支。
+ * - 使用 CodeMirror 6（LocalCodeEditor，已适配 iOS 26 键盘底色与节流 IPC）
+ * - 编辑后自动在底部展示原生「原内容 | 改动项 (-X +Y)」页签，随时切过去查看行级 + 行内词级 Diff
+ * - 支持直接填写提交消息提交到 GitHub 目标分支（提交后同步更新基线，可继续编辑）
  */
 
 import {
   Button,
+  DragGesture,
+  ProgressView,
+  ScrollView,
   Text,
   TextField,
   VStack,
   useEffect,
   useMemo,
+  useObservable,
   useRef,
   useState,
 } from "scripting"
 import { createRepoTextFile, saveRepoTextFile } from "../api/githubApi"
 import { GitHubFileSession, type RemoteTextFile } from "../services/githubFileSession"
+import { DiffViewer } from "../components/DiffViewer"
+import { FileChangeSwitcher } from "../components/FileChangeSwitcher"
 import { LocalCodeEditor } from "../components/LocalCodeEditor"
 import { createLocalCodeEditorController } from "../services/localCodeEditor"
 import { BusyOverlay } from "../components/BusyOverlay"
+import { countDiffLines, diffTextsToFileDiff, type FileDiff } from "../utils/patchDiff"
 import { COLOR_SECONDARY_LABEL } from "../constants/colors"
 
 export function GitHubFileEditor({
@@ -38,6 +46,7 @@ export function GitHubFileEditor({
   onSaved?: () => void
 }) {
   const session = useMemo(() => new GitHubFileSession(file, branch), [])
+  const baselineTextRef = useRef<string>(file.text ?? "")
   const [createdSha, setCreatedSha] = useState(file.sha || "")
   const editor = useMemo(() => {
     if (file.text === null) return { controller: null, error: "" }
@@ -62,13 +71,87 @@ export function GitHubFileEditor({
   const [commitMessage, setCommitMessage] = useState(
     isNew ? `feat: add ${file.path.split("/").pop() || file.path}` : `update ${file.path.split("/").pop() || file.path}`
   )
+
+  // 底部「原内容 / 改动项 (-X +Y)」切换器状态
+  const selection = useObservable(0)
+  const [viewKind, setViewKind] = useState(0)
+  const [hasChanges, setHasChanges] = useState(false)
+  const hasChangesRef = useRef(false)
+  const everChangedRef = useRef(false)
+  const [diff, setDiff] = useState<FileDiff | null>(null)
+  const diffRef = useRef<FileDiff | null>(null)
+  const [diffRevision, setDiffRevision] = useState(0)
+  const [diffBusy, setDiffBusy] = useState(false)
+
   const aliveRef = useRef(true)
   const closingRef = useRef(false)
+  const tabTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const statsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  async function computeDiff(background = false) {
+    if (!controller || session.readOnlyReason) return
+    if (!background && selection.value !== 1) return
+    if (!background) setDiffBusy(true)
+    try {
+      // 后台计数使用桥接草稿，不打断中文输入法候选；切到改动项时同步读取最新文档
+      const draft = background ? controller.content : await controller.getContent()
+      if (!aliveRef.current) return
+      if (!background && selection.value !== 1) return
+      const nextDiff = diffTextsToFileDiff(
+        file.path,
+        isNew && !createdSha ? "" : baselineTextRef.current,
+        draft,
+        isNew && !createdSha
+      )
+      diffRef.current = nextDiff
+      setDiff(nextDiff)
+      if (!background) setDiffRevision((n) => n + 1)
+    } finally {
+      if (aliveRef.current && !background) setDiffBusy(false)
+    }
+  }
 
   useEffect(() => {
     aliveRef.current = true
+    const onSelection = (value: number) => {
+      if (!aliveRef.current) return
+      setViewKind(value)
+      if (tabTimerRef.current) clearTimeout(tabTimerRef.current)
+      if (value === 1) {
+        if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
+        setDiffBusy(true)
+        tabTimerRef.current = setTimeout(() => void computeDiff(false), 0)
+      }
+    }
+    selection.subscribe(onSelection)
+
+    if (controller && !session.readOnlyReason) {
+      controller.onContentChanged = () => {
+        if (!aliveRef.current) return
+        const currentlyDirty = controller.content !== baselineTextRef.current
+        if (currentlyDirty) everChangedRef.current = true
+        const showSwitcher = everChangedRef.current
+        if (hasChangesRef.current !== showSwitcher) {
+          hasChangesRef.current = showSwitcher
+          setHasChanges(showSwitcher)
+        }
+        if (diffRef.current !== null) {
+          diffRef.current = null
+          setDiff(null)
+        }
+        if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
+        if (showSwitcher) {
+          statsTimerRef.current = setTimeout(() => void computeDiff(true), 400)
+        }
+      }
+    }
+
     return () => {
       aliveRef.current = false
+      selection.unsubscribe(onSelection)
+      if (tabTimerRef.current) clearTimeout(tabTimerRef.current)
+      if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
+      if (controller) controller.onContentChanged = undefined
       controller?.dispose()
     }
   }, [controller])
@@ -79,7 +162,7 @@ export function GitHubFileEditor({
     try {
       if (controller && !session.readOnlyReason) {
         const live = await controller.getContent()
-        const dirty = isNew ? live.length > 0 : session.isDirty(live)
+        const dirty = isNew && !createdSha ? live.length > 0 : session.isDirty(live)
         if (dirty) {
           const discard = await Dialog.confirm({
             title: "放弃未提交的修改？",
@@ -113,15 +196,21 @@ export function GitHubFileEditor({
         })
         if (!aliveRef.current) return
         setCreatedSha(sha)
-        // 同步更新 session 基线，支持同一页继续编辑再次提交
         ;(session as any).sha = sha
         ;(session as any).baseText = text
+        baselineTextRef.current = text
         setStatus("已创建并提交到 GitHub")
       } else {
         await session.save(text, msg, (input) => saveRepoTextFile(fullName, input))
         if (!aliveRef.current) return
+        baselineTextRef.current = text
         setStatus("已提交到 GitHub")
       }
+      // 提交成功后刷新改动统计归零
+      const cleanDiff = diffTextsToFileDiff(file.path, baselineTextRef.current, text, false)
+      diffRef.current = cleanDiff
+      setDiff(cleanDiff)
+      setDiffRevision((n) => n + 1)
       onSaved?.()
     } catch (e: any) {
       if (aliveRef.current) setStatus("提交失败：" + String(e?.message || e) + "（草稿未清除）")
@@ -129,6 +218,8 @@ export function GitHubFileEditor({
       if (aliveRef.current) setBusy(false)
     }
   }
+
+  const { added, deleted } = useMemo(() => countDiffLines(diff), [diff])
 
   return (
     <VStack
@@ -186,7 +277,63 @@ export function GitHubFileEditor({
           {status}
         </Text>
       ) : null}
-      {controller ? (
+      {hasChanges && controller !== null && !session.readOnlyReason ? (
+        <FileChangeSwitcher
+          selection={selection}
+          disabled={busy}
+          stats={diff ? { added, deleted } : null}
+          content={<LocalCodeEditor controller={controller} onBack={handleClose} />}
+          changes={
+            viewKind === 1 ? (
+              <ScrollView
+                frame={{ maxWidth: Infinity, maxHeight: Infinity }}
+                background={{ light: "white", dark: "#242424" }}
+                ignoresSafeArea={{ regions: "all", edges: "bottom" }}
+                simultaneousGesture={DragGesture({
+                  minDistance: 20,
+                  coordinateSpace: "local",
+                }).onEnded(
+                  (details: {
+                    startLocation: { x: number }
+                    translation: { width: number; height: number }
+                  }) => {
+                    if (
+                      details.startLocation.x <= 24 &&
+                      details.translation.width >= 80 &&
+                      details.translation.width > Math.abs(details.translation.height) * 1.5
+                    ) {
+                      void handleClose()
+                    }
+                  }
+                )}
+              >
+                <VStack spacing={6} padding={{ horizontal: 5, top: 10, bottom: 110 }}>
+                  {diffBusy || !diff ? (
+                    <ProgressView />
+                  ) : (
+                    <>
+                      <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 6 }}>
+                        −{deleted} +{added}
+                      </Text>
+                      {added === 0 && deleted === 0 ? (
+                        <Text foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 6 }}>
+                          {controller.content !== baselineTextRef.current
+                            ? "仅换行或文件格式发生变化，无行级增删。"
+                            : "当前内容与远端一致，暂无未提交改动。"}
+                        </Text>
+                      ) : (
+                        <DiffViewer key={diffRevision} diff={diff} compact nativeAppearance />
+                      )}
+                    </>
+                  )}
+                </VStack>
+              </ScrollView>
+            ) : (
+              <Text />
+            )
+          }
+        />
+      ) : controller ? (
         <LocalCodeEditor controller={controller} onBack={handleClose} />
       ) : (
         <Text foregroundStyle={COLOR_SECONDARY_LABEL} padding={16}>

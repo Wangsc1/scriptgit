@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.8')
+    assert.equal(pkg.version, '2.9')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -69,6 +69,11 @@ async function main() {
     assert.equal(bin.binary, true)
     const huge = parseUnifiedPatchToFileDiff({ filename: 'big.json', status: 'modified', changes: 12000 })
     assert.equal(huge.truncated, true)
+
+    const { diffTextsToFileDiff, countDiffLines } = load('utils/patchDiff.ts')
+    const edDiff = diffTextsToFileDiff('app.ts', 'const a = 1\nconst b = 2\n', 'const a = 1\nconst b = 3\nconst c = 4\n')
+    assert.deepEqual(countDiffLines(edDiff), { added: 2, deleted: 1 })
+    assert.ok(edDiff.lines.some((l) => l.type === 'add' && l.newLineNo === 3 && l.content === 'const c = 4'))
   })
 
   // 3. services/remoteStore.ts: pinned repos, bookmarked repos, cached repos & gists
@@ -302,9 +307,16 @@ async function main() {
     assert.equal(detailSrc.includes('latestCommitSubtitle'), false, 'Commits row displays count only without commit detail subtitle')
     assert.equal(detailSrc.includes('BADGE_BG.card'), false, 'Releases row does not render inner preview box')
     assert.ok(detailSrc.includes('latestReleaseSubtitle'), 'Releases row shows version and time inline')
+    assert.ok(detailSrc.includes('axis="vertical"'), 'RepoDetailPage uses multiline editor for repo description')
+    assert.equal(detailSrc.includes('Dialog.prompt({\n      title: "修改仓库简介"'), false, 'RepoDetailPage does not use single-line Dialog.prompt for description')
     assert.equal(detailSrc.includes('tuningfork'), false, 'RepoDetailPage uses custom ForkIcon instead of tuningfork')
     assert.ok(detailSrc.includes('ForkIcon'), 'RepoDetailPage uses ForkIcon')
     h2.unmount()
+
+    const editorSrc = fs.readFileSync(path.join(root, 'pages/GitHubFileEditor.tsx'), 'utf8')
+    assert.ok(editorSrc.includes('FileChangeSwitcher'), 'GitHubFileEditor displays bottom +/- FileChangeSwitcher after editing')
+    const gistDetailSrc = fs.readFileSync(path.join(root, 'pages/GistDetailPage.tsx'), 'utf8')
+    assert.ok(gistDetailSrc.includes('FileChangeSwitcher'), 'GistDetailPage editor displays bottom +/- FileChangeSwitcher after editing')
 
     const mdMod = load('components/GitHubMarkdown.tsx')
     const hm = mount(mdMod.GitHubMarkdown, { content: '# ScriptGit Title\n\nHello world', fullName: 'Wangsc1/scriptgit' })

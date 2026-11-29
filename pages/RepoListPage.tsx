@@ -662,7 +662,7 @@ export function RepoListPage() {
           >
             <Section>
               <FormRow label="仓库名" value={createName} onChanged={setCreateName} prompt="例如 my-project" />
-              <FormRow label="简介" value={createDesc} onChanged={setCreateDesc} prompt="可选" />
+              <FormRow label="简介" value={createDesc} onChanged={setCreateDesc} prompt="可选" multiline />
               <Toggle title="私有仓库" value={createPrivate} onChanged={setCreatePrivate} />
               <Toggle title="初始化 README.md" value={createInitReadme} onChanged={setCreateInitReadme} />
             </Section>
