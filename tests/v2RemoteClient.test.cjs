@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.21')
+    assert.equal(pkg.version, '2.22')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -792,6 +792,32 @@ async function main() {
     assert.ok(dotTree.includes('#3178c6') && dotTree.includes('TypeScript'))
     const fileIconTree = JSON.stringify(expand(badgeMod.FileTypeIcon({ name: 'index.tsx', isDir: false })))
     assert.ok(fileIconTree.includes('chevron.left.forwardslash.chevron.right'))
+
+    // (k) 仓库详情页点击作者用户名跳转该用户的全部仓库主页
+    const hOwnerClick = mount(RepoDetailCheck, {
+      fullName: 'crhywun/g1-acq',
+      initialRepo: {
+        name: 'g1-acq',
+        fullName: 'crhywun/g1-acq',
+        ownerLogin: 'crhywun',
+        ownerAvatarUrl: 'https://avatars/crhywun',
+        url: '',
+        private: false,
+        description: '',
+        defaultBranch: 'main',
+        updatedAt: '2026-11-29T00:00:00Z',
+        stargazersCount: 1877,
+        forksCount: 430,
+        fork: false,
+      },
+    })
+    const ownerBtn = all(hOwnerClick.tree).find((n) => n.type === 'Button' && JSON.stringify(expand(n)).includes('crhywun'))
+    assert.ok(ownerBtn && typeof ownerBtn.props.action === 'function', 'owner username is tappable button')
+    ownerBtn.props.action()
+    hOwnerClick.render()
+    assert.equal(hOwnerClick.tree.props.navigationDestination.isPresented, true, 'tapping owner username presents navigationDestination')
+    assert.equal(hOwnerClick.tree.props.navigationDestination.content.props.login, 'crhywun', 'navigationDestination opens MemberProfilePage for owner')
+    hOwnerClick.unmount()
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

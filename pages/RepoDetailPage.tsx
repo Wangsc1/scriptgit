@@ -64,7 +64,7 @@ import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { GitHubWorkPage } from "./GitHubWorkPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
-import { RepoContributorsPage, RepoLicensePage, RepoWatchersPage } from "./RepoMorePages"
+import { MemberProfilePage, RepoContributorsPage, RepoLicensePage, RepoWatchersPage } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
 import { CARD_BORDER, SOFT_BG } from "../constants/theme"
 import {
@@ -236,7 +236,11 @@ export function RepoDetailPage({
   const [descDraft, setDescDraft] = useState("")
   const [descSaving, setDescSaving] = useState(false)
   const [descError, setDescError] = useState<string | null>(null)
-  const [openParentFullName, setOpenParentFullName] = useState<string | null>(null)
+  const [navTarget, setNavTarget] = useState<
+    | { kind: "repo"; fullName: string }
+    | { kind: "owner"; login: string; avatarUrl?: string }
+    | null
+  >(null)
   const [moreExpanded, setMoreExpanded] = useState(false)
   const [contributorsCount, setContributorsCount] = useState<number | null>(null)
   const contributorsLoadedRef = useRef(false)
@@ -669,10 +673,17 @@ export function RepoDetailPage({
           : undefined
       }
       navigationDestination={{
-        isPresented: openParentFullName !== null,
-        onChanged: (presented: boolean) => { if (!presented) setOpenParentFullName(null) },
-        content: openParentFullName ? (
-          <RepoDetailPage key={openParentFullName} fullName={openParentFullName} />
+        isPresented: navTarget !== null,
+        onChanged: (presented: boolean) => { if (!presented) setNavTarget(null) },
+        content: navTarget?.kind === "repo" ? (
+          <RepoDetailPage key={navTarget.fullName} fullName={navTarget.fullName} />
+        ) : navTarget?.kind === "owner" ? (
+          <MemberProfilePage
+            key={navTarget.login}
+            login={navTarget.login}
+            initialAvatarUrl={navTarget.avatarUrl}
+            renderRepoDestination={renderMemberRepoDestination}
+          />
         ) : <Text />,
       }}
       fullScreenCover={{
@@ -800,11 +811,35 @@ export function RepoDetailPage({
       <Section>
         <VStack alignment="leading" spacing={11} padding={{ vertical: 5 }}>
           <HStack alignment="center" spacing={11}>
-            <AvatarView url={repo?.ownerAvatarUrl} size={38} />
+            <Button
+              buttonStyle="plain"
+              action={() => {
+                const owner = repo?.ownerLogin || fullName.split("/")[0] || ""
+                if (owner) setNavTarget({ kind: "owner", login: owner, avatarUrl: repo?.ownerAvatarUrl })
+              }}
+            >
+              <AvatarView url={repo?.ownerAvatarUrl} size={38} />
+            </Button>
             <VStack alignment="leading" spacing={2}>
-              <Text font={12} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                {repo?.ownerLogin || fullName.split("/")[0]}
-              </Text>
+              <Button
+                buttonStyle="plain"
+                action={() => {
+                  const owner = repo?.ownerLogin || fullName.split("/")[0] || ""
+                  if (owner) setNavTarget({ kind: "owner", login: owner, avatarUrl: repo?.ownerAvatarUrl })
+                }}
+              >
+                <HStack alignment="center" spacing={3}>
+                  <Text font={12} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                    {repo?.ownerLogin || fullName.split("/")[0]}
+                  </Text>
+                  <Image
+                    systemName="chevron.right"
+                    font={9}
+                    fontWeight="semibold"
+                    foregroundStyle={COLOR_TERTIARY_LABEL}
+                  />
+                </HStack>
+              </Button>
               <Text font={20} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
                 {displayTitle}
               </Text>
@@ -823,7 +858,7 @@ export function RepoDetailPage({
           {repo?.fork && repo.parent?.fullName ? (
             <Button
               buttonStyle="plain"
-              action={() => setOpenParentFullName(repo.parent!.fullName)}
+              action={() => setNavTarget({ kind: "repo", fullName: repo.parent!.fullName })}
             >
               <HStack alignment="center" spacing={4}>
                 <ForkIcon size={11} />

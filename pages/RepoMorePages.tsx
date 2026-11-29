@@ -29,11 +29,13 @@ import {
   getGitHubProfile,
   getRepoLicense,
   listAccountRepos,
+  listAllMyRepos,
   listRepoContributors,
   listRepoWatchers,
   type GitHubAccountSummary,
   type GitHubProfile,
 } from "../api/githubApi"
+import { getVerifiedUser, hasToken } from "../services/authStore"
 import { AvatarView } from "../components/AvatarView"
 import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
@@ -60,20 +62,21 @@ function openExternalUrl(url: string) {
   }
 }
 
-/** 轻量级用户公开主页（通过 renderRepoDestination 避免与 RepoDetailPage 循环依赖） */
-function MemberProfilePage({
+/** 人员 / 组织公开主页与全部仓库列表（通过 renderRepoDestination 避免与 RepoDetailPage 循环依赖） */
+export function MemberProfilePage({
   login,
   kind,
   initialAvatarUrl,
   renderRepoDestination,
 }: {
   login: string
-  kind: "user" | "org"
+  kind?: "user" | "org"
   initialAvatarUrl?: string
   renderRepoDestination?: RepoDestinationBuilder
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [profile, setProfile] = useState<GitHubProfile | null>(null)
+  const [resolvedKind, setResolvedKind] = useState<"user" | "org">(kind ?? "user")
   const [repos, setRepos] = useState<GitHubRepo[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -82,21 +85,35 @@ function MemberProfilePage({
   const [error, setError] = useState<string | null>(null)
   const aliveRef = useRef(true)
 
+  const currentLogin = getVerifiedUser()?.login || ""
+  const isSelf = Boolean(hasToken() && currentLogin && currentLogin.toLowerCase() === login.toLowerCase())
+
   async function loadInitial() {
     setLoading(true)
     setError(null)
     try {
-      const [profRes, reposRes] = await Promise.allSettled([
-        getGitHubProfile(login),
-        listAccountRepos(login, kind, 1, 30),
-      ])
+      const prof = await getGitHubProfile(login)
       if (!aliveRef.current) return
-      if (profRes.status === "fulfilled") setProfile(profRes.value)
-      else throw profRes.reason
-      if (reposRes.status === "fulfilled") {
-        setRepos(reposRes.value.repos)
+      setProfile(prof)
+      const nextKind: "user" | "org" =
+        kind ?? (prof.type === "Organization" ? "org" : "user")
+      setResolvedKind(nextKind)
+
+      if (isSelf) {
+        const mine = await listAllMyRepos()
+        if (!aliveRef.current) return
+        const ownRepos = mine.filter(
+          (r) => (r.ownerLogin || r.fullName.split("/")[0] || "").toLowerCase() === login.toLowerCase()
+        )
+        setRepos(ownRepos)
         setPage(1)
-        setHasMore(reposRes.value.hasMore)
+        setHasMore(false)
+      } else {
+        const res = await listAccountRepos(login, nextKind, 1, 30)
+        if (!aliveRef.current) return
+        setRepos(res.repos)
+        setPage(1)
+        setHasMore(res.hasMore)
       }
     } catch (e: any) {
       if (aliveRef.current) setError(String(e?.message || e))
@@ -106,11 +123,11 @@ function MemberProfilePage({
   }
 
   async function loadMore() {
-    if (loadingMore || !hasMore) return
+    if (loadingMore || !hasMore || isSelf) return
     setLoadingMore(true)
     try {
       const nextPage = page + 1
-      const res = await listAccountRepos(login, kind, nextPage, 30)
+      const res = await listAccountRepos(login, resolvedKind, nextPage, 30)
       if (!aliveRef.current) return
       setRepos((prev) =>
         prev.concat(res.repos.filter((r) => !prev.some((p) => p.fullName === r.fullName)))
@@ -211,14 +228,27 @@ function MemberProfilePage({
         </VStack>
       </Section>
 
-      <Section header={<Text>公开仓库</Text>}>
+      <Section
+        header={
+          <HStack alignment="center">
+            <Text>{isSelf ? "全部仓库" : "全部公开仓库"}</Text>
+            <Spacer />
+            {repos.length > 0 ? (
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                {repos.length}
+                {hasMore ? "+" : ""}
+              </Text>
+            ) : null}
+          </HStack>
+        }
+      >
         {loading && repos.length === 0 ? (
           <HStack spacing={8}>
             <ProgressView />
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载仓库…</Text>
           </HStack>
         ) : repos.length === 0 ? (
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无公开仓库</Text>
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无仓库</Text>
         ) : (
           repos.map((repo) => {
             const row = (
