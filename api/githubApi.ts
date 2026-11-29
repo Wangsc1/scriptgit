@@ -29,7 +29,6 @@ import type {
   GitHubCommitSummary,
   GitHubCommitFile,
   GitHubCommitDetail,
-  GitHubCompareResult,
   GitHubRelease,
   GitHubReleaseAsset,
   GitHubGist,
@@ -1503,39 +1502,6 @@ export async function listRepoBranchDetails(
   return branches
 }
 
-/** 基于目标提交 SHA 创建远端新分支 */
-export async function createRepoBranch(
-  fullName: string,
-  branchName: string,
-  fromSha: string
-): Promise<void> {
-  const clean = branchName.trim()
-  if (!clean || /\s|\.\.|^\/|\/$|\x00/.test(clean)) {
-    throw new Error("分支名称无效")
-  }
-  if (!/^[0-9a-f]{40}$/i.test(fromSha)) {
-    throw new Error("基线提交 SHA 无效")
-  }
-  await ghFetch(`/repos/${encodeRepo(fullName)}/git/refs`, {
-    method: "POST",
-    body: { ref: `refs/heads/${clean}`, sha: fromSha },
-  })
-}
-
-/** 删除远端分支 */
-export async function deleteRepoBranch(
-  fullName: string,
-  branchName: string
-): Promise<void> {
-  const encodedBranch = branchName
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/")
-  await ghFetch(`/repos/${encodeRepo(fullName)}/git/refs/heads/${encodedBranch}`, {
-    method: "DELETE",
-  })
-}
-
 function mapCommitSummary(item: any): GitHubCommitSummary {
   return {
     sha: String(item.sha || ""),
@@ -1613,29 +1579,6 @@ export async function getRepoCommit(
       deletions: Number(data.stats?.deletions || 0),
     },
     files: Array.isArray(data.files) ? data.files.map(mapCommitFile) : [],
-  }
-}
-
-/** 对比两个分支或提交（base...head） */
-export async function compareRepoRefs(
-  fullName: string,
-  base: string,
-  head: string
-): Promise<GitHubCompareResult> {
-  const encBase = base.split("/").map(encodeURIComponent).join("/")
-  const encHead = head.split("/").map(encodeURIComponent).join("/")
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/compare/${encBase}...${encHead}`,
-    { requireToken: false }
-  )
-  return {
-    status: String(data.status || "identical"),
-    aheadBy: Number(data.ahead_by || 0),
-    behindBy: Number(data.behind_by || 0),
-    totalCommits: Number(data.total_commits || 0),
-    commits: Array.isArray(data.commits) ? data.commits.map(mapCommitSummary) : [],
-    files: Array.isArray(data.files) ? data.files.map(mapCommitFile) : [],
-    htmlUrl: String(data.html_url || ""),
   }
 }
 

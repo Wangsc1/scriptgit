@@ -3,7 +3,7 @@
  *
  * - 进入或从子页返回时自动静默刷新仓库元信息、分支列表、星标状态、模块统计与 README
  * - 参考 GitHub 官方 App 展示 Issues/PR 开放数、Actions 最新运行状态、Releases 总数与最新版卡片、
- *   当前分支切换、代码入口、提交总数与最新提交、分支与对比，以及底部 README.md 实时渲染
+ *   当前分支切换、代码入口、提交总数与最新提交，以及底部 README.md 实时渲染
  */
 
 import {
@@ -59,7 +59,6 @@ import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFilesPage } from "./GitHubFilesPage"
 import { RemoteCommitsPage } from "./RemoteCommitsPage"
-import { RemoteBranchesPage } from "./RemoteBranchesPage"
 import { GitHubWorkPage } from "./GitHubWorkPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
@@ -994,25 +993,6 @@ export function RepoDetailPage({
             trailing={commitsTrailing}
             fgColor={COLOR_GREEN}
             bgColor={BADGE_BG.green}
-          />
-        </NavigationLink>
-
-        <NavigationLink
-          destination={
-            <RemoteBranchesPage
-              fullName={fullName}
-              defaultBranch={repo?.defaultBranch || branch || "main"}
-              canWrite={canWrite}
-              onChanged={() => void loadAll(branch, false)}
-            />
-          }
-        >
-          <NavItemRow
-            icon="arrow.triangle.branch"
-            title="分支与对比"
-            trailing={branches.length > 0 ? `${branches.length} 个分支` : undefined}
-            fgColor={COLOR_PURPLE}
-            bgColor={BADGE_BG.purple}
           />
         </NavigationLink>
       </Section>

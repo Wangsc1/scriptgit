@@ -246,16 +246,6 @@ export interface GitHubCommitDetail extends GitHubCommitSummary {
   files: GitHubCommitFile[]
 }
 
-export interface GitHubCompareResult {
-  status: string
-  aheadBy: number
-  behindBy: number
-  totalCommits: number
-  commits: GitHubCommitSummary[]
-  files: GitHubCommitFile[]
-  htmlUrl: string
-}
-
 export interface GitHubReleaseAsset {
   id: number
   name: string

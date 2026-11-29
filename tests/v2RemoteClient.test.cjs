@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.18')
+    assert.equal(pkg.version, '2.19')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
     assert.ok(idxSrc.indexOf('title="消息"') < idxSrc.indexOf('title="设置"'), '消息 Tab is placed before 设置')
@@ -247,14 +247,10 @@ async function main() {
     await api.deleteRepoFile('Wangsc1/scriptgit', { path: 'old.md', branch: 'main', sha: 'deadbeef', message: 'del' })
     const branches = await api.listRepoBranchDetails('Wangsc1/scriptgit')
     assert.equal(branches[0].protected, true)
-    await api.createRepoBranch('Wangsc1/scriptgit', 'feat', 'a'.repeat(40))
-    await api.deleteRepoBranch('Wangsc1/scriptgit', 'feat')
     const commits = await api.listRepoCommits('Wangsc1/scriptgit', { sha: 'main' })
     assert.equal(commits.commits.length, 1)
     const detail = await api.getRepoCommit('Wangsc1/scriptgit', 'b'.repeat(40))
     assert.equal(detail.files[0].filename, 'index.tsx')
-    const cmp = await api.compareRepoRefs('Wangsc1/scriptgit', 'main', 'feat')
-    assert.equal(cmp.aheadBy, 2)
     const comment = await api.addIssueComment('Wangsc1/scriptgit', 7, 'LGTM')
     assert.equal(comment.body, 'LGTM')
     const merged = await api.mergePullRequest('Wangsc1/scriptgit', 7, 'squash')
@@ -365,7 +361,7 @@ async function main() {
     assert.ok(s2.includes('当前分支'), 'RepoDetailPage renders 当前分支 immediately on initial mount without layout jump')
     assert.ok(s2.includes('代码与文件'))
     assert.ok(s2.includes('提交历史'))
-    assert.ok(s2.includes('分支与对比'))
+    assert.equal(s2.includes('分支与对比'), false, 'RepoDetailPage removed 分支与对比 entry')
     assert.ok(s2.includes('Issues'))
     assert.ok(s2.includes('Pull Requests'))
     assert.ok(s2.includes('Actions'))
@@ -485,8 +481,6 @@ async function main() {
     for (const [filePath, exportName, props] of [
       ['pages/RemoteCommitsPage.tsx', 'RemoteCommitsPage', { fullName: 'Wangsc1/scriptgit', branch: 'main' }],
       ['pages/CommitDetailPage.tsx', 'CommitDetailPage', { fullName: 'Wangsc1/scriptgit', sha: 'b'.repeat(40) }],
-      ['pages/RemoteBranchesPage.tsx', 'RemoteBranchesPage', { fullName: 'Wangsc1/scriptgit', defaultBranch: 'main' }],
-      ['pages/ComparePage.tsx', 'ComparePage', { fullName: 'Wangsc1/scriptgit', branches: ['main', 'dev'], initialBase: 'main', initialHead: 'dev' }],
       ['pages/ReleasesPage.tsx', 'ReleasesPage', { fullName: 'Wangsc1/scriptgit' }],
       ['pages/GitHubFilesPage.tsx', 'GitHubFilesPage', { fullName: 'Wangsc1/scriptgit', initialBranch: 'main' }],
       ['pages/GitHubItemDetailPage.tsx', 'GitHubItemDetailPage', { fullName: 'Wangsc1/scriptgit', number: 1 }],
