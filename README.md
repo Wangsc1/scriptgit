@@ -1,35 +1,43 @@
-# scriptgit v2.0
+# scriptgit
 
-专为 iPhone **Scripting** 打造的纯远端 GitHub 管理客户端（类 GitHub 官方 App 体验），零本地克隆、零目录扫描、原生 iOS 26 Liquid Glass 交互。
+专为 iPhone **Scripting** 打造的纯远端 GitHub 管理客户端（类 GitHub 官方 App 体验），零本地克隆、启动全局并行预加载、原生 iOS 26 液态玻璃交互。
 
 ## 核心功能
 
 ### 1. 仓库管理（底部「仓库」Tab）
-- **直连 GitHub 账号**：自动拉取你的全部公开 / 私有 / 协作仓库，并缓存快照实现秒开；支持按 `owner/repo` 添加并浏览任意公开仓库。
-- **置顶与筛选**：顶部四格概览卡（全部 / 置顶 / 公开 / 私有），搭配 iOS 26 原生分段筛选与实时搜索。
-- **常用管理**：新建 GitHub 仓库（可选初始化 README）、修改简介、公开 / 私有切换、左滑置顶与删仓确认。
+- **顶部四格概览卡直选筛选**：**我的仓库 / 已星标 / 已置顶 / 私有**，点击卡片直接切换筛选并高亮边框，支持关键词实时搜索，自动过滤 GitHub 已禁用（DMCA）的不可访问仓库。
+- **常用操作**：右上角 `+` 支持新建 GitHub 仓库（可选初始化 README）与按 `owner/repo` 添加关注任意仓库；左滑支持置顶、公开/私有切换及删仓/移除。
 
 ### 2. 类 GitHub 官方 App 仓库首页
-- 顶部仓库信息卡（头像、公开/私有状态、简介、Star / Fork / 主语言 / 最近更新时间）与当前分支切换。
-- 7 大远端入口：
-  - **代码与文件**：多级目录钻取、分支切换、图片全屏预览、CodeMirror 6 语法高亮在线编辑并直接提交到远端分支、新建文件、从本机上传文件/照片、重命名/删除与复制 Raw 链接。
-  - **提交历史与 Commit Diff**：按分支分页浏览远端提交、关键词/作者/SHA 筛选、CI 状态徽标；点进单次提交用原生液态玻璃分段栏切换「更改 / 文件」并查看逐文件词级高亮 Diff。
-  - **分支与对比**：列出全部分支与保护标识、新建远端分支、切换默认分支、删除非默认分支，支持调用 GitHub Compare API 对比任意两分支提交与文件差异。
-  - **Issues & Pull Requests**：筛选开放/关闭/全部、新建 Issue、Markdown 正文与评论查看、发表评论、关闭/重开；PR 详情支持切换「讨论 / 文件改动」及 Merge / Squash / Rebase 一键合并。
-  - **GitHub Actions**：工作流筛选、手动触发 Dispatch、查看 Jobs/Steps 与完整日志、重跑与删除运行记录。
-  - **Releases**：查看版本标签、Latest / Pre-release 标识、Markdown 更新日志与资产下载链接。
-- 仓库首页下方直接渲染 `README.md` 预览。
+- **头部信息卡**：作者头像、公开/私有徽章、完整简介、可点击星标切换、GitHub 风格 Fork 图标与主语言/更新时间；进入与返回自动静默刷新，并带内存快照缓存零跳动。
+- **项目动态摘要**：
+  - **Issues / Pull Requests**：分别展示准确的开放数量（已剔除 PR 重复计数），支持筛选、新建 Issue、Markdown 讨论评论、关闭/重开；PR 详情支持切换「讨论 / 文件改动（词级高亮 Diff）」与 Merge / Squash / Rebase 一键合并。
+  - **Actions**：展示最新工作流运行状态图标、总运行数与最近一次运行记录，支持工作流筛选、手动触发 Dispatch、查看 Jobs/Steps 与完整日志、重跑与删除。
+  - **Releases**：展示发行版总数与最新版本号/发布时间，详情页支持 Markdown 更新日志与资产下载链接复制。
+- **代码、提交与分支**：
+  - **代码与文件**：支持根目录切换分支、点击文件夹原生推入新页面并支持左边缘右滑逐级返回父目录；支持图片全屏预览（含 >1MB 大图与 SVG）、新建文件、上传本机文件/照片、重命名/删除与复制 Raw 链接。
+  - **在线代码编辑器**：基于 CodeMirror 6，支持语法高亮、iOS 26 键盘无缝底色适配与中文输入法节流；编辑后底部自动出现原生 **「原内容 | 改动项（`-X +Y`）」** 切换栏，随时预览行级与词级 Diff 并直接 Commit 到远端分支。
+  - **提交历史与分支对比**：显示当前分支真实提交数，分页浏览与 CI 徽标；分支页支持增删分支、切换默认分支与 Compare 两分支差异对比。
+- **README 渲染与多行简介编辑**：采用 GitHub 主题渲染 `README.md`（支持 Shields.io 双色徽章胶囊、Logo 定宽居中、图片点击放大），右上角菜单支持多行弹窗编辑仓库简介。
 
 ### 3. Gist 管理（底部「Gist」Tab）
-- 查看你的全部公开与私密 Gist，支持分段筛选、关键词搜索与分页加载。
-- 支持新建 Gist、修改描述、使用 CodeMirror 在线编辑保存 Gist 文件、新增/重命名/删除文件、复制 Raw / 网页链接与删除 Gist。
+- 与仓库页完全统一的设计：顶部四格概览卡直选筛选（**我的 Gist / 已星标 / 已置顶 / 私密**）、实时搜索、星标/置顶同步及右上角新建或按 ID/链接打开任意 Gist。
+- 详情页支持作者信息与星标切换、多行修改描述、全行可点击文件列表、CodeMirror 在线编辑（同样带底部 `-X +Y` 改动项预览）、新增/重命名/删除文件、复制 Raw 链接以及 Markdown 文件预览。
 
-### 4. 设置与桌面小组件（底部「设置」Tab & Widget）
-- GitHub PAT 保存在系统 Keychain，支持账号实时验证与一键清理远端缓存。
-- 桌面与锁屏小组件直接读取缓存展示仓库统计与最近更新列表。
+### 4. 消息通知（底部「消息」Tab）
+- 参考 GitHub 官方客户端收件箱：支持 **全部 / 未读 / 重点** 原生分段筛选与按仓库筛选、未读蓝点、左滑已读/完成与右上角「全部标为已读」。
+- 通过批量 GraphQL 查询自动展示每条通知的真实状态图标（已关闭 Issue 紫色对勾、已合并 PR 紫色合并图标等）与最新动态文案（如 `Closed #404 as completed.`、`Merged #22 into main.` 或最新评论摘要），并持久化缓存实现首帧零闪变。
+- 点击消息自动标为已读，并直接跳转至对应仓库的 Issue / Pull Request / Commit / Release 详情页。
+
+### 5. 启动预加载、设置与桌面小组件
+- **启动全局并行预加载**：进入 App 即后台并发预热仓库、星标、Gist、消息及常用详情快照，切换页签与进入常用仓库秒开不等待。
+- **设置与小组件**：GitHub Token 存于系统 Keychain，支持账号校验与一键清缓存；桌面/锁屏小组件直接展示仓库概览与最近更新列表。
 
 ## 导入与使用
 
-1. 在 iPhone 的 **Scripting** 中导入本仓库：`https://github.com/Wangsc1/scriptgit`。
-2. 打开「设置」Tab，填入 GitHub Personal Access Token（建议授予 `repo`、`gist`、`workflow` 及按需的 `delete_repo` 权限）并验证保存。
-3. 返回「仓库」或「Gist」Tab 下拉刷新即可使用。
+1. **一键导入 Scripting**：
+   [点击在 Scripting 中导入 scriptgit](https://scripting.fun/import_scripts?urls=["https%3A%2F%2Fgithub.com%2FWangsc1%2Fscriptgit"])
+   （或在 Scripting 中手动填入仓库地址 `https://github.com/Wangsc1/scriptgit`）
+2. 打开底部「设置」Tab，填入 GitHub Personal Access Token 并验证保存：
+   - 推荐权限：`repo`、`gist`、`notifications`（以及按需的 `workflow`、`delete_repo`）。
+3. 验证通过后即自动后台预加载全部数据，切回「仓库 / Gist / 消息」即可直接使用。
