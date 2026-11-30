@@ -25,6 +25,7 @@ import {
   VStack,
   ZStack,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type VirtualNode,
@@ -62,7 +63,10 @@ import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
-import { GitHubMarkdown } from "../components/GitHubMarkdown"
+import {
+  buildGitHubMarkdownListBlocks,
+  renderGitHubMarkdownListRows,
+} from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
 import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
@@ -302,6 +306,8 @@ export function RepoDetailPage({
   const contributorsLoadedRef = useRef(false)
   const [syncingFork, setSyncingFork] = useState(false)
   const [subBusy, setSubBusy] = useState(false)
+  // 若首次推入且尚无快照，等待 iOS ~260ms 推入动画结束后再把 README 挂载进 List，避免动画中途排版掉帧
+  const [readmeRenderReady, setReadmeRenderReady] = useState(() => Boolean(cachedSnap?.readme))
 
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
@@ -310,6 +316,16 @@ export function RepoDetailPage({
   branchRef.current = branch
   const readmeLoadedRef = useRef(readmeLoaded)
   readmeLoadedRef.current = readmeLoaded
+  const readmeRef = useRef(readme)
+  readmeRef.current = readme
+
+  useEffect(() => {
+    if (readmeRenderReady) return
+    const timer = setTimeout(() => {
+      if (aliveRef.current) setReadmeRenderReady(true)
+    }, 260)
+    return () => clearTimeout(timer)
+  }, [fullName, readmeRenderReady])
 
   const currentLogin = getVerifiedUser()?.login || ""
   const canAdmin = canAdminRepo(repo, fullName, currentLogin)
@@ -407,12 +423,20 @@ export function RepoDetailPage({
         nextBranch === initialRef ||
         (!initialRef && nextBranch === defaultName)
 
-      let nextReadme = readme
+      let nextReadme = readmeRef.current
       let nextReadmeLoaded = readmeLoadedRef.current
       let nextReadmeError: string | null = null
       if (readmeRes.status === "fulfilled") {
         const rm = readmeRes.value
-        nextReadme = rm ? { path: rm.path, content: rm.content } : null
+        if (rm) {
+          // 保持对象引用稳定，避免 README 内容未变时触发二次 Markdown 分块计算
+          nextReadme =
+            nextReadme && nextReadme.path === rm.path && nextReadme.content === rm.content
+              ? nextReadme
+              : { path: rm.path, content: rm.content }
+        } else {
+          nextReadme = null
+        }
         nextReadmeLoaded = true
         nextReadmeError = null
       } else if (!readmeLoadedRef.current) {
@@ -871,6 +895,14 @@ export function RepoDetailPage({
       : repo!.license!.name
   const renderMemberRepoDestination = (target: GitHubRepo) => (
     <RepoDetailPage key={target.fullName} fullName={target.fullName} initialRepo={target} />
+  )
+  const readmeBranch = branch || repo?.defaultBranch || "HEAD"
+  const readmeBlocks = useMemo(
+    () =>
+      readme && readmeRenderReady
+        ? buildGitHubMarkdownListBlocks(readme.content, fullName, readmeBranch)
+        : [],
+    [readme, readmeRenderReady, fullName, readmeBranch]
   )
 
   return (
@@ -1579,24 +1611,13 @@ export function RepoDetailPage({
           </HStack>
         }
       >
-        {readmeLoading && !readme ? (
+        {(readmeLoading && !readme) || (readme && !readmeRenderReady) ? (
           <HStack spacing={8} padding={{ vertical: 4 }}>
             <ProgressView />
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>读取 README…</Text>
           </HStack>
         ) : readme ? (
-          <VStack
-            alignment="leading"
-            frame={{ maxWidth: Infinity, alignment: "leading" }}
-            listRowInsets={{ top: 14, bottom: 18, leading: 16, trailing: 16 }}
-          >
-            <GitHubMarkdown
-              content={readme.content}
-              fullName={fullName}
-              branch={branch || repo?.defaultBranch || "HEAD"}
-              onImageTap={(url) => setPreviewImageUrl(url)}
-            />
-          </VStack>
+          renderGitHubMarkdownListRows(readmeBlocks, (url) => setPreviewImageUrl(url))
         ) : readmeError ? (
           <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
             <Text font={13} foregroundStyle={COLOR_RED}>

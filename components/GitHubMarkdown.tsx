@@ -7,7 +7,7 @@
  * - 独立截图/配图支持圆角与点击全屏查看；代码块内部完全保护不被拆分
  */
 
-import { HStack, Image, Markdown, RoundedRectangle, Text, VStack, useMemo } from "scripting"
+import { HStack, Image, Markdown, RoundedRectangle, Text, VStack, useMemo, type VirtualNode } from "scripting"
 import { githubMarkdownForDisplay } from "../utils/github"
 
 const IMAGE_TOKEN_RE =
@@ -169,8 +169,75 @@ function extractBadgesFromLine(line: string): ParsedBadge[] | null {
   return items
 }
 
-/** 按代码块安全的方式，将独立徽章行与非徽章图片行拆分为结构化渲染块。 */
-export function splitMarkdownBlocks(markdown: string): MarkdownBlock[] {
+const HEADING_LINE_RE = /^#{1,4}[ \t]+\S/
+const TABLE_LINE_RE = /^\s*\|/
+const QUOTE_LINE_RE = /^\s*>/
+const LIST_CONT_RE = /^(?:[ \t]{2,}|\t)\S/
+
+/**
+ * 将超长纯 Markdown 块按标题与安全空行拆分为多个 ~1.6KB 小块，
+ * 以便 SwiftUI List 原生按 Row 懒加载排版，避免 50KB+ 长 README 一次性锁死主线程。
+ * 严格保护围栏代码块、表格、引用块和缩进列表不被从中间截断。
+ */
+export function splitLongMarkdownText(text: string, targetChars = 1600): string[] {
+  if (text.length <= Math.max(2400, targetChars + 800)) return [text]
+  const lines = text.split("\n")
+  const chunks: string[] = []
+  let current: string[] = []
+  let currentLen = 0
+  let activeFence: string | null = null
+
+  const flush = () => {
+    const joined = current.join("\n").trim()
+    if (joined) chunks.push(joined)
+    current = []
+    currentLen = 0
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const fenceMatch = line.match(FENCE_RE)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]
+      if (!activeFence) activeFence = marker
+      else if (activeFence === marker) activeFence = null
+      current.push(line)
+      currentLen += line.length + 1
+      continue
+    }
+
+    if (!activeFence) {
+      // 遇到二级/三级等标题且当前块已达最小体积时，按章节边界自然切分
+      if (HEADING_LINE_RE.test(line) && currentLen >= 600) {
+        flush()
+      }
+      current.push(line)
+      currentLen += line.length + 1
+
+      // 遇到顶层安全空行且已达目标大小时切分（保护表格、引用块、列表续行）
+      if (line.trim() === "" && currentLen >= targetChars) {
+        const prev = i > 0 ? lines[i - 1] : ""
+        const next = i + 1 < lines.length ? lines[i + 1] : ""
+        const inQuote = QUOTE_LINE_RE.test(prev) && QUOTE_LINE_RE.test(next)
+        const inTable = TABLE_LINE_RE.test(prev) && TABLE_LINE_RE.test(next)
+        const inListCont = LIST_CONT_RE.test(next)
+        if (!inQuote && !inTable && !inListCont) {
+          flush()
+        }
+      }
+      continue
+    }
+
+    current.push(line)
+    currentLen += line.length + 1
+  }
+
+  flush()
+  return chunks.length > 0 ? chunks : [text]
+}
+
+/** 按代码块安全的方式，将独立徽章行与非徽章图片行拆分为结构化渲染块，并可选对长文本按章节分块。 */
+export function splitMarkdownBlocks(markdown: string, splitLongText = false): MarkdownBlock[] {
   const lines = markdown.split("\n")
   const blocks: MarkdownBlock[] = []
   let buffer: string[] = []
@@ -179,7 +246,15 @@ export function splitMarkdownBlocks(markdown: string): MarkdownBlock[] {
 
   const flushText = () => {
     const text = buffer.join("\n").trim()
-    if (text) blocks.push({ type: "markdown", value: text })
+    if (text) {
+      if (splitLongText) {
+        for (const piece of splitLongMarkdownText(text)) {
+          blocks.push({ type: "markdown", value: piece })
+        }
+      } else {
+        blocks.push({ type: "markdown", value: text })
+      }
+    }
     buffer = []
   }
 
@@ -340,6 +415,74 @@ function MarkdownImage({
   )
 }
 
+/** 渲染单个 Markdown 块 */
+function renderMarkdownBlock(
+  block: MarkdownBlock,
+  index: number,
+  onImageTap?: (url: string) => void
+): VirtualNode {
+  if (block.type === "badges") {
+    return <BadgeGroup key={`badges-${index}`} items={block.items} />
+  }
+  if (block.type === "image") {
+    return (
+      <MarkdownImage
+        key={`img-${index}`}
+        url={block.url}
+        widthHint={block.widthHint}
+        onTap={onImageTap}
+      />
+    )
+  }
+  return (
+    <Markdown
+      key={`md-${index}`}
+      content={block.value}
+      theme="github"
+      useDefaultHighlighterTheme={true}
+      scrollable={false}
+    />
+  )
+}
+
+/**
+ * 供 SwiftUI List <Section> 直接内联使用：
+ * 将长 README 拆分为多个无分隔线的原生 List Row，利用 UICollectionView 虚拟化懒排版，
+ * 首屏只排版屏幕可见的前 ~2KB，避免长 README 进入后立即滑动时主线程掉帧。
+ */
+export function buildGitHubMarkdownListBlocks(
+  rawContent: string,
+  fullName: string,
+  branch?: string
+): MarkdownBlock[] {
+  const resolvedBranch = branch || "HEAD"
+  const markdown = githubMarkdownForDisplay(rawContent, fullName, resolvedBranch)
+  return splitMarkdownBlocks(markdown, true)
+}
+
+export function renderGitHubMarkdownListRows(
+  blocks: MarkdownBlock[],
+  onImageTap?: (url: string) => void
+): VirtualNode[] {
+  const total = blocks.length
+  return blocks.map((block, index) => (
+    <VStack
+      key={`gh-md-row-${index}`}
+      alignment="leading"
+      frame={{ maxWidth: "infinity", alignment: "leading" }}
+      listRowSeparator="hidden"
+      listRowInsets={{
+        top: index === 0 ? 14 : 6,
+        bottom: index === total - 1 ? 18 : 6,
+        leading: 16,
+        trailing: 16,
+      }}
+    >
+      {renderMarkdownBlock(block, index, onImageTap)}
+    </VStack>
+  ))
+}
+
 export function GitHubMarkdown({
   content,
   markdown: markdownProp,
@@ -366,26 +509,7 @@ export function GitHubMarkdown({
       spacing={12}
       frame={{ maxWidth: "infinity", alignment: "leading" }}
     >
-      {blocks.map((block, index) =>
-        block.type === "badges" ? (
-          <BadgeGroup key={`badges-${index}`} items={block.items} />
-        ) : block.type === "image" ? (
-          <MarkdownImage
-            key={`img-${index}`}
-            url={block.url}
-            widthHint={block.widthHint}
-            onTap={onImageTap}
-          />
-        ) : (
-          <Markdown
-            key={`md-${index}`}
-            content={block.value}
-            theme="github"
-            useDefaultHighlighterTheme={true}
-            scrollable={false}
-          />
-        )
-      )}
+      {blocks.map((block, index) => renderMarkdownBlock(block, index, onImageTap))}
     </VStack>
   )
 }

@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.29')
+    assert.equal(pkg.version, '2.30')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -371,7 +371,7 @@ async function main() {
     const detailSrc = fs.readFileSync(path.join(root, 'pages/RepoDetailPage.tsx'), 'utf8')
     assert.ok(detailSrc.includes('getOrFetchRepoReadme'), 'RepoDetailPage fetches README via getOrFetchRepoReadme')
     assert.ok(detailSrc.includes('重新加载 README'), 'RepoDetailPage provides explicit retry button on README error instead of faking empty state')
-    assert.ok(detailSrc.includes('content={readme.content}'), 'RepoDetailPage passes content prop to GitHubMarkdown')
+    assert.ok(detailSrc.includes('renderGitHubMarkdownListRows'), 'RepoDetailPage renders README as lazy SwiftUI List rows')
     assert.ok(detailSrc.includes('getRepoHomeSummary'), 'RepoDetailPage fetches repo home summary stats')
     assert.ok(detailSrc.includes('handleForkRepo'), 'RepoDetailPage makes Fork button interactive')
     assert.ok(detailSrc.includes('canAdmin ?'), 'RepoDetailPage hides admin-only menu items for other users repos')
@@ -1142,6 +1142,29 @@ async function main() {
     const rm404 = await sharedDetailCache.getOrFetchRepoReadme('Wangsc1/empty-repo', 'main', true)
     assert.equal(rm404, null)
     assert.equal(notFoundHits, 1, 'getRepoReadme returns null immediately on 404 without retrying')
+
+    // (7) v2.30 长 README 安全分块为多个 List Row：不拆断代码块和表格，按章节切分
+    const { splitLongMarkdownText, buildGitHubMarkdownListBlocks } = load('components/GitHubMarkdown.tsx')
+    const fencedCode = '```ts\n' + 'const x = 1\n'.repeat(220) + '```\n'
+    const bigDoc =
+      '# Title\n\n' +
+      'Intro paragraph. '.repeat(60) + '\n\n' +
+      '## Section A\n\n' +
+      fencedCode + '\n' +
+      '## Section B\n\n' +
+      '| Col1 | Col2 |\n| --- | --- |\n' +
+      '| a | b |\n'.repeat(40) + '\n' +
+      '## Section C\n\n' +
+      'Tail paragraph. '.repeat(80)
+    const chunks = splitLongMarkdownText(bigDoc, 1200)
+    assert.ok(chunks.length >= 3, 'Long README is split into multiple lazy List rows')
+    // 确认代码块和表格都完整保留在各自块内，没有被拦腰截断
+    const codeChunk = chunks.find((c) => c.includes('```ts'))
+    assert.ok(codeChunk && (codeChunk.match(/```/g) || []).length === 2, 'Fenced code block stays intact inside one chunk')
+    const tableChunk = chunks.find((c) => c.includes('| Col1 | Col2 |'))
+    assert.ok(tableChunk && tableChunk.includes('| a | b |'), 'Markdown table stays intact inside one chunk')
+    const listBlocks = buildGitHubMarkdownListBlocks(bigDoc, 'Wangsc1/Parrot', 'main')
+    assert.ok(listBlocks.length >= 3, 'buildGitHubMarkdownListBlocks produces multiple List rows for long README')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)
