@@ -29,13 +29,14 @@ export function FormSheet({
   children: (VirtualNode | null)[] | VirtualNode
 }) {
   return (
-    <NavigationStack>
+    <NavigationStack
+      presentationDetents={["medium", "large"]}
+      presentationDragIndicator="visible"
+      presentationBackground="systemGroupedBackground"
+    >
       <List
         navigationTitle={navigationTitle}
         navigationBarTitleDisplayMode="inline"
-        presentationDetents={["medium", "large"]}
-        presentationDragIndicator="visible"
-        presentationBackground="systemGroupedBackground"
         scrollContentBackground="hidden"
         scrollDismissesKeyboard="interactively"
         toolbar={{

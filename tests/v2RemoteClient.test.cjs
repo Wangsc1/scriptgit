@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.36')
+    assert.equal(pkg.version, '2.37')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1357,6 +1357,13 @@ async function main() {
     assert.ok(settingsSrc.includes('StatMiniTile') && settingsSrc.includes('SettingIconRow'), 'SettingsPage uses modern iOS stat tiles and icon rows')
     assert.ok(settingsSrc.includes('FormSheet') && settingsSrc.includes('从剪贴板粘贴'), 'SettingsPage uses modal FormSheet with clipboard paste for Token setup')
     assert.ok(settingsSrc.includes('Wangsc1/scriptgit'), 'SettingsPage provides direct link to scriptgit repository')
+
+    // (13) v2.37 FormSheet 弹窗动画修复：presentationDetents/DragIndicator/Background 必须挂在根 NavigationStack 上，避免先闪全屏再缩回半屏
+    const formSheetSrc = fs.readFileSync(path.join(root, 'components/FormSheet.tsx'), 'utf8')
+    const navIdx = formSheetSrc.indexOf('<NavigationStack')
+    const listIdx = formSheetSrc.indexOf('<List')
+    const detentsIdx = formSheetSrc.indexOf('presentationDetents=')
+    assert.ok(navIdx >= 0 && detentsIdx > navIdx && detentsIdx < listIdx, 'FormSheet places presentationDetents on root NavigationStack instead of inner List')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)
