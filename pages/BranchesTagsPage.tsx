@@ -56,18 +56,22 @@ type TabMode = "branches" | "tags"
 export function BranchesTagsPage({
   fullName,
   defaultBranch: initialDefaultBranch = "main",
+  initialTab = "branches",
   canWrite = false,
   canAdmin = false,
   onDefaultBranchChanged,
+  onClose,
 }: {
   fullName: string
   defaultBranch?: string
+  initialTab?: TabMode
   canWrite?: boolean
   canAdmin?: boolean
   onDefaultBranchChanged?: (nextBranch: string) => void
+  onClose?: () => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
-  const [tab, setTab] = useState<TabMode>("branches")
+  const [tab, setTab] = useState<TabMode>(initialTab)
   const [defaultBranch, setDefaultBranch] = useState(initialDefaultBranch)
   const [branches, setBranches] = useState<GitHubBranch[]>([])
   const [tags, setTags] = useState<GitHubTag[]>([])
@@ -241,6 +245,11 @@ export function BranchesTagsPage({
           : undefined
       }
       toolbar={{
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
         topBarTrailing: canWrite && hasToken() ? (
           <Button title="新建分支" systemImage="plus" action={openCreateSheet} />
         ) : undefined,

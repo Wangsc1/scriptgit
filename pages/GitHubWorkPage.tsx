@@ -362,7 +362,7 @@ export function GitHubWorkPage({
               }}
               disabled={creating}
             />
-          ) : kind === 1 ? (
+          ) : kind === 1 && canWrite ? (
             <Button
               title="新建 PR"
               systemImage="plus"

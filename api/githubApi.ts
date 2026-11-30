@@ -3359,14 +3359,20 @@ export async function unlockIssue(fullName: string, number: number): Promise<voi
   })
 }
 
-/** 新建仓库标签 */
+/** 新建仓库标签（支持 3 位简写自动扩展，严格校验 6 位 HEX 颜色） */
 export async function createRepoLabel(
   fullName: string,
   input: { name: string; color: string; description?: string }
 ): Promise<GitHubLabel> {
   const name = input.name.trim()
-  const color = input.color.trim().replace(/^#/, "") || "0969da"
   if (!name) throw new Error("标签名称不能为空")
+  let color = input.color.trim().replace(/^#/, "").toLowerCase() || "0969da"
+  if (/^[0-9a-f]{3}$/.test(color)) {
+    color = color.split("").map((ch) => ch + ch).join("")
+  }
+  if (!/^[0-9a-f]{6}$/.test(color)) {
+    throw new Error("标签颜色需为 6 位十六进制色值（如 0969da 或 d73a4a）")
+  }
   const data = await ghFetch(`/repos/${encodeRepo(fullName)}/labels`, {
     method: "POST",
     body: {

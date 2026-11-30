@@ -522,7 +522,12 @@ export function GitHubItemDetailPage({
     try {
       const list = await listRepoMilestones(fullName, "open")
       if (!aliveRef.current) return
-      setRepoMilestones(list)
+      const currentMs = item.milestone
+      const merged =
+        currentMs && !list.some((m) => m.number === currentMs.number)
+          ? [currentMs, ...list]
+          : list
+      setRepoMilestones(merged)
     } catch (e: any) {
       if (aliveRef.current) setSheetError("读取里程碑失败：" + String(e?.message || e))
     } finally {
@@ -531,7 +536,9 @@ export function GitHubItemDetailPage({
   }
 
   function openReviewSheet() {
-    setReviewEvent("APPROVE")
+    const me = (getVerifiedUser()?.login || "").toLowerCase()
+    const isSelfPr = Boolean(me && item && item.author.login.toLowerCase() === me)
+    setReviewEvent(isSelfPr ? "COMMENT" : "APPROVE")
     setReviewBody("")
     setSheetError(null)
     setSheetMode("review")
@@ -894,7 +901,9 @@ export function GitHubItemDetailPage({
                     <Button key={ms.number} buttonStyle="plain" action={() => setSelectedMilestone(ms.number)}>
                       <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
                         <VStack alignment="leading" spacing={2}>
-                          <Text font={15} foregroundStyle={COLOR_LABEL}>{ms.title}</Text>
+                          <Text font={15} foregroundStyle={COLOR_LABEL}>
+                            {ms.state === "closed" ? `${ms.title}（已关闭）` : ms.title}
+                          </Text>
                           <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
                             开放 {ms.openIssues} · 已关闭 {ms.closedIssues}
                           </Text>
@@ -925,11 +934,21 @@ export function GitHubItemDetailPage({
             onConfirm={() => void handleSaveSheet()}
           >
             <Section header={<Text>审查决定</Text>}>
-              <Picker title="操作" value={reviewEvent} onChanged={(v: string) => setReviewEvent(v as GitHubPullReviewEvent)}>
-                <Text tag="APPROVE">批准（Approve）</Text>
-                <Text tag="REQUEST_CHANGES">请求修改（Request changes）</Text>
-                <Text tag="COMMENT">仅发表审查评论（Comment）</Text>
-              </Picker>
+              {(() => {
+                const me = (getVerifiedUser()?.login || "").toLowerCase()
+                const isSelfPr = Boolean(me && item && item.author.login.toLowerCase() === me)
+                return isSelfPr ? (
+                  <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                    GitHub 不支持批准或请求修改本人发起的 PR，可发表审查评论（Comment）。
+                  </Text>
+                ) : (
+                  <Picker title="操作" value={reviewEvent} onChanged={(v: string) => setReviewEvent(v as GitHubPullReviewEvent)}>
+                    <Text tag="APPROVE">批准（Approve）</Text>
+                    <Text tag="REQUEST_CHANGES">请求修改（Request changes）</Text>
+                    <Text tag="COMMENT">仅发表审查评论（Comment）</Text>
+                  </Picker>
+                )
+              })()}
               <FormRow
                 label="意见"
                 value={reviewBody}

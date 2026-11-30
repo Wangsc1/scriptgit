@@ -61,7 +61,13 @@ import type {
   GitHubSubscriptionLevel,
 } from "../types/github"
 import { getVerifiedUser, hasToken } from "../services/authStore"
-import { isRepoPinned, readCachedRepos, togglePinnedRepo, writeCachedRepos } from "../services/remoteStore"
+import {
+  isRepoPinned,
+  readCachedRepos,
+  renamePinnedAndBookmarkedRepo,
+  togglePinnedRepo,
+  writeCachedRepos,
+} from "../services/remoteStore"
 import { deleteRepoSnapshot, getOrFetchRepoReadme, getRepoSnapshot, saveRepoSnapshot } from "../services/detailCache"
 import { canAdminRepo, canWriteRepo } from "../utils/github"
 import { AvatarView } from "../components/AvatarView"
@@ -207,7 +213,7 @@ function MetaPill({
 }
 
 export function RepoDetailPage({
-  fullName,
+  fullName: initialFullName,
   initialRepo,
   initialStarred,
   onRepoUpdated,
@@ -218,11 +224,12 @@ export function RepoDetailPage({
   fullName: string
   initialRepo?: GitHubRepo
   initialStarred?: boolean
-  onRepoUpdated?: (repo: GitHubRepo) => void
+  onRepoUpdated?: (repo: GitHubRepo, previousFullName?: string) => void
   onRepoDeleted?: (fullName: string) => void
   onStarChanged?: (fullName: string, starred: boolean, repo?: GitHubRepo) => void
   onClose?: () => void
 }) {
+  const [fullName, setFullName] = useState(initialFullName)
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const cachedSnap = getRepoSnapshot(fullName)
@@ -345,6 +352,10 @@ export function RepoDetailPage({
     currentLogin &&
       (repo?.ownerLogin || fullName.split("/")[0] || "").toLowerCase() === currentLogin.toLowerCase()
   )
+
+  useEffect(() => {
+    setFullName(initialFullName)
+  }, [initialFullName])
 
   useEffect(() => {
     aliveRef.current = true
@@ -573,7 +584,8 @@ export function RepoDetailPage({
     const activeRepo = overrides?.repo ?? repo
     if (!activeRepo) return
     const activeBranch = overrides?.branch ?? branchRef.current
-    saveRepoSnapshot(fullName, {
+    const targetName = activeRepo.fullName || fullName
+    saveRepoSnapshot(targetName, {
       repo: activeRepo,
       branches: branches.length > 0 ? branches : activeBranch ? [{ name: activeBranch, sha: "", protected: false }] : [],
       branch: activeBranch,
@@ -894,6 +906,7 @@ export function RepoDetailPage({
 
   async function handleRenameRepo() {
     if (!repo) return
+    const prevFullName = repo.fullName || fullName
     const nextName = await Dialog.prompt({
       title: "重命名仓库",
       message: `当前名称：${repo.name}（旧地址将由 GitHub 自动重定向）`,
@@ -905,12 +918,15 @@ export function RepoDetailPage({
     if (!clean || clean === repo.name) return
     setBusyMessage(`正在重命名为 ${clean}…`)
     try {
-      const updated = await updateRepoSettings(repo.fullName, { name: clean })
+      const updated = await updateRepoSettings(prevFullName, { name: clean })
       if (!aliveRef.current) return
-      deleteRepoSnapshot(repo.fullName)
+      deleteRepoSnapshot(prevFullName)
+      renamePinnedAndBookmarkedRepo(prevFullName, updated)
+      setFullName(updated.fullName)
+      setPinned(isRepoPinned(updated.fullName))
       patchView({ repo: updated })
       persistSnapshot({ repo: updated })
-      onRepoUpdated?.(updated)
+      onRepoUpdated?.(updated, prevFullName)
       showToast(`已重命名为 ${updated.name}`, "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("重命名失败：" + String(e?.message || e), "error")
@@ -1779,15 +1795,21 @@ export function RepoDetailPage({
               ))}
               <Spacer minLength={0} />
             </HStack>
-            <HStack alignment="center" spacing={10}>
-              {languages.slice(0, 4).map((lang) => (
-                <HStack key={`lbl-${lang.name}`} alignment="center" spacing={4} fixedSize>
-                  <Circle fill={languageColor(lang.name) as any} frame={{ width: 7, height: 7 }} />
-                  <Text font={11} foregroundStyle={COLOR_LABEL}>{lang.name}</Text>
-                  <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>{lang.percent}%</Text>
-                </HStack>
-              ))}
-            </HStack>
+            <VStack alignment="leading" spacing={4}>
+              {[languages.slice(0, 2), languages.slice(2, 4)]
+                .filter((row) => row.length > 0)
+                .map((row, rowIdx) => (
+                  <HStack key={`lrow-${rowIdx}`} alignment="center" spacing={14}>
+                    {row.map((lang) => (
+                      <HStack key={`lbl-${lang.name}`} alignment="center" spacing={4}>
+                        <Circle fill={languageColor(lang.name) as any} frame={{ width: 7, height: 7 }} />
+                        <Text font={11} foregroundStyle={COLOR_LABEL} lineLimit={1}>{lang.name}</Text>
+                        <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>{lang.percent}%</Text>
+                      </HStack>
+                    ))}
+                  </HStack>
+                ))}
+            </VStack>
           </VStack>
         ) : null}
 

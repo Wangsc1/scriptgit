@@ -26,6 +26,8 @@ import { GitHubItemDetailPage } from "./pages/GitHubItemDetailPage"
 import { CommitDetailPage } from "./pages/CommitDetailPage"
 import { ReleasesPage } from "./pages/ReleasesPage"
 import { ActionsPage } from "./pages/ActionsPage"
+import { DiscussionsPage } from "./pages/DiscussionsPage"
+import { BranchesTagsPage } from "./pages/BranchesTagsPage"
 import { GistDetailPage } from "./pages/GistDetailPage"
 import { MemberProfilePage, TopicSearchReposPage } from "./pages/RepoMorePages"
 import { GitHubSearchPage } from "./pages/GitHubSearchPage"
@@ -101,6 +103,10 @@ function IntentTargetView({ target, raw }: { target: GitHubRouteTarget | null; r
       return <ReleasesPage fullName={target.fullName} onClose={dismiss} />
     case "actions":
       return <ActionsPage fullName={target.fullName} onClose={dismiss} />
+    case "discussions":
+      return <DiscussionsPage fullName={target.fullName} initialNumber={target.number} onClose={dismiss} />
+    case "branches_tags":
+      return <BranchesTagsPage fullName={target.fullName} initialTab={target.tab} onClose={dismiss} />
     case "gist":
       return <GistDetailPage gistId={target.gistId} onClose={dismiss} />
     case "profile":

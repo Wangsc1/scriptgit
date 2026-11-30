@@ -8,6 +8,8 @@ export type GitHubRouteTarget =
   | { kind: "commit"; fullName: string; sha: string }
   | { kind: "releases"; fullName: string }
   | { kind: "actions"; fullName: string }
+  | { kind: "discussions"; fullName: string; number?: number }
+  | { kind: "branches_tags"; fullName: string; tab?: "branches" | "tags" }
   | { kind: "gist"; gistId: string }
   | { kind: "profile"; login: string }
   | { kind: "topic"; topic: string }
@@ -119,6 +121,13 @@ export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
     }
     if (sub === "actions") {
       return { kind: "actions", fullName }
+    }
+    if (sub === "discussions") {
+      const num = segs[3] && /^\d+$/.test(segs[3]) ? Number(segs[3]) : undefined
+      return { kind: "discussions", fullName, number: num }
+    }
+    if (sub === "branches" || sub === "tags") {
+      return { kind: "branches_tags", fullName, tab: sub }
     }
     return { kind: "repo", fullName }
   }

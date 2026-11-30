@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.32')
+    assert.equal(pkg.version, '2.33')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1321,6 +1321,28 @@ async function main() {
     const { buildContributionHeatmapSvg } = load('pages/RepoMorePages.tsx')
     const hm = buildContributionHeatmapSvg(showcase.weeks, ['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39'])
     assert.ok(hm.svg.includes('<svg') && hm.svg.includes('#30a14e'), 'Contribution heatmap generates valid SVG with GitHub green level')
+
+    // (10) v2.33 代码审查修复验证：重命名迁移置顶/收藏、他人只读仓库隐藏新建 PR、3 位 HEX 展开与非法 HEX 拦截、discussions/tags 分享路由
+    const rsCheck = load('services/remoteStore.ts')
+    rsCheck.togglePinnedRepo('Wangsc1/old-name')
+    rsCheck.upsertBookmarkedRepo({ name: 'old-name', fullName: 'Wangsc1/old-name', url: '', private: false, description: '', defaultBranch: 'main', updatedAt: '', stargazersCount: 0, fork: false })
+    rsCheck.renamePinnedAndBookmarkedRepo('Wangsc1/old-name', { name: 'new-name', fullName: 'Wangsc1/new-name', url: '', private: false, description: '', defaultBranch: 'main', updatedAt: '', stargazersCount: 0, fork: false })
+    assert.equal(rsCheck.isRepoPinned('Wangsc1/old-name'), false)
+    assert.equal(rsCheck.isRepoPinned('Wangsc1/new-name'), true)
+    assert.ok(rsCheck.readBookmarkedRepos().some((r) => r.fullName === 'Wangsc1/new-name'))
+
+    const { GitHubWorkPage } = load('pages/GitHubWorkPage.tsx')
+    const hPrReadOnly = mount(GitHubWorkPage, { fullName: 'crhywun/g1-acq', initialKind: 1, canWrite: false })
+    assert.equal(hPrReadOnly.tree.props.toolbar.topBarTrailing, undefined, 'Read-only repo hides New PR button')
+    hPrReadOnly.unmount()
+
+    const shortHexLbl = await ghApi.createRepoLabel('Wangsc1/scriptgit', { name: 'short', color: '#f0a' })
+    assert.equal(shortHexLbl.color, 'ff00aa')
+    await assert.rejects(() => ghApi.createRepoLabel('Wangsc1/scriptgit', { name: 'bad', color: 'not-hex' }), /十六进制/)
+
+    const { parseGitHubShareInput: parseShare233 } = load('utils/githubUrlRouter.ts')
+    assert.deepEqual(parseShare233('https://github.com/Wangsc1/scriptgit/discussions/9'), { kind: 'discussions', fullName: 'Wangsc1/scriptgit', number: 9 })
+    assert.deepEqual(parseShare233('https://github.com/Wangsc1/scriptgit/tags'), { kind: 'branches_tags', fullName: 'Wangsc1/scriptgit', tab: 'tags' })
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

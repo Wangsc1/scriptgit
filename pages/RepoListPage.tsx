@@ -50,6 +50,7 @@ import {
   readPinnedRepos,
   removeBookmarkedRepo,
   removePinnedRepo,
+  renamePinnedAndBookmarkedRepo,
   togglePinnedRepo,
   writeCachedRepos,
   writeCachedStarredRepos,
@@ -677,26 +678,38 @@ export function RepoListPage() {
             fullName={activeRoute.repo.fullName}
             initialRepo={activeRoute.repo}
             initialStarred={activeRoute.starred}
-            onRepoUpdated={(updated) => {
+            onRepoUpdated={(updated, prevFullName) => {
+              const targetKey = prevFullName || updated.fullName
+              const renamed = Boolean(prevFullName && !sameFullName(prevFullName, updated.fullName))
+              if (renamed && prevFullName) {
+                renamePinnedAndBookmarkedRepo(prevFullName, updated)
+                setPinned(readPinnedRepos())
+                setBookmarked(readBookmarkedRepos())
+              }
               const hasVisibleDiff = (r: GitHubRepo) =>
+                renamed ||
                 r.description !== updated.description ||
                 r.private !== updated.private ||
+                r.archived !== updated.archived ||
+                r.homepage !== updated.homepage ||
                 r.stargazersCount !== updated.stargazersCount ||
                 (r.forksCount ?? 0) !== (updated.forksCount ?? 0) ||
                 (r.pushedAt || r.updatedAt) !== (updated.pushedAt || updated.updatedAt) ||
                 r.defaultBranch !== updated.defaultBranch
               setMyRepos((prev) => {
-                const idx = prev.findIndex((r) => sameFullName(r.fullName, updated.fullName))
+                const idx = prev.findIndex((r) => sameFullName(r.fullName, targetKey))
                 if (idx < 0 || !hasVisibleDiff(prev[idx])) return prev
                 const next = prev.slice()
                 next[idx] = updated
+                try { writeCachedRepos(next) } catch { /* 忽略 */ }
                 return next
               })
               setStarredRepos((prev) => {
-                const idx = prev.findIndex((r) => sameFullName(r.fullName, updated.fullName))
+                const idx = prev.findIndex((r) => sameFullName(r.fullName, targetKey))
                 if (idx < 0 || !hasVisibleDiff(prev[idx])) return prev
                 const next = prev.slice()
                 next[idx] = updated
+                try { writeCachedStarredRepos(next) } catch { /* 忽略 */ }
                 return next
               })
             }}

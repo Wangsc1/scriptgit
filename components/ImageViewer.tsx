@@ -302,7 +302,7 @@ export function ImageViewer({
         ignoresSafeArea={{ regions: "all", edges: "all" }}
       >
         <WebView
-          key={`image-viewer-${sessionId ?? 0}`}
+          key={`image-viewer-${sessionId ?? url}`}
           controller={controller}
           onAppear={() => void startLoad()}
           frame={{ maxWidth: "infinity", maxHeight: "infinity", minHeight: 1 }}

@@ -239,14 +239,22 @@ function DiscussionDetailPage({
   )
 }
 
-export function DiscussionsPage({ fullName }: { fullName: string }) {
+export function DiscussionsPage({
+  fullName,
+  initialNumber,
+  onClose,
+}: {
+  fullName: string
+  initialNumber?: number
+  onClose?: () => void
+}) {
   const [items, setItems] = useState<GitHubDiscussionSummary[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [selectedNumber, setSelectedNumber] = useState<number | null>(null)
+  const [selectedNumber, setSelectedNumber] = useState<number | null>(initialNumber ?? null)
   const aliveRef = useRef(true)
 
   async function load(reset = true) {
@@ -284,6 +292,13 @@ export function DiscussionsPage({ fullName }: { fullName: string }) {
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
       refreshable={() => load(true)}
+      toolbar={{
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
+      }}
       navigationDestination={{
         isPresented: selectedNumber !== null,
         onChanged: (presented: boolean) => { if (!presented) setSelectedNumber(null) },

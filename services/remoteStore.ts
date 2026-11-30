@@ -148,6 +148,24 @@ export function removePinnedRepo(fullName: string): string[] {
   return [...next]
 }
 
+export function renamePinnedAndBookmarkedRepo(oldFullName: string, updated: GitHubRepo): void {
+  if (!oldFullName || sameFullName(oldFullName, updated.fullName)) return
+  const pins = readPinnedRepos()
+  if (pins.some((item) => sameFullName(item, oldFullName))) {
+    const nextPins = Array.from(
+      new Set(pins.map((item) => (sameFullName(item, oldFullName) ? updated.fullName : item)))
+    )
+    setCached(KEYS.pinnedRepos, nextPins)
+  }
+  const books = readBookmarkedRepos()
+  if (books.some((item) => sameFullName(item.fullName, oldFullName))) {
+    const nextBooks = books.map((item) =>
+      sameFullName(item.fullName, oldFullName) ? { ...updated } : item
+    )
+    setCached(KEYS.bookmarkedRepos, nextBooks)
+  }
+}
+
 // === 手动添加的外部仓库（如非本人的开源仓库） ===
 
 export function readBookmarkedRepos(): GitHubRepo[] {
