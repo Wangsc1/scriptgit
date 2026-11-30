@@ -137,11 +137,8 @@ function GistFileEditorView({
   const [status, setStatus] = useState("")
   const selection = useObservable(0)
   const [viewKind, setViewKind] = useState(0)
-  const [hasChanges, setHasChanges] = useState(false)
-  const hasChangesRef = useRef(false)
-  const everChangedRef = useRef(false)
+  const [diffStats, setDiffStats] = useState<{ added: number; deleted: number } | null>(null)
   const [diff, setDiff] = useState<FileDiff | null>(null)
-  const diffRef = useRef<FileDiff | null>(null)
   const [diffRevision, setDiffRevision] = useState(0)
   const [diffBusy, setDiffBusy] = useState(false)
   const aliveRef = useRef(true)
@@ -157,9 +154,15 @@ function GistFileEditorView({
       if (!aliveRef.current) return
       if (!background && selection.value !== 1) return
       const nextDiff = diffTextsToFileDiff(filename, baselineRef.current, draft, false)
-      diffRef.current = nextDiff
-      setDiff(nextDiff)
-      if (!background) setDiffRevision((n) => n + 1)
+      const counts = countDiffLines(nextDiff)
+      const nextStats = counts.added > 0 || counts.deleted > 0 ? counts : null
+      setDiffStats((prev) =>
+        prev?.added === nextStats?.added && prev?.deleted === nextStats?.deleted ? prev : nextStats
+      )
+      if (!background) {
+        setDiff(nextDiff)
+        setDiffRevision((n) => n + 1)
+      }
     } finally {
       if (aliveRef.current && !background) setDiffBusy(false)
     }
@@ -182,20 +185,8 @@ function GistFileEditorView({
     if (controller) {
       controller.onContentChanged = () => {
         if (!aliveRef.current) return
-        if (controller.content !== baselineRef.current) everChangedRef.current = true
-        const showSwitcher = everChangedRef.current
-        if (hasChangesRef.current !== showSwitcher) {
-          hasChangesRef.current = showSwitcher
-          setHasChanges(showSwitcher)
-        }
-        if (diffRef.current !== null) {
-          diffRef.current = null
-          setDiff(null)
-        }
         if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
-        if (showSwitcher) {
-          statsTimerRef.current = setTimeout(() => void computeDiff(true), 400)
-        }
+        statsTimerRef.current = setTimeout(() => void computeDiff(true), 700)
       }
     }
 
@@ -238,7 +229,7 @@ function GistFileEditorView({
       if (!aliveRef.current) return
       baselineRef.current = live
       const cleanDiff = diffTextsToFileDiff(filename, live, live, false)
-      diffRef.current = cleanDiff
+      setDiffStats(null)
       setDiff(cleanDiff)
       setDiffRevision((n) => n + 1)
       setStatus("已保存到 Gist")
@@ -278,11 +269,11 @@ function GistFileEditorView({
           {status}
         </Text>
       ) : null}
-      {hasChanges && controller ? (
+      {controller && !readOnly ? (
         <FileChangeSwitcher
           selection={selection}
           disabled={busy}
-          stats={diff ? { added, deleted } : null}
+          stats={diffStats}
           content={<LocalCodeEditor controller={controller} onBack={handleClose} />}
           changes={
             viewKind === 1 ? (

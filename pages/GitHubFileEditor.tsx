@@ -9,12 +9,12 @@
 import {
   Button,
   DragGesture,
-  HStack,
-  Image,
   ProgressView,
   ScrollView,
   Text,
   TextField,
+  Toolbar,
+  ToolbarItem,
   VStack,
   useEffect,
   useMemo,
@@ -79,14 +79,11 @@ export function GitHubFileEditor({
     isNew ? `feat: add ${file.path.split("/").pop() || file.path}` : `update ${file.path.split("/").pop() || file.path}`
   )
 
-  // 底部「原内容 / 改动项 (-X +Y)」切换器状态
+  // 底部「原内容 / 改动项 (-X +Y)」切换器状态（始终稳定挂载，绝不因首次输入卸载重建 WebView 导致键盘收回）
   const selection = useObservable(0)
   const [viewKind, setViewKind] = useState(0)
-  const [hasChanges, setHasChanges] = useState(false)
-  const hasChangesRef = useRef(false)
-  const everChangedRef = useRef(false)
+  const [diffStats, setDiffStats] = useState<{ added: number; deleted: number } | null>(null)
   const [diff, setDiff] = useState<FileDiff | null>(null)
-  const diffRef = useRef<FileDiff | null>(null)
   const [diffRevision, setDiffRevision] = useState(0)
   const [diffBusy, setDiffBusy] = useState(false)
 
@@ -110,9 +107,15 @@ export function GitHubFileEditor({
         draft,
         isNew && !createdSha
       )
-      diffRef.current = nextDiff
-      setDiff(nextDiff)
-      if (!background) setDiffRevision((n) => n + 1)
+      const counts = countDiffLines(nextDiff)
+      const nextStats = counts.added > 0 || counts.deleted > 0 ? counts : null
+      setDiffStats((prev) =>
+        prev?.added === nextStats?.added && prev?.deleted === nextStats?.deleted ? prev : nextStats
+      )
+      if (!background) {
+        setDiff(nextDiff)
+        setDiffRevision((n) => n + 1)
+      }
     } finally {
       if (aliveRef.current && !background) setDiffBusy(false)
     }
@@ -135,21 +138,9 @@ export function GitHubFileEditor({
     if (controller && !effectiveReadOnly) {
       controller.onContentChanged = () => {
         if (!aliveRef.current) return
-        const currentlyDirty = controller.content !== baselineTextRef.current
-        if (currentlyDirty) everChangedRef.current = true
-        const showSwitcher = everChangedRef.current
-        if (hasChangesRef.current !== showSwitcher) {
-          hasChangesRef.current = showSwitcher
-          setHasChanges(showSwitcher)
-        }
-        if (diffRef.current !== null) {
-          diffRef.current = null
-          setDiff(null)
-        }
+        // 打字过程中绝不立刻 setState 清空 diff，避免每次敲字重绘 TabView 导致键盘收回
         if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
-        if (showSwitcher) {
-          statsTimerRef.current = setTimeout(() => void computeDiff(true), 400)
-        }
+        statsTimerRef.current = setTimeout(() => void computeDiff(true), 700)
       }
     }
 
@@ -214,7 +205,7 @@ export function GitHubFileEditor({
       }
       // 提交成功后刷新改动统计归零
       const cleanDiff = diffTextsToFileDiff(file.path, baselineTextRef.current, text, false)
-      diffRef.current = cleanDiff
+      setDiffStats(null)
       setDiff(cleanDiff)
       setDiffRevision((n) => n + 1)
       onSaved?.()
@@ -251,25 +242,32 @@ export function GitHubFileEditor({
           />
         ),
       }}
-      toolbar={{
-        topBarLeading: <Button title="返回" action={() => void handleClose()} disabled={busy} />,
-        topBarTrailing: (
-          <HStack alignment="center" spacing={12}>
-            {!isNew ? (
-              <Button action={() => setShowHistory(true)} disabled={busy}>
-                <Image systemName="clock.arrow.circlepath" font={15} />
-              </Button>
-            ) : null}
-            {!effectiveReadOnly && controller ? (
+      toolbar={
+        <Toolbar>
+          <ToolbarItem placement="topBarLeading">
+            <Button title="返回" action={() => void handleClose()} disabled={busy} />
+          </ToolbarItem>
+          {!isNew ? (
+            <ToolbarItem placement="topBarTrailing">
+              <Button
+                title="历史"
+                systemImage="clock.arrow.circlepath"
+                action={() => setShowHistory(true)}
+                disabled={busy}
+              />
+            </ToolbarItem>
+          ) : null}
+          {!effectiveReadOnly && controller ? (
+            <ToolbarItem placement="topBarTrailing">
               <Button
                 title="提交"
                 action={() => setShowCommitAlert(true)}
                 disabled={busy}
               />
-            ) : null}
-          </HStack>
-        ),
-      }}
+            </ToolbarItem>
+          ) : null}
+        </Toolbar>
+      }
       alert={{
         title: isNew && !createdSha ? "新建并提交到 GitHub" : "提交更改到 GitHub",
         message: <Text>{fullName} · {branch} · {file.path}</Text>,
@@ -303,11 +301,11 @@ export function GitHubFileEditor({
           {status}
         </Text>
       ) : null}
-      {hasChanges && controller !== null && !effectiveReadOnly ? (
+      {controller !== null && !effectiveReadOnly ? (
         <FileChangeSwitcher
           selection={selection}
           disabled={busy}
-          stats={diff ? { added, deleted } : null}
+          stats={diffStats}
           content={<LocalCodeEditor controller={controller} onBack={handleClose} />}
           changes={
             viewKind === 1 ? (

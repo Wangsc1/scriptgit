@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.33')
+    assert.equal(pkg.version, '2.34')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1343,6 +1343,14 @@ async function main() {
     const { parseGitHubShareInput: parseShare233 } = load('utils/githubUrlRouter.ts')
     assert.deepEqual(parseShare233('https://github.com/Wangsc1/scriptgit/discussions/9'), { kind: 'discussions', fullName: 'Wangsc1/scriptgit', number: 9 })
     assert.deepEqual(parseShare233('https://github.com/Wangsc1/scriptgit/tags'), { kind: 'branches_tags', fullName: 'Wangsc1/scriptgit', tab: 'tags' })
+
+    // (11) v2.34 编辑器右上角独立 ToolbarItem 居中对齐与防键盘收回回归校验
+    const editorSrc = fs.readFileSync(path.join(root, 'pages/GitHubFileEditor.tsx'), 'utf8')
+    assert.ok(editorSrc.includes('<ToolbarItem placement="topBarTrailing">'), 'GitHubFileEditor uses native separate ToolbarItems for centered alignment')
+    assert.equal(editorSrc.includes('setHasChanges('), false, 'GitHubFileEditor never unmounts/remounts WebView on first keystroke')
+    assert.equal(editorSrc.includes('setDiff(null)'), false, 'GitHubFileEditor does not reset diff on every keystroke')
+    const gistEditorSrc = fs.readFileSync(path.join(root, 'pages/GistDetailPage.tsx'), 'utf8')
+    assert.equal(gistEditorSrc.includes('setHasChanges('), false, 'GistFileEditor keeps FileChangeSwitcher mounted to prevent keyboard dismissal')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

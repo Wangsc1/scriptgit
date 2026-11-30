@@ -52,13 +52,18 @@ export function FileChangeSwitcher({
   disabled: boolean
 }) {
   const scheme = useColorScheme()
-  const label = stats ? `-${stats.deleted} +${stats.added}` : "…"
-  const stamp = `${scheme}:${label}`
-  const cachedImage = readCachedTabImage(stamp)
+  const hasCounts = Boolean(stats && (stats.added > 0 || stats.deleted > 0))
+  const label = hasCounts && stats ? `-${stats.deleted} +${stats.added}` : ""
+  const stamp = hasCounts ? `${scheme}:${label}` : ""
+  const cachedImage = stamp ? readCachedTabImage(stamp) : undefined
   const [rendered, setRendered] = useState<{ stamp: string; image: UIImage } | null>(null)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
+    if (!stamp) {
+      setFailed(false)
+      return
+    }
     if (readCachedTabImage(stamp)) {
       setFailed(false)
       return
@@ -130,8 +135,10 @@ export function FileChangeSwitcher({
           <VStack>
             {tabImage ? (
               <Image image={tabImage} renderingMode="original" foregroundStyle={COLOR_ORANGE} />
-            ) : null}
-            <Text>{failed ? `改动项 ${label}` : "改动项"}</Text>
+            ) : (
+              <Image systemName="plus.forwardslash.minus" />
+            )}
+            <Text>{failed && label ? `改动项 ${label}` : "改动项"}</Text>
           </VStack>
         }
       >
