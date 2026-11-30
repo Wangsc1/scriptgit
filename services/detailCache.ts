@@ -13,6 +13,7 @@ import type {
   GitHubSubscriptionLevel,
 } from "../types/github"
 import type { RepoHomeSummary } from "../api/githubApi"
+import { getRepoReadme } from "../api/githubApi"
 
 export interface RepoDetailSnapshot {
   repo: GitHubRepo
@@ -33,8 +34,61 @@ export interface GistDetailSnapshot {
   updatedAt: number
 }
 
+type ReadmeValue = { path: string; content: string; htmlUrl: string } | null
+
 const repoDetailCache = new Map<string, RepoDetailSnapshot>()
 const gistDetailCache = new Map<string, GistDetailSnapshot>()
+const readmeInFlight = new Map<string, Promise<ReadmeValue>>()
+const readmeFreshCache = new Map<string, { value: ReadmeValue; at: number }>()
+
+function readmeCacheKey(fullName: string, ref?: string): string {
+  return `${fullName.toLowerCase()}::${(ref || "").trim()}`
+}
+
+/**
+ * 在途去重拉取仓库 README：
+ * - 点击仓库行时可先调 prefetchRepoReadme 利用转场动画提前发起请求；
+ * - RepoDetailPage 进入时直接复用同一在途 Promise 或 15 秒内已就绪的结果，零重复请求。
+ */
+export function getOrFetchRepoReadme(
+  fullName: string,
+  ref?: string,
+  force = false
+): Promise<ReadmeValue> {
+  const key = readmeCacheKey(fullName, ref)
+  if (!force) {
+    const fresh = readmeFreshCache.get(key)
+    if (fresh && Date.now() - fresh.at < 15_000) {
+      return Promise.resolve(fresh.value)
+    }
+    const pending = readmeInFlight.get(key)
+    if (pending) return pending
+  }
+  const promise = getRepoReadme(fullName, ref)
+    .then((res) => {
+      readmeFreshCache.set(key, { value: res, at: Date.now() })
+      while (readmeFreshCache.size > 30) {
+        const oldest = readmeFreshCache.keys().next().value
+        if (oldest === undefined) break
+        readmeFreshCache.delete(oldest)
+      }
+      return res
+    })
+    .finally(() => {
+      if (readmeInFlight.get(key) === promise) {
+        readmeInFlight.delete(key)
+      }
+    })
+  readmeInFlight.set(key, promise)
+  return promise
+}
+
+/** 静默预取仓库 README（点击仓库行准备转场时触发，失败静默忽略） */
+export function prefetchRepoReadme(fullName: string, ref?: string): void {
+  const snap = getRepoSnapshot(fullName)
+  if (snap && snap.readmeLoaded && Date.now() - snap.updatedAt < 15_000) return
+  void getOrFetchRepoReadme(fullName, ref, false).catch(() => {})
+}
 
 export function getRepoSnapshot(fullName: string): RepoDetailSnapshot | undefined {
   return repoDetailCache.get(fullName.toLowerCase())
@@ -82,4 +136,6 @@ export function deleteGistSnapshot(gistId: string): void {
 export function clearDetailCaches(): void {
   repoDetailCache.clear()
   gistDetailCache.clear()
+  readmeInFlight.clear()
+  readmeFreshCache.clear()
 }

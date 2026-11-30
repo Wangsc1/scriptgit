@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.27')
+    assert.equal(pkg.version, '2.28')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1085,6 +1085,26 @@ async function main() {
     assert.ok(snapTree.includes('同步上游 (3)'), 'RepoDetailPage restores forkStatus from fresh snapshot immediately')
     assert.ok(snapTree.includes('bell.badge.fill'), 'RepoDetailPage restores subscription=all from fresh snapshot immediately')
     hSnapRestore.unmount()
+
+    // (6) v2.28 README 进仓同时加载 + 预取在途 Promise 去重校验
+    let readmeFetchCount = 0
+    global.fetch = async (url) => {
+      if (url.includes('/readme')) {
+        readmeFetchCount++
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({ path: 'README.md', content: Buffer.from('# Fast README\n').toString('base64'), html_url: '' }),
+        }
+      }
+      return { ok: true, status: 200, headers: new Map(), json: async () => [] }
+    }
+    sharedDetailCache.clearDetailCaches()
+    sharedDetailCache.prefetchRepoReadme('Wangsc1/scriptgit', 'main')
+    const rm1 = await sharedDetailCache.getOrFetchRepoReadme('Wangsc1/scriptgit', 'main', false)
+    assert.equal(rm1.content, '# Fast README\n')
+    assert.equal(readmeFetchCount, 1, 'prefetchRepoReadme and RepoDetailPage share one in-flight README request without duplicate fetch')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

@@ -61,6 +61,7 @@ import {
   subscribeCacheReset,
   subscribePreload,
 } from "../services/preloader"
+import { prefetchRepoReadme } from "../services/detailCache"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
@@ -932,7 +933,10 @@ export function RepoListPage() {
                     <Button
                       buttonStyle="plain"
                       frame={{ maxWidth: Infinity, alignment: "leading" }}
-                      action={() => setActiveRoute({ kind: "repo", repo, starred: isStarred })}
+                      action={() => {
+                        prefetchRepoReadme(repo.fullName, repo.defaultBranch)
+                        setActiveRoute({ kind: "repo", repo, starred: isStarred })
+                      }}
                     >
                       <HStack
                         alignment="center"
