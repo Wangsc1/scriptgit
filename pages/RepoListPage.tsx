@@ -290,17 +290,10 @@ function RepoRow({
       )}
 
       <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
-        <HStack alignment="center" spacing={5}>
+        <HStack alignment="center" spacing={6}>
           <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
             {showOwner ? repo.fullName : repo.name}
           </Text>
-          {pinned ? (
-            <Image systemName="pin.fill" font={10} foregroundStyle={COLOR_GREEN} />
-          ) : null}
-          {starred && !forceFullName ? (
-            <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
-          ) : null}
-          <Spacer minLength={4} />
           {repo.archived ? (
             <RepoPill text="已归档" fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
           ) : repo.fork ? (
@@ -308,6 +301,13 @@ function RepoRow({
           ) : repo.private ? (
             <RepoPill text="私有" fgColor={COLOR_PURPLE} bgColor={SOFT_BG.purple} />
           ) : null}
+          {pinned ? (
+            <Image systemName="pin.fill" font={10} foregroundStyle={COLOR_GREEN} />
+          ) : null}
+          {starred && !forceFullName ? (
+            <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
+          ) : null}
+          <Spacer minLength={0} />
         </HStack>
 
         {repo.description ? (
