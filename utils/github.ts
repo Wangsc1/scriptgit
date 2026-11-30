@@ -91,14 +91,33 @@ export function resolveGitHubContentUrl(
   const schemeMatch = value.match(/^([a-z][a-z0-9+.-]*):/i)
   if (schemeMatch) {
     const scheme = schemeMatch[1].toLowerCase()
-    if (scheme === "https" || scheme === "http" || (!image && scheme === "mailto")) {
+    if (scheme === "https" || scheme === "http") {
+      // GitHub README 中常见 https://github.com/owner/repo/blob/branch/path.png 图片链接，
+      // 直接给 <img> 请求会返回 HTML 网页而非图片，自动改写为 raw.githubusercontent.com
+      if (image) {
+        const blobMatch = value.match(/^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/blob\/([^?#]+)/i)
+        if (blobMatch) {
+          return sanitizeDisplayUrl(`https://raw.githubusercontent.com/${blobMatch[1]}/${blobMatch[2]}`)
+        }
+      }
+      return sanitizeDisplayUrl(value)
+    }
+    if (!image && scheme === "mailto") {
       return sanitizeDisplayUrl(value)
     }
     return "#"
   }
-  if (value.startsWith("/")) return sanitizeDisplayUrl(`https://github.com${value}`)
-  const path = value.replace(/^\.\//, "")
   const safeRef = encodeURIComponent(ref || "HEAD")
+  if (value.startsWith("/")) {
+    // 仓库 README 中的 /docs/demo.png 代表仓库根路径图片，映射到 raw；/user-attachments/ 等保留 github.com
+    if (image && !/^\/(?:user-attachments|assets|images\/modules)\//i.test(value)) {
+      return sanitizeDisplayUrl(
+        `https://raw.githubusercontent.com/${fullName}/${safeRef}/${value.replace(/^\/+/, "")}`
+      )
+    }
+    return sanitizeDisplayUrl(`https://github.com${value}`)
+  }
+  const path = value.replace(/^\.\//, "")
   const base = image
     ? `https://raw.githubusercontent.com/${fullName}/${safeRef}/`
     : `https://github.com/${fullName}/blob/${safeRef}/`

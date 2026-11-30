@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.30')
+    assert.equal(pkg.version, '2.31')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1165,6 +1165,23 @@ async function main() {
     assert.ok(tableChunk && tableChunk.includes('| a | b |'), 'Markdown table stays intact inside one chunk')
     const listBlocks = buildGitHubMarkdownListBlocks(bigDoc, 'Wangsc1/Parrot', 'main')
     assert.ok(listBlocks.length >= 3, 'buildGitHubMarkdownListBlocks produces multiple List rows for long README')
+
+    // (8) v2.31 ImageViewer 修复：onAppear 触发 loadHTML(..., "about:blank")、显式 frame、原生关闭按钮及 README 图片链接改写
+    const ivSrc = fs.readFileSync(path.join(root, 'components/ImageViewer.tsx'), 'utf8')
+    assert.ok(ivSrc.includes('onAppear={() => void startLoad()}'), 'ImageViewer starts loadHTML from WebView.onAppear')
+    assert.ok(ivSrc.includes('loadHTML(buildHTML(url, compactImage), "about:blank")'), 'ImageViewer passes about:blank baseURL to loadHTML')
+    assert.ok(ivSrc.includes('systemName="xmark"'), 'ImageViewer renders native xmark close button')
+    const ghUtil = load('utils/github.ts')
+    assert.equal(
+      ghUtil.resolveGitHubContentUrl('https://github.com/Wangsc1/scriptgit/blob/main/docs/pic.png', 'Wangsc1/scriptgit', true, 'main'),
+      'https://raw.githubusercontent.com/Wangsc1/scriptgit/main/docs/pic.png',
+      'GitHub /blob/ image URL in README rewrites to raw.githubusercontent.com'
+    )
+    assert.equal(
+      ghUtil.resolveGitHubContentUrl('/docs/pic.png', 'Wangsc1/scriptgit', true, 'main'),
+      'https://raw.githubusercontent.com/Wangsc1/scriptgit/main/docs/pic.png',
+      'Repo-root /docs/pic.png image path in README rewrites to raw.githubusercontent.com'
+    )
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

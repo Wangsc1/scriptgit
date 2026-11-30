@@ -1,11 +1,15 @@
 import {
+  Button,
+  Image,
   ProgressView,
   Rectangle,
+  RoundedRectangle,
   VStack,
   WebView,
   ZStack,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "scripting"
 
@@ -65,13 +69,12 @@ export function buildHTML(url: string, compactImage: boolean): string {
   img {
     max-width: ${compactImage ? "80%" : "100%"};
     max-height: ${compactImage ? "60%" : "100%"};
-    ${compactImage ? "width: auto; height: auto; object-fit: contain;" : ""}
+    width: auto;
+    height: auto;
+    object-fit: contain;
     -webkit-touch-callout: none;
-    /* 加载完成前不显示，避免出现半张图 */
-    opacity: 0;
-    ${compactImage ? "" : "transition: opacity 0.2s ease;"}
+    ${compactImage ? "opacity: 0; background: transparent;" : "opacity: 1;"}
   }
-  ${compactImage ? "img { background: transparent; }" : ""}
   img.ready {
     opacity: 1;
   }
@@ -233,62 +236,102 @@ export function ImageViewer({
   // 控制器随图片地址重建，避免复用已 dispose 的实例
   const controller = useMemo(() => new WebViewController(), [url, compactImage, sessionId])
   const [webViewReady, setWebViewReady] = useState(false)
+  const disposedRef = useRef(false)
+  const loadedControllerRef = useRef<WebViewController | null>(null)
 
-  useEffect(() => {
-    let disposed = false
-    setWebViewReady(false)
-
-    async function setup() {
-      let closing = false
-      ;(controller as any).shouldAllowRequest = async (req: { url: string }) =>
-        /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:|https?:|data:image\/)/i.test(
-          String(req?.url || "")
-        )
+  async function startLoad() {
+    if (disposedRef.current || loadedControllerRef.current === controller) return
+    loadedControllerRef.current = controller
+    let closing = false
+    try {
+      ;(controller as any).shouldAllowRequest = async (req: { url?: string }) => {
+        const target = String(req?.url || "").trim()
+        if (!target) return true
+        return /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:|https?:|data:image\/)/i.test(target)
+      }
       await controller.addScriptMessageHandler("closeViewer", () => {
-        if (disposed || closing) return
+        if (disposedRef.current || closing) return
         closing = true
         onClose()
       })
-      if (compactImage && !disposed) {
+      if (compactImage && !disposedRef.current) {
         await controller.addScriptMessageHandler("imageReady", () => {
-          if (!disposed) setWebViewReady(true)
+          if (!disposedRef.current) setWebViewReady(true)
         })
       }
-      if (!disposed) {
-        await controller.loadHTML(buildHTML(url, compactImage))
+      if (!disposedRef.current) {
+        await controller.loadHTML(buildHTML(url, compactImage), "about:blank")
       }
-      // Local mode waits for image load/decode and a styled page frame; a
-      // navigation load completion alone preceded a white surface in video.
-      if (!disposed && !compactImage) setWebViewReady(true)
+      if (!disposedRef.current && !compactImage) {
+        setWebViewReady(true)
+      }
+    } catch {
+      if (!disposedRef.current) setWebViewReady(true)
     }
+  }
 
-    setup()
+  useEffect(() => {
+    disposedRef.current = false
+    loadedControllerRef.current = null
+    setWebViewReady(false)
+    // 主路径由 WebView.onAppear 触发（确保原生 WKWebView 已挂入 fullScreenCover）；
+    // 兜底定时器防止同一 WebView 复用且 url 切换时未再次派发 onAppear。
+    const fallbackTimer = setTimeout(() => {
+      void startLoad()
+    }, 120)
 
     return () => {
-      disposed = true
+      clearTimeout(fallbackTimer)
+      disposedRef.current = true
       controller.dispose()
     }
     // url 变化时必须重新加载，否则多张图片只会显示首次打开的那张
-  }, [url, compactImage, sessionId])
+  }, [url, compactImage, sessionId, controller])
 
   return (
     <ZStack
-      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+      alignment="topTrailing"
+      frame={{ maxWidth: "infinity", maxHeight: "infinity", minHeight: 1 }}
       background={compactImage ? LOCAL_IMAGE_BACKGROUND : "black"}
       ignoresSafeArea={{ regions: "all", edges: "all" }}
     >
-      <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }} background={compactImage ? LOCAL_IMAGE_BACKGROUND : undefined}>
-        {/* Native WebView has no public opaque/backgroundColor API. Keep it
-            mounted/loading, but do not composite its empty pre-HTML surface.
-            Local mode reveals on imageReady from the decoded page, not a timer. */}
-        <WebView controller={controller} opacity={compactImage && !webViewReady ? 0 : 1} />
+      <VStack
+        spacing={0}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity", minHeight: 1 }}
+        background={compactImage ? LOCAL_IMAGE_BACKGROUND : "black"}
+        ignoresSafeArea={{ regions: "all", edges: "all" }}
+      >
+        <WebView
+          key={`image-viewer-${sessionId ?? 0}`}
+          controller={controller}
+          onAppear={() => void startLoad()}
+          frame={{ maxWidth: "infinity", maxHeight: "infinity", minHeight: 1 }}
+          background={compactImage ? LOCAL_IMAGE_BACKGROUND : "black"}
+          opacity={compactImage && !webViewReady ? 0 : 1}
+        />
       </VStack>
-      {/* Opacity on the native WebView may only apply after its first frame, which
-          matches the one-frame white flash in the recording. An opaque sibling
-          drawn ABOVE the WebView cannot be bypassed by the WebView's own surface;
-          it is removed only on imageReady. Local mode only. */}
-      {compactImage && !webViewReady ? <Rectangle fill={LOCAL_IMAGE_BACKGROUND} frame={{ maxWidth: "infinity", maxHeight: "infinity" }} /> : null}
-      {webViewReady ? null : <ProgressView progressViewStyle="circular" tint="white" />}
+      {compactImage && !webViewReady ? (
+        <Rectangle
+          fill={LOCAL_IMAGE_BACKGROUND}
+          frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+        />
+      ) : null}
+      {webViewReady ? null : (
+        <ZStack alignment="center" frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <ProgressView progressViewStyle="circular" tint="white" />
+        </ZStack>
+      )}
+      {!compactImage ? (
+        <Button buttonStyle="plain" action={onClose} padding={{ top: 56, trailing: 18 }}>
+          <ZStack
+            alignment="center"
+            frame={{ width: 34, height: 34 }}
+            background={<RoundedRectangle cornerRadius={17} fill="rgba(0,0,0,0.55)" />}
+          >
+            <Image systemName="xmark" font={14} fontWeight="semibold" foregroundStyle="white" />
+          </ZStack>
+        </Button>
+      ) : null}
     </ZStack>
   )
 }

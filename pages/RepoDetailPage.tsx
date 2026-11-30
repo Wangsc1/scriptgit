@@ -42,6 +42,7 @@ import {
   getRepoSubscription,
   isRepoStarred,
   listRepoBranchDetails,
+  loadRepoImageDataUrl,
   setRepoSubscription,
   starRepo,
   syncForkBranch,
@@ -289,7 +290,8 @@ export function RepoDetailPage({
 
   const [pinned, setPinned] = useState(() => isRepoPinned(fullName))
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
-  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
+  const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
+  const previewSeqRef = useRef(0)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
   const [showEditDesc, setShowEditDesc] = useState(false)
   const [descDraft, setDescDraft] = useState("")
@@ -842,6 +844,32 @@ export function RepoDetailPage({
     }
   }
 
+  async function handleTapReadmeImage(url: string) {
+    const clean = String(url || "").trim()
+    if (!clean) return
+    // 私有仓库中的 raw.githubusercontent.com 仓内图片在 WebView 无鉴权会 404，自动改走 API 读取 data URL
+    const rawPrefix = `https://raw.githubusercontent.com/${fullName}/`
+    if (repo?.private && clean.toLowerCase().startsWith(rawPrefix.toLowerCase())) {
+      const rest = clean.slice(rawPrefix.length).split(/[?#]/)[0]
+      const slashIdx = rest.indexOf("/")
+      if (slashIdx > 0) {
+        const refPart = decodeURIComponent(rest.slice(0, slashIdx))
+        const pathPart = rest.slice(slashIdx + 1)
+        setBusyMessage("正在加载图片…")
+        try {
+          const dataUrl = await loadRepoImageDataUrl(fullName, refPart || readmeBranch, pathPart)
+          if (aliveRef.current) {
+            setBusyMessage(null)
+            setPreviewImage({ id: ++previewSeqRef.current, url: dataUrl })
+          }
+          return
+        } catch {
+          if (aliveRef.current) setBusyMessage(null)
+        }
+      }
+    }
+    setPreviewImage({ id: ++previewSeqRef.current, url: clean })
+  }
   function handleTogglePin() {
     togglePinnedRepo(fullName)
     const nowPinned = isRepoPinned(fullName)
@@ -949,10 +977,15 @@ export function RepoDetailPage({
         ) : <Text />,
       }}
       fullScreenCover={{
-        isPresented: previewImageUrl !== null,
-        onChanged: (presented: boolean) => { if (!presented) setPreviewImageUrl(null) },
-        content: previewImageUrl ? (
-          <ImageViewer key={previewImageUrl} url={previewImageUrl} onClose={() => setPreviewImageUrl(null)} />
+        isPresented: previewImage !== null,
+        onChanged: (presented: boolean) => { if (!presented) setPreviewImage(null) },
+        content: previewImage ? (
+          <ImageViewer
+            key={previewImage.id}
+            sessionId={previewImage.id}
+            url={previewImage.url}
+            onClose={() => setPreviewImage(null)}
+          />
         ) : <></>,
       }}
       sheet={{
@@ -1617,7 +1650,7 @@ export function RepoDetailPage({
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>读取 README…</Text>
           </HStack>
         ) : readme ? (
-          renderGitHubMarkdownListRows(readmeBlocks, (url) => setPreviewImageUrl(url))
+          renderGitHubMarkdownListRows(readmeBlocks, (url) => void handleTapReadmeImage(url))
         ) : readmeError ? (
           <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
             <Text font={13} foregroundStyle={COLOR_RED}>
