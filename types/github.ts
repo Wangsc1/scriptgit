@@ -11,13 +11,27 @@ export interface GitHubActor {
   avatarUrl: string
 }
 
+export interface GitHubMilestone {
+  number: number
+  title: string
+  description: string
+  state: "open" | "closed"
+  openIssues: number
+  closedIssues: number
+  dueOn: string | null
+}
+
 export interface GitHubIssueItem {
   number: number
+  nodeId?: string
   title: string
   body: string
   state: GitHubItemState
   author: GitHubActor
   labels: GitHubLabel[]
+  assignees?: GitHubActor[]
+  milestone?: GitHubMilestone | null
+  locked?: boolean
   comments: number
   createdAt: string
   updatedAt: string
@@ -26,6 +40,9 @@ export interface GitHubIssueItem {
   isPullRequest: boolean
   draft: boolean
   merged: boolean
+  headRef?: string
+  headSha?: string
+  baseRef?: string
 }
 
 export interface GitHubComment {
@@ -382,4 +399,150 @@ export interface NotificationActivity {
   actorAvatarUrl?: string
   summaryText?: string
   commentsCount?: number
+}
+
+// ===== v2.32 网页版进阶类型 =====
+
+export interface CreatePullRequestInput {
+  title: string
+  body?: string
+  head: string
+  base: string
+  draft?: boolean
+}
+
+export interface GitHubBranchCompare {
+  status: string
+  aheadBy: number
+  behindBy: number
+  totalCommits: number
+  commits: GitHubCommitSummary[]
+  filesCount: number
+}
+
+export type GitHubPullReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT"
+
+export interface GitHubPullReview {
+  id: number
+  author: GitHubActor
+  state: string
+  body: string
+  submittedAt: string
+}
+
+export interface GitHubPullCheckItem {
+  id: number
+  name: string
+  status: string
+  conclusion: string | null
+  htmlUrl: string
+}
+
+export interface GitHubTag {
+  name: string
+  sha: string
+  zipballUrl?: string
+}
+
+export interface GitHubLanguageStat {
+  name: string
+  bytes: number
+  percent: number
+}
+
+export interface GitHubTrafficDay {
+  timestamp: string
+  count: number
+  uniques: number
+}
+
+export interface GitHubTrafficReferrer {
+  referrer: string
+  count: number
+  uniques: number
+}
+
+export interface GitHubTrafficPath {
+  path: string
+  title: string
+  count: number
+  uniques: number
+}
+
+export interface GitHubTrafficSummary {
+  viewsTotal: number
+  viewsUniques: number
+  viewsDaily: GitHubTrafficDay[]
+  clonesTotal: number
+  clonesUniques: number
+  clonesDaily: GitHubTrafficDay[]
+  referrers: GitHubTrafficReferrer[]
+  paths: GitHubTrafficPath[]
+}
+
+export interface GitHubContributionDay {
+  date: string
+  count: number
+  level: 0 | 1 | 2 | 3 | 4
+}
+
+export interface GitHubUserShowcase {
+  totalContributions: number
+  weeks: GitHubContributionDay[][]
+  pinnedRepos: {
+    fullName: string
+    name: string
+    description: string | null
+    language: string | null
+    stargazersCount: number
+    forksCount: number
+    private: boolean
+  }[]
+}
+
+export interface GitHubUserEvent {
+  id: string
+  type: string
+  repoFullName: string
+  actorLogin: string
+  actorAvatarUrl: string
+  summary: string
+  createdAt: string
+}
+
+export interface UpdateGitHubReleaseInput {
+  tagName?: string
+  name?: string
+  body?: string
+  draft?: boolean
+  prerelease?: boolean
+}
+
+export interface GitHubDiscussionSummary {
+  id: string
+  number: number
+  title: string
+  categoryName: string
+  categoryEmoji: string
+  author: GitHubActor
+  commentsCount: number
+  upvoteCount: number
+  answered: boolean
+  closed: boolean
+  createdAt: string
+  updatedAt: string
+  url: string
+}
+
+export interface GitHubDiscussionComment {
+  id: string
+  body: string
+  author: GitHubActor
+  createdAt: string
+  isAnswer: boolean
+}
+
+export interface GitHubDiscussionDetail extends GitHubDiscussionSummary {
+  body: string
+  comments: GitHubDiscussionComment[]
 }

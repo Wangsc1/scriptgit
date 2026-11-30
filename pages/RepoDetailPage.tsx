@@ -9,6 +9,7 @@
 import {
   Button,
   Capsule,
+  Circle,
   HStack,
   Image,
   List,
@@ -39,10 +40,12 @@ import {
   getRepo,
   getRepoContributorsCount,
   getRepoHomeSummary,
+  getRepoLanguages,
   getRepoSubscription,
   isRepoStarred,
   listRepoBranchDetails,
   loadRepoImageDataUrl,
+  replaceRepoTopics,
   setRepoSubscription,
   starRepo,
   syncForkBranch,
@@ -54,6 +57,7 @@ import type {
   ActionRun,
   GitHubBranch,
   GitHubForkStatus,
+  GitHubLanguageStat,
   GitHubSubscriptionLevel,
 } from "../types/github"
 import { getVerifiedUser, hasToken } from "../services/authStore"
@@ -74,6 +78,9 @@ import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFilesPage } from "./GitHubFilesPage"
 import { RemoteCommitsPage } from "./RemoteCommitsPage"
+import { BranchesTagsPage } from "./BranchesTagsPage"
+import { RepoTrafficPage } from "./RepoTrafficPage"
+import { DiscussionsPage } from "./DiscussionsPage"
 import { GitHubWorkPage } from "./GitHubWorkPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
@@ -86,7 +93,7 @@ import {
   TopicSearchReposPage,
 } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
-import { CARD_BORDER, SOFT_BG } from "../constants/theme"
+import { CARD_BORDER, SOFT_BG, languageColor } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -306,6 +313,8 @@ export function RepoDetailPage({
   const [moreExpanded, setMoreExpanded] = useState(false)
   const [contributorsCount, setContributorsCount] = useState<number | null>(null)
   const contributorsLoadedRef = useRef(false)
+  const [languages, setLanguages] = useState<GitHubLanguageStat[]>([])
+  const languagesLoadedRef = useRef(false)
   const [syncingFork, setSyncingFork] = useState(false)
   const [subBusy, setSubBusy] = useState(false)
   // 若首次推入且尚无快照，等待 iOS ~260ms 推入动画结束后再把 README 挂载进 List，避免动画中途排版掉帧
@@ -821,6 +830,121 @@ export function RepoDetailPage({
     }
   }
 
+  async function handleEditHomepage() {
+    if (!repo) return
+    const nextUrl = await Dialog.prompt({
+      title: "编辑官网链接（Homepage）",
+      message: "留空确认可清空官网链接",
+      defaultValue: repo.homepage || "",
+      placeholder: "https://example.com",
+      confirmLabel: "保存",
+      cancelLabel: "取消",
+    })
+    if (nextUrl === null || nextUrl === undefined) return
+    const clean = nextUrl.trim()
+    if (clean && !/^https?:\/\//i.test(clean)) {
+      showToast("官网链接需以 http:// 或 https:// 开头", "warning")
+      return
+    }
+    setBusyMessage("正在保存官网链接…")
+    try {
+      const updated = await updateRepoSettings(repo.fullName, { homepage: clean })
+      if (!aliveRef.current) return
+      patchView({ repo: updated })
+      persistSnapshot({ repo: updated })
+      onRepoUpdated?.(updated)
+      showToast(clean ? "官网链接已更新" : "官网链接已清空", "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("保存失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleEditTopics() {
+    if (!repo) return
+    const raw = await Dialog.prompt({
+      title: "编辑仓库 Topics 标签",
+      message: "多个主题用逗号或空格分隔（仅支持小写字母、数字和连字符）",
+      defaultValue: (repo.topics || []).join(", "),
+      placeholder: "swift, ios, github",
+      confirmLabel: "保存",
+      cancelLabel: "取消",
+    })
+    if (raw === null || raw === undefined) return
+    const list = raw
+      .split(/[,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    setBusyMessage("正在保存 Topics…")
+    try {
+      const saved = await replaceRepoTopics(repo.fullName, list)
+      if (!aliveRef.current) return
+      const nextRepo = { ...repo, topics: saved }
+      patchView({ repo: nextRepo })
+      persistSnapshot({ repo: nextRepo })
+      onRepoUpdated?.(nextRepo)
+      showToast(`Topics 已更新（${saved.length} 个）`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("更新 Topics 失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleRenameRepo() {
+    if (!repo) return
+    const nextName = await Dialog.prompt({
+      title: "重命名仓库",
+      message: `当前名称：${repo.name}（旧地址将由 GitHub 自动重定向）`,
+      defaultValue: repo.name,
+      confirmLabel: "确认重命名",
+      cancelLabel: "取消",
+    })
+    const clean = (nextName || "").trim()
+    if (!clean || clean === repo.name) return
+    setBusyMessage(`正在重命名为 ${clean}…`)
+    try {
+      const updated = await updateRepoSettings(repo.fullName, { name: clean })
+      if (!aliveRef.current) return
+      deleteRepoSnapshot(repo.fullName)
+      patchView({ repo: updated })
+      persistSnapshot({ repo: updated })
+      onRepoUpdated?.(updated)
+      showToast(`已重命名为 ${updated.name}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("重命名失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleToggleArchive() {
+    if (!repo) return
+    const targetArchived = !repo.archived
+    const ok = await Dialog.confirm({
+      title: targetArchived ? "归档此仓库？" : "取消归档此仓库？",
+      message: targetArchived
+        ? `归档后「${repo.fullName}」将变为只读，不再允许推送提交或新建 Issue/PR。`
+        : `取消归档后「${repo.fullName}」将恢复正常可写状态。`,
+      confirmLabel: targetArchived ? "确认归档" : "取消归档",
+    })
+    if (ok !== true) return
+    setBusyMessage(targetArchived ? "正在归档仓库…" : "正在取消归档…")
+    try {
+      const updated = await updateRepoSettings(repo.fullName, { archived: targetArchived })
+      if (!aliveRef.current) return
+      patchView({ repo: updated })
+      persistSnapshot({ repo: updated })
+      onRepoUpdated?.(updated)
+      showToast(updated.archived ? "仓库已归档为只读" : "已恢复仓库可写状态", "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("操作失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
   function handleExpandMore() {
     setMoreExpanded(true)
     if (!contributorsLoadedRef.current) {
@@ -831,6 +955,16 @@ export function RepoDetailPage({
         })
         .catch(() => {
           contributorsLoadedRef.current = false
+        })
+    }
+    if (!languagesLoadedRef.current) {
+      languagesLoadedRef.current = true
+      void getRepoLanguages(fullName)
+        .then((list) => {
+          if (aliveRef.current) setLanguages(list)
+        })
+        .catch(() => {
+          languagesLoadedRef.current = false
         })
     }
     if (repo?.subscribersCount === undefined) {
@@ -1058,20 +1192,44 @@ export function RepoDetailPage({
               action={handleTogglePin}
             />
             {canAdmin ? (
-              <Button
-                title="修改仓库简介"
-                systemImage="pencil"
-                action={() => handleEditDescription()}
-                disabled={!repo}
-              />
-            ) : null}
-            {canAdmin ? (
-              <Button
-                title={repo?.private ? "设为公开仓库" : "设为私有仓库"}
-                systemImage={repo?.private ? "globe" : "lock"}
-                action={() => void handleToggleVisibility()}
-                disabled={!repo}
-              />
+              <>
+                <Button
+                  title="修改仓库简介"
+                  systemImage="pencil"
+                  action={() => handleEditDescription()}
+                  disabled={!repo}
+                />
+                <Button
+                  title="编辑官网链接"
+                  systemImage="safari"
+                  action={() => void handleEditHomepage()}
+                  disabled={!repo}
+                />
+                <Button
+                  title="编辑 Topics 标签"
+                  systemImage="number"
+                  action={() => void handleEditTopics()}
+                  disabled={!repo}
+                />
+                <Button
+                  title="重命名仓库"
+                  systemImage="character.cursor.ibeam"
+                  action={() => void handleRenameRepo()}
+                  disabled={!repo}
+                />
+                <Button
+                  title={repo?.private ? "设为公开仓库" : "设为私有仓库"}
+                  systemImage={repo?.private ? "globe" : "lock"}
+                  action={() => void handleToggleVisibility()}
+                  disabled={!repo}
+                />
+                <Button
+                  title={repo?.archived ? "取消归档仓库" : "归档仓库（只读）"}
+                  systemImage={repo?.archived ? "archivebox.fill" : "archivebox"}
+                  action={() => void handleToggleArchive()}
+                  disabled={!repo}
+                />
+              </>
             ) : null}
             <Button
               title="复制 GitHub 链接"
@@ -1195,10 +1353,37 @@ export function RepoDetailPage({
             </HStack>
           ) : null}
 
+          {repo?.archived ? (
+            <MetaPill
+              text="已归档（只读）"
+              icon="archivebox.fill"
+              fgColor={COLOR_ORANGE}
+              bgColor={BADGE_BG.orange}
+            />
+          ) : null}
+
           {repo?.description ? (
             <Text font={14} foregroundStyle={COLOR_LABEL}>
               {repo.description}
             </Text>
+          ) : null}
+
+          {repo?.homepage && /^https?:\/\//i.test(repo.homepage.trim()) ? (
+            <Button
+              buttonStyle="plain"
+              action={() => {
+                if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+                  void Safari.openURL(repo.homepage!.trim())
+                }
+              }}
+            >
+              <HStack alignment="center" spacing={5}>
+                <Image systemName="link" font={12} foregroundStyle={COLOR_ACCENT} />
+                <Text font={13} fontWeight="medium" foregroundStyle={COLOR_ACCENT} lineLimit={1}>
+                  {repo.homepage.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "")}
+                </Text>
+              </HStack>
+            </Button>
           ) : null}
 
           {repo?.topics && repo.topics.length > 0 ? (() => {
@@ -1559,6 +1744,53 @@ export function RepoDetailPage({
           </NavigationLink>
         ) : null}
 
+        {moreExpanded && hasToken() ? (
+          <NavigationLink destination={<DiscussionsPage fullName={fullName} />}>
+            <NavItemRow
+              icon="bubble.left.and.bubble.right.fill"
+              title="Discussions"
+              fgColor={COLOR_PURPLE}
+              bgColor={BADGE_BG.purple}
+            />
+          </NavigationLink>
+        ) : null}
+
+        {moreExpanded && canWrite && hasToken() ? (
+          <NavigationLink destination={<RepoTrafficPage fullName={fullName} />}>
+            <NavItemRow
+              icon="chart.bar.fill"
+              title="流量统计（近 14 天）"
+              fgColor={COLOR_ACCENT}
+              bgColor={BADGE_BG.blue}
+            />
+          </NavigationLink>
+        ) : null}
+
+        {moreExpanded && languages.length > 0 ? (
+          <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
+            <HStack alignment="center" spacing={2} frame={{ maxWidth: "infinity", height: 8 }}>
+              {languages.slice(0, 6).map((lang) => (
+                <RoundedRectangle
+                  key={lang.name}
+                  cornerRadius={3}
+                  fill={languageColor(lang.name) as any}
+                  frame={{ width: Math.max(8, Math.round(lang.percent * 2.8)), height: 8 }}
+                />
+              ))}
+              <Spacer minLength={0} />
+            </HStack>
+            <HStack alignment="center" spacing={10}>
+              {languages.slice(0, 4).map((lang) => (
+                <HStack key={`lbl-${lang.name}`} alignment="center" spacing={4} fixedSize>
+                  <Circle fill={languageColor(lang.name) as any} frame={{ width: 7, height: 7 }} />
+                  <Text font={11} foregroundStyle={COLOR_LABEL}>{lang.name}</Text>
+                  <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>{lang.percent}%</Text>
+                </HStack>
+              ))}
+            </HStack>
+          </VStack>
+        ) : null}
+
         {moreExpanded && !hasLicense ? (
           <NavItemRow
             icon="scale.3d"
@@ -1618,6 +1850,33 @@ export function RepoDetailPage({
             trailing={branch || repo?.defaultBranch || ""}
             fgColor={COLOR_ACCENT}
             bgColor={BADGE_BG.blue}
+          />
+        </NavigationLink>
+
+        <NavigationLink
+          destination={
+            <BranchesTagsPage
+              fullName={fullName}
+              defaultBranch={repo?.defaultBranch || branch || "main"}
+              canWrite={canWrite}
+              canAdmin={canAdmin}
+              onDefaultBranchChanged={(nextDef) => {
+                if (repo) {
+                  const updated = { ...repo, defaultBranch: nextDef }
+                  patchView({ repo: updated, branch: nextDef })
+                  persistSnapshot({ repo: updated, branch: nextDef })
+                  onRepoUpdated?.(updated)
+                }
+              }}
+            />
+          }
+        >
+          <NavItemRow
+            icon="arrow.triangle.branch"
+            title="分支与标签"
+            trailing={branches.length > 0 ? `${branches.length} 个分支` : undefined}
+            fgColor={COLOR_PURPLE}
+            bgColor={BADGE_BG.purple}
           />
         </NavigationLink>
 

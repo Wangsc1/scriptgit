@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.31')
+    assert.equal(pkg.version, '2.32')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1182,6 +1182,145 @@ async function main() {
       'https://raw.githubusercontent.com/Wangsc1/scriptgit/main/docs/pic.png',
       'Repo-root /docs/pic.png image path in README rewrites to raw.githubusercontent.com'
     )
+
+    // (9) v2.32 网页版全套进阶功能回归：PR 创建与审查、分支与标签、单文件历史、语言占比、Traffic、热力图/置顶/动态、Issue 进阶管理、Release 编辑删除与 Discussions
+    const v232Calls = []
+    global.fetch = async (url, init) => {
+      const method = (init && init.method) || 'GET'
+      const body = init && init.body ? JSON.parse(init.body) : null
+      v232Calls.push({ method, url, body })
+      if (url.includes('/compare/main...feat')) {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ status: 'ahead', ahead_by: 2, behind_by: 0, total_commits: 2, commits: [{ sha: 'abc1234', commit: { message: 'feat: pr' } }], files: [{ filename: 'a.ts' }] }) }
+      }
+      if (url.endsWith('/pulls') && method === 'POST') {
+        return { ok: true, status: 201, headers: new Map(), text: async () => JSON.stringify({ number: 77, node_id: 'PR_kwDO1', title: body.title, body: body.body || '', state: 'open', draft: !!body.draft, user: { login: 'Wangsc1' }, head: { ref: body.head, sha: 'abc1234' }, base: { ref: body.base } }) }
+      }
+      if (url.includes('/pulls/77/reviews') && method === 'POST') {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ id: 901, state: 'APPROVED', body: body.body || '', user: { login: 'Wangsc1' }, submitted_at: '2026-11-30T00:00:00Z' }) }
+      }
+      if (url.includes('/git/refs') && method === 'POST') {
+        return { ok: true, status: 201, headers: new Map(), text: async () => JSON.stringify({ ref: body.ref }) }
+      }
+      if (url.includes('/git/refs/heads/old-branch') && method === 'DELETE') {
+        return { ok: true, status: 204, headers: new Map(), text: async () => '' }
+      }
+      if (url.includes('/tags?')) {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify([{ name: 'v2.32', commit: { sha: 'deadbeef' } }]) }
+      }
+      if (url.endsWith('/topics') && method === 'PUT') {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ names: body.names }) }
+      }
+      if (url.endsWith('/languages')) {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ TypeScript: 8000, CSS: 2000 }) }
+      }
+      if (url.includes('/traffic/views')) {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ count: 120, uniques: 45, views: [{ timestamp: '2026-11-29T00:00:00Z', count: 30, uniques: 12 }] }) }
+      }
+      if (url.includes('/traffic/clones')) {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ count: 18, uniques: 9, clones: [] }) }
+      }
+      if (url.includes('/traffic/popular/referrers')) {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify([{ referrer: 'github.com', count: 50, uniques: 20 }]) }
+      }
+      if (url.includes('/traffic/popular/paths')) {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify([{ path: '/Wangsc1/scriptgit', title: 'scriptgit', count: 80, uniques: 35 }]) }
+      }
+      if (url.includes('/events/public')) {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify([{ id: 'e1', type: 'PushEvent', repo: { name: 'Wangsc1/scriptgit' }, actor: { login: 'Wangsc1', avatar_url: '' }, payload: { ref: 'refs/heads/main', commits: [{}] }, created_at: '2026-11-30T00:00:00Z' }]) }
+      }
+      if (url.endsWith('/labels') && method === 'POST') {
+        return { ok: true, status: 201, headers: new Map(), text: async () => JSON.stringify({ name: body.name, color: body.color }) }
+      }
+      if (url.includes('/labels/wontfix') && method === 'DELETE') {
+        return { ok: true, status: 204, headers: new Map(), text: async () => '' }
+      }
+      if (url.includes('/issues/77/lock')) {
+        return { ok: true, status: 204, headers: new Map(), text: async () => '' }
+      }
+      if (url.includes('/releases/55') && method === 'PATCH') {
+        return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ id: 55, tag_name: body.tag_name || 'v1.0', name: body.name || 'v1.0', body: body.body || '', draft: !!body.draft, prerelease: !!body.prerelease, assets: [] }) }
+      }
+      if (url.includes('/releases/55') && method === 'DELETE') {
+        return { ok: true, status: 204, headers: new Map(), text: async () => '' }
+      }
+      if (url === 'https://api.github.com/graphql') {
+        const q = String(body?.query || '')
+        if (q.includes('contributionCalendar')) {
+          return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ data: { user: { contributionsCollection: { contributionCalendar: { totalContributions: 512, weeks: [{ contributionDays: [{ date: '2026-11-29', contributionCount: 6, contributionLevel: 'THIRD_QUARTILE' }] }] } }, pinnedItems: { nodes: [{ name: 'scriptgit', nameWithOwner: 'Wangsc1/scriptgit', description: 'demo', isPrivate: false, stargazerCount: 10, forkCount: 2, primaryLanguage: { name: 'TypeScript' } }] } } } }) }
+        }
+        if (q.includes('hasDiscussionsEnabled')) {
+          return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ data: { repository: { hasDiscussionsEnabled: true, discussions: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ id: 'D_1', number: 3, title: 'Welcome', url: 'https://github.com/Wangsc1/scriptgit/discussions/3', closed: false, upvoteCount: 5, createdAt: '2026-11-29T00:00:00Z', updatedAt: '2026-11-30T00:00:00Z', answerChosenAt: null, category: { name: 'General', emoji: '' }, author: { login: 'Wangsc1', avatarUrl: '' }, comments: { totalCount: 1 } }] } } } }) }
+        }
+        if (q.includes('addDiscussionComment')) {
+          return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ data: { addDiscussionComment: { comment: { id: 'DC_1', body: body.variables.body, createdAt: '2026-11-30T00:00:00Z', isAnswer: false, author: { login: 'Wangsc1', avatarUrl: '' } } } } }) }
+        }
+        if (q.includes('markPullRequestReadyForReview')) {
+          return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ data: { markPullRequestReadyForReview: { pullRequest: { id: 'PR_kwDO1', isDraft: false } } } }) }
+        }
+      }
+      return { ok: true, status: 200, headers: new Map(), text: async () => '[]', json: async () => [] }
+    }
+
+    const ghApi = load('api/githubApi.ts')
+    const cmp = await ghApi.compareRepoBranches('Wangsc1/scriptgit', 'main', 'feat')
+    assert.equal(cmp.aheadBy, 2)
+    assert.equal(cmp.filesCount, 1)
+    const createdPr = await ghApi.createPullRequest('Wangsc1/scriptgit', { title: 'feat: new', base: 'main', head: 'feat', draft: true })
+    assert.equal(createdPr.number, 77)
+    assert.equal(createdPr.draft, true)
+    await ghApi.markPullReadyForReview('PR_kwDO1')
+    const rev = await ghApi.submitPullReview('Wangsc1/scriptgit', 77, { event: 'APPROVE', body: 'LGTM' })
+    assert.equal(rev.state, 'APPROVED')
+    await ghApi.createRepoBranch('Wangsc1/scriptgit', 'feat/x', 'abc1234')
+    await ghApi.deleteRepoBranch('Wangsc1/scriptgit', 'old-branch')
+    const tagRes = await ghApi.listRepoTags('Wangsc1/scriptgit')
+    assert.equal(tagRes.tags[0].name, 'v2.32')
+    const topicsSaved = await ghApi.replaceRepoTopics('Wangsc1/scriptgit', ['Swift', 'iOS App'])
+    assert.deepEqual(topicsSaved, ['swift', 'ios-app'])
+    const langs = await ghApi.getRepoLanguages('Wangsc1/scriptgit')
+    assert.equal(langs[0].name, 'TypeScript')
+    assert.equal(langs[0].percent, 80)
+    const traffic = await ghApi.getRepoTrafficSummary('Wangsc1/scriptgit')
+    assert.equal(traffic.viewsTotal, 120)
+    assert.equal(traffic.clonesTotal, 18)
+    assert.equal(traffic.referrers[0].referrer, 'github.com')
+    const showcase = await ghApi.getUserProfileShowcase('Wangsc1')
+    assert.equal(showcase.totalContributions, 512)
+    assert.equal(showcase.pinnedRepos[0].fullName, 'Wangsc1/scriptgit')
+    const evs = await ghApi.listUserEvents('Wangsc1')
+    assert.ok(evs.events[0].summary.includes('推送了 1 个提交'))
+    const createdLbl = await ghApi.createRepoLabel('Wangsc1/scriptgit', { name: 'priority', color: '#ff0000' })
+    assert.equal(createdLbl.name, 'priority')
+    await ghApi.deleteRepoLabel('Wangsc1/scriptgit', 'wontfix')
+    await ghApi.lockIssue('Wangsc1/scriptgit', 77)
+    await ghApi.unlockIssue('Wangsc1/scriptgit', 77)
+    const updatedRel = await ghApi.updateRepoRelease('Wangsc1/scriptgit', 55, { name: 'v1.0.1' })
+    assert.equal(updatedRel.name, 'v1.0.1')
+    await ghApi.deleteRepoRelease('Wangsc1/scriptgit', 55)
+    const discList = await ghApi.listRepoDiscussions('Wangsc1/scriptgit')
+    assert.equal(discList.items[0].title, 'Welcome')
+    const discReply = await ghApi.addDiscussionComment('D_1', 'Thanks!')
+    assert.equal(discReply.body, 'Thanks!')
+
+    // 新页面挂载与贡献热力图 SVG 校验
+    const { BranchesTagsPage } = load('pages/BranchesTagsPage.tsx')
+    const hBt = mount(BranchesTagsPage, { fullName: 'Wangsc1/scriptgit', canWrite: true, canAdmin: true })
+    assert.equal(hBt.tree.props.navigationTitle, '分支与标签')
+    hBt.unmount()
+
+    const { RepoTrafficPage } = load('pages/RepoTrafficPage.tsx')
+    const hTf = mount(RepoTrafficPage, { fullName: 'Wangsc1/scriptgit' })
+    assert.equal(hTf.tree.props.navigationTitle, '流量统计（近 14 天）')
+    hTf.unmount()
+
+    const { DiscussionsPage } = load('pages/DiscussionsPage.tsx')
+    const hDs = mount(DiscussionsPage, { fullName: 'Wangsc1/scriptgit' })
+    assert.equal(hDs.tree.props.navigationTitle, 'Discussions')
+    hDs.unmount()
+
+    const { buildContributionHeatmapSvg } = load('pages/RepoMorePages.tsx')
+    const hm = buildContributionHeatmapSvg(showcase.weeks, ['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39'])
+    assert.ok(hm.svg.includes('<svg') && hm.svg.includes('#30a14e'), 'Contribution heatmap generates valid SVG with GitHub green level')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

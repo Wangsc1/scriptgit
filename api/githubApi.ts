@@ -11,17 +11,34 @@ import type { GitHubUser, GitHubRepo } from "../types/git"
 import type {
   CreateGitHubIssueInput,
   CreateGitHubReleaseInput,
+  CreatePullRequestInput,
+  GitHubActor,
+  GitHubBranchCompare,
   GitHubComment,
   GitHubCodeSearchHit,
+  GitHubContributionDay,
+  GitHubDiscussionComment,
+  GitHubDiscussionDetail,
+  GitHubDiscussionSummary,
   GitHubForkStatus,
   GitHubIssueFilter,
   GitHubIssueItem,
   GitHubIssuePage,
   GitHubLabel,
+  GitHubLanguageStat,
+  GitHubMilestone,
+  GitHubPullCheckItem,
+  GitHubPullReview,
+  GitHubPullReviewEvent,
   GitHubReaction,
   GitHubReactionContent,
   GitHubSubscriptionLevel,
+  GitHubTag,
+  GitHubTrafficSummary,
   GitHubTreeItem,
+  GitHubUserEvent,
+  GitHubUserShowcase,
+  UpdateGitHubReleaseInput,
   CommitCheckState,
   CommitCheckStatusMap,
   ActionRun,
@@ -180,9 +197,22 @@ function mapActor(data: any) {
   }
 }
 
+function mapMilestone(data: any): GitHubMilestone {
+  return {
+    number: Number(data?.number || 0),
+    title: String(data?.title || ""),
+    description: String(data?.description || ""),
+    state: data?.state === "closed" ? "closed" : "open",
+    openIssues: Number(data?.open_issues || 0),
+    closedIssues: Number(data?.closed_issues || 0),
+    dueOn: data?.due_on ? String(data.due_on) : null,
+  }
+}
+
 function mapIssue(data: any): GitHubIssueItem {
   return {
     number: Number(data.number),
+    nodeId: data.node_id ? String(data.node_id) : undefined,
     title: String(data.title || ""),
     body: String(data.body || ""),
     state: data.state === "closed" ? "closed" : "open",
@@ -193,6 +223,11 @@ function mapIssue(data: any): GitHubIssueItem {
           color: String(label?.color || ""),
         })).filter((label: { name: string }) => label.name)
       : [],
+    assignees: Array.isArray(data.assignees)
+      ? data.assignees.map((a: any) => mapActor(a)).filter((a: GitHubActor) => a.login)
+      : [],
+    milestone: data.milestone && typeof data.milestone === "object" ? mapMilestone(data.milestone) : null,
+    locked: !!data.locked,
     comments: Number(data.comments || 0),
     createdAt: String(data.created_at || ""),
     updatedAt: String(data.updated_at || ""),
@@ -201,6 +236,9 @@ function mapIssue(data: any): GitHubIssueItem {
     isPullRequest: !!data.pull_request || (!!data.head && !!data.base),
     draft: !!data.draft,
     merged: !!data.merged_at,
+    headRef: data.head?.ref ? String(data.head.ref) : undefined,
+    headSha: data.head?.sha ? String(data.head.sha) : undefined,
+    baseRef: data.base?.ref ? String(data.base.ref) : undefined,
   }
 }
 
@@ -520,13 +558,18 @@ export async function listIssuesOrPulls(
   kind: "issue" | "pr",
   state: GitHubIssueFilter = "open",
   page = 1,
-  perPage = 30
+  perPage = 30,
+  label?: string
 ): Promise<GitHubIssuePage> {
   const safePage = Math.max(1, Math.floor(page))
   const safePerPage = Math.min(100, Math.max(1, Math.floor(perPage)))
   encodeRepo(fullName)
   const qualifiers = [`repo:${fullName.trim()}`, `is:${kind}`]
   if (state !== "all") qualifiers.push(`state:${state}`)
+  if (label && label.trim()) {
+    const cleanLabel = label.trim().replace(/"/g, '\\"')
+    qualifiers.push(`label:"${cleanLabel}"`)
+  }
   const query = encodeURIComponent(qualifiers.join(" "))
   const data = await ghFetch(
     `/search/issues?q=${query}&sort=updated&order=desc&per_page=${safePerPage}&page=${safePage}`,
@@ -1323,10 +1366,11 @@ export async function forkRepo(fullName: string): Promise<GitHubRepo> {
   return mapRepo(data)
 }
 
-/** 更新仓库元信息（简介 / 可见性 / 默认分支 / 主页 / 归档） */
+/** 更新仓库元信息（重命名 / 简介 / 可见性 / 默认分支 / 主页 / 归档） */
 export async function updateRepoSettings(
   fullName: string,
   patch: {
+    name?: string
     description?: string
     private?: boolean
     default_branch?: string
@@ -2831,4 +2875,729 @@ export async function listRepoStargazers(
     .filter((a: GitHubAccountSummary) => a.login)
   const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
   return { items, hasMore }
+}
+
+// ===== v2.32 网页版进阶 API（PR 创建与审查、分支与标签、语言占比、流量统计、热力图/置顶/动态、Issue 进阶管理、Release 编辑删除、Discussions） =====
+
+/** 对比同仓库两个分支的差异提交数与提交列表 */
+export async function compareRepoBranches(
+  fullName: string,
+  base: string,
+  head: string
+): Promise<GitHubBranchCompare> {
+  const safeBase = base.trim()
+  const safeHead = head.trim()
+  if (!safeBase || !safeHead) throw new Error("对比分支不能为空")
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/compare/${encodeURIComponent(safeBase)}...${encodeURIComponent(safeHead)}`,
+    { requireToken: false }
+  )
+  return {
+    status: String(data?.status || "identical"),
+    aheadBy: Number(data?.ahead_by || 0),
+    behindBy: Number(data?.behind_by || 0),
+    totalCommits: Number(data?.total_commits || 0),
+    commits: Array.isArray(data?.commits) ? data.commits.map(mapCommitSummary) : [],
+    filesCount: Array.isArray(data?.files) ? data.files.length : 0,
+  }
+}
+
+/** 创建新的 Pull Request（支持 Draft 草稿） */
+export async function createPullRequest(
+  fullName: string,
+  input: CreatePullRequestInput
+): Promise<GitHubIssueItem> {
+  const title = input.title.trim()
+  const head = input.head.trim()
+  const base = input.base.trim()
+  if (!title) throw new Error("Pull Request 标题不能为空")
+  if (!head || !base) throw new Error("必须选择源分支与目标分支")
+  if (head === base) throw new Error("源分支与目标分支不能相同")
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/pulls`, {
+    method: "POST",
+    body: {
+      title,
+      body: (input.body || "").trim() || undefined,
+      head,
+      base,
+      draft: !!input.draft,
+    },
+  })
+  return mapIssue(data)
+}
+
+/** 拉取 PR 的代码审查（Reviews）列表 */
+export async function listPullReviews(
+  fullName: string,
+  number: number
+): Promise<GitHubPullReview[]> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/reviews?per_page=100`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return []
+  return data.map((r: any) => ({
+    id: Number(r?.id || 0),
+    author: mapActor(r?.user),
+    state: String(r?.state || "COMMENTED"),
+    body: String(r?.body || ""),
+    submittedAt: String(r?.submitted_at || ""),
+  }))
+}
+
+/** 提交 PR 代码审查（APPROVE / REQUEST_CHANGES / COMMENT） */
+export async function submitPullReview(
+  fullName: string,
+  number: number,
+  input: { event: GitHubPullReviewEvent; body?: string }
+): Promise<GitHubPullReview> {
+  const bodyText = (input.body || "").trim()
+  if ((input.event === "REQUEST_CHANGES" || input.event === "COMMENT") && !bodyText) {
+    throw new Error(input.event === "REQUEST_CHANGES" ? "请求修改需要填写具体说明" : "审查评论不能为空")
+  }
+  const payload: Record<string, string> = { event: input.event }
+  if (bodyText) payload.body = bodyText
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/reviews`,
+    { method: "POST", body: payload }
+  )
+  return {
+    id: Number(data?.id || 0),
+    author: mapActor(data?.user),
+    state: String(data?.state || input.event),
+    body: String(data?.body || bodyText),
+    submittedAt: String(data?.submitted_at || new Date().toISOString()),
+  }
+}
+
+/** 将草稿 PR 标记为正式可审查（GraphQL markPullRequestReadyForReview） */
+export async function markPullReadyForReview(pullNodeId: string): Promise<void> {
+  const id = pullNodeId.trim()
+  if (!id) throw new Error("缺少 PR 节点 ID，无法切换为正式状态")
+  const resp = await githubFetch(GRAPHQL_URL, {
+    method: "POST",
+    body: {
+      query: `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id isDraft } } }`,
+      variables: { id },
+    },
+  })
+  if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
+    throw new Error(String(resp.errors[0]?.message || "切换为正式 PR 失败"))
+  }
+}
+
+/** 查询某提交（如 PR Head Commit）的 CI Checks 列表 */
+export async function listCommitCheckRuns(
+  fullName: string,
+  ref: string
+): Promise<GitHubPullCheckItem[]> {
+  const cleanRef = ref.trim()
+  if (!cleanRef) return []
+  try {
+    const data = await ghFetch(
+      `/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(cleanRef)}/check-runs?per_page=50`,
+      { requireToken: false }
+    )
+    const runs = Array.isArray(data?.check_runs) ? data.check_runs : []
+    return runs.map((c: any) => ({
+      id: Number(c?.id || 0),
+      name: String(c?.name || "Check"),
+      status: String(c?.status || "queued"),
+      conclusion: c?.conclusion ? String(c.conclusion) : null,
+      htmlUrl: String(c?.html_url || c?.details_url || ""),
+    }))
+  } catch {
+    return []
+  }
+}
+
+/** 基于已有 SHA 在远端仓库新建分支 */
+export async function createRepoBranch(
+  fullName: string,
+  branchName: string,
+  fromSha: string
+): Promise<void> {
+  const cleanName = branchName.trim().replace(/^refs\/heads\//, "")
+  if (!cleanName || /\s|\.\.|~|\^|:|\?|\*|\[|\\/.test(cleanName)) {
+    throw new Error("分支名称格式无效")
+  }
+  if (!fromSha.trim()) throw new Error("缺少源提交 SHA")
+  await ghFetch(`/repos/${encodeRepo(fullName)}/git/refs`, {
+    method: "POST",
+    body: {
+      ref: `refs/heads/${cleanName}`,
+      sha: fromSha.trim(),
+    },
+  })
+}
+
+/** 删除远端仓库的指定分支 */
+export async function deleteRepoBranch(fullName: string, branchName: string): Promise<void> {
+  const cleanName = branchName.trim().replace(/^refs\/heads\//, "")
+  if (!cleanName) throw new Error("分支名称不能为空")
+  const encodedBranch = cleanName.split("/").map(encodeURIComponent).join("/")
+  await ghFetch(`/repos/${encodeRepo(fullName)}/git/refs/heads/${encodedBranch}`, {
+    method: "DELETE",
+  })
+}
+
+/** 分页获取仓库 Tags 列表 */
+export async function listRepoTags(
+  fullName: string,
+  page = 1,
+  perPage = 50
+): Promise<{ tags: GitHubTag[]; hasMore: boolean }> {
+  const safePage = Math.max(1, Math.floor(page))
+  const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
+  const { data, link } = await ghFetchWithLink(
+    `/repos/${encodeRepo(fullName)}/tags?per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { tags: [], hasMore: false }
+  const tags: GitHubTag[] = data
+    .map((item: any) => ({
+      name: String(item?.name || ""),
+      sha: String(item?.commit?.sha || ""),
+      zipballUrl: item?.zipball_url ? String(item.zipball_url) : undefined,
+    }))
+    .filter((t: GitHubTag) => t.name)
+  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  return { tags, hasMore }
+}
+
+/** 替换仓库 Topics 主题标签列表 */
+export async function replaceRepoTopics(fullName: string, topics: string[]): Promise<string[]> {
+  const normalized = Array.from(
+    new Set(
+      topics
+        .map((t) => t.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""))
+        .filter(Boolean)
+    )
+  ).slice(0, 20)
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/topics`, {
+    method: "PUT",
+    body: { names: normalized },
+  })
+  return Array.isArray(data?.names) ? data.names.map(String) : normalized
+}
+
+/** 获取仓库编程语言字节占比列表（按占比降序） */
+export async function getRepoLanguages(fullName: string): Promise<GitHubLanguageStat[]> {
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/languages`, {
+    requireToken: false,
+  })
+  if (!data || typeof data !== "object") return []
+  const entries = Object.entries(data)
+    .map(([name, bytes]) => ({ name, bytes: Number(bytes || 0) }))
+    .filter((item) => item.bytes > 0)
+    .sort((a, b) => b.bytes - a.bytes)
+  const total = entries.reduce((sum, item) => sum + item.bytes, 0)
+  if (total <= 0) return []
+  return entries.map((item) => ({
+    name: item.name,
+    bytes: item.bytes,
+    percent: Math.round((item.bytes / total) * 1000) / 10,
+  }))
+}
+
+/** 获取仓库近 14 天流量统计（Insights · Traffic：访问量、克隆量、来源与热门页面；需要 push 权限） */
+export async function getRepoTrafficSummary(fullName: string): Promise<GitHubTrafficSummary> {
+  const encoded = encodeRepo(fullName)
+  const [viewsRes, clonesRes, refRes, pathsRes] = await Promise.allSettled([
+    ghFetch(`/repos/${encoded}/traffic/views`),
+    ghFetch(`/repos/${encoded}/traffic/clones`),
+    ghFetch(`/repos/${encoded}/traffic/popular/referrers`),
+    ghFetch(`/repos/${encoded}/traffic/popular/paths`),
+  ])
+  if (viewsRes.status === "rejected" && clonesRes.status === "rejected") {
+    throw viewsRes.reason || clonesRes.reason
+  }
+  const viewsData = viewsRes.status === "fulfilled" ? viewsRes.value : null
+  const clonesData = clonesRes.status === "fulfilled" ? clonesRes.value : null
+  const refData = refRes.status === "fulfilled" && Array.isArray(refRes.value) ? refRes.value : []
+  const pathData = pathsRes.status === "fulfilled" && Array.isArray(pathsRes.value) ? pathsRes.value : []
+  return {
+    viewsTotal: Number(viewsData?.count || 0),
+    viewsUniques: Number(viewsData?.uniques || 0),
+    viewsDaily: Array.isArray(viewsData?.views)
+      ? viewsData.views.map((d: any) => ({
+          timestamp: String(d?.timestamp || ""),
+          count: Number(d?.count || 0),
+          uniques: Number(d?.uniques || 0),
+        }))
+      : [],
+    clonesTotal: Number(clonesData?.count || 0),
+    clonesUniques: Number(clonesData?.uniques || 0),
+    clonesDaily: Array.isArray(clonesData?.clones)
+      ? clonesData.clones.map((d: any) => ({
+          timestamp: String(d?.timestamp || ""),
+          count: Number(d?.count || 0),
+          uniques: Number(d?.uniques || 0),
+        }))
+      : [],
+    referrers: refData.map((r: any) => ({
+      referrer: String(r?.referrer || ""),
+      count: Number(r?.count || 0),
+      uniques: Number(r?.uniques || 0),
+    })),
+    paths: pathData.map((p: any) => ({
+      path: String(p?.path || ""),
+      title: String(p?.title || p?.path || ""),
+      count: Number(p?.count || 0),
+      uniques: Number(p?.uniques || 0),
+    })),
+  }
+}
+
+function mapContributionLevel(raw: unknown, count: number): 0 | 1 | 2 | 3 | 4 {
+  switch (String(raw || "")) {
+    case "FIRST_QUARTILE": return 1
+    case "SECOND_QUARTILE": return 2
+    case "THIRD_QUARTILE": return 3
+    case "FOURTH_QUARTILE": return 4
+    case "NONE": return 0
+    default:
+      if (count <= 0) return 0
+      if (count <= 2) return 1
+      if (count <= 5) return 2
+      if (count <= 9) return 3
+      return 4
+  }
+}
+
+/** 通过 GraphQL 拉取用户主页的贡献绿格子热力图（近 20 周）与网页版置顶（Pinned）仓库 */
+export async function getUserProfileShowcase(
+  login: string
+): Promise<GitHubUserShowcase | null> {
+  const clean = login.trim()
+  if (!clean || !getToken()) return null
+  try {
+    const resp = await githubFetch(GRAPHQL_URL, {
+      method: "POST",
+      body: {
+        query: `query($login: String!) {
+          user(login: $login) {
+            contributionsCollection {
+              contributionCalendar {
+                totalContributions
+                weeks {
+                  contributionDays {
+                    date
+                    contributionCount
+                    contributionLevel
+                  }
+                }
+              }
+            }
+            pinnedItems(first: 6, types: REPOSITORY) {
+              nodes {
+                ... on Repository {
+                  name
+                  nameWithOwner
+                  description
+                  isPrivate
+                  stargazerCount
+                  forkCount
+                  primaryLanguage { name }
+                }
+              }
+            }
+          }
+        }`,
+        variables: { login: clean },
+      },
+    })
+    const user = resp?.data?.user
+    if (!user) return null
+    const cal = user.contributionsCollection?.contributionCalendar
+    const rawWeeks = Array.isArray(cal?.weeks) ? cal.weeks : []
+    const recentWeeks: GitHubContributionDay[][] = rawWeeks.slice(-20).map((w: any) =>
+      (Array.isArray(w?.contributionDays) ? w.contributionDays : []).map((d: any) => {
+        const count = Number(d?.contributionCount || 0)
+        return {
+          date: String(d?.date || ""),
+          count,
+          level: mapContributionLevel(d?.contributionLevel, count),
+        }
+      })
+    )
+    const rawPinned = Array.isArray(user.pinnedItems?.nodes) ? user.pinnedItems.nodes : []
+    const pinnedRepos = rawPinned
+      .filter((n: any) => n && n.nameWithOwner)
+      .map((n: any) => ({
+        fullName: String(n.nameWithOwner),
+        name: String(n.name || ""),
+        description: n.description ? String(n.description) : null,
+        language: n.primaryLanguage?.name ? String(n.primaryLanguage.name) : null,
+        stargazersCount: Number(n.stargazerCount || 0),
+        forksCount: Number(n.forkCount || 0),
+        private: !!n.isPrivate,
+      }))
+    return {
+      totalContributions: Number(cal?.totalContributions || 0),
+      weeks: recentWeeks,
+      pinnedRepos,
+    }
+  } catch {
+    return null
+  }
+}
+
+function summarizeGitHubEvent(ev: any): string {
+  const type = String(ev?.type || "")
+  const p = ev?.payload || {}
+  switch (type) {
+    case "PushEvent": {
+      const ref = String(p.ref || "").replace(/^refs\/heads\//, "")
+      const n = Array.isArray(p.commits) ? p.commits.length : Number(p.size || 0)
+      return n > 0 ? `推送了 ${n} 个提交到 ${ref || "默认分支"}` : `推送代码到 ${ref || "分支"}`
+    }
+    case "WatchEvent": return "给仓库点了星标"
+    case "ForkEvent": return `Fork 了仓库${p.forkee?.full_name ? ` → ${p.forkee.full_name}` : ""}`
+    case "CreateEvent": return `创建了 ${p.ref_type || "分支"}${p.ref ? ` ${p.ref}` : ""}`
+    case "DeleteEvent": return `删除了 ${p.ref_type || "分支"}${p.ref ? ` ${p.ref}` : ""}`
+    case "IssuesEvent": return `${p.action === "closed" ? "关闭了" : "打开了"} Issue #${p.issue?.number || ""}`
+    case "IssueCommentEvent": return `评论了 #${p.issue?.number || ""}`
+    case "PullRequestEvent": return `${p.action === "closed" && p.pull_request?.merged ? "合并了" : p.action === "closed" ? "关闭了" : "发起了"} PR #${p.pull_request?.number || p.number || ""}`
+    case "PullRequestReviewEvent": return `审查了 PR #${p.pull_request?.number || ""}`
+    case "ReleaseEvent": return `发布了版本 ${p.release?.tag_name || ""}`
+    case "PublicEvent": return "将仓库设为公开"
+    default: return type.replace(/Event$/, "") || "活动"
+  }
+}
+
+/** 分页获取用户最近公开动态（Events / Activity） */
+export async function listUserEvents(
+  login: string,
+  page = 1,
+  perPage = 30
+): Promise<{ events: GitHubUserEvent[]; hasMore: boolean }> {
+  const clean = login.trim()
+  if (!clean) return { events: [], hasMore: false }
+  const safePage = Math.max(1, Math.floor(page))
+  const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
+  const data = await ghFetch(
+    `/users/${encodeURIComponent(clean)}/events/public?per_page=${safePerPage}&page=${safePage}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { events: [], hasMore: false }
+  const events: GitHubUserEvent[] = data.map((ev: any) => ({
+    id: String(ev?.id || Math.random()),
+    type: String(ev?.type || ""),
+    repoFullName: String(ev?.repo?.name || ""),
+    actorLogin: String(ev?.actor?.login || clean),
+    actorAvatarUrl: String(ev?.actor?.avatar_url || ""),
+    summary: summarizeGitHubEvent(ev),
+    createdAt: String(ev?.created_at || ""),
+  }))
+  return { events, hasMore: data.length >= safePerPage && safePage < 10 }
+}
+
+/** 列出仓库可指派的协作者（Assignees） */
+export async function listRepoAssignees(fullName: string): Promise<GitHubActor[]> {
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/assignees?per_page=100`, {
+    requireToken: false,
+  })
+  if (!Array.isArray(data)) return []
+  return data.map((u: any) => mapActor(u)).filter((a: GitHubActor) => a.login)
+}
+
+/** 更新 Issue / PR 的指派人列表 */
+export async function updateIssueAssignees(
+  fullName: string,
+  number: number,
+  assignees: string[]
+): Promise<GitHubIssueItem> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}`,
+    { method: "PATCH", body: { assignees } }
+  )
+  return mapIssue(data)
+}
+
+/** 列出仓库里程碑（Milestones） */
+export async function listRepoMilestones(
+  fullName: string,
+  state: "open" | "closed" | "all" = "open"
+): Promise<GitHubMilestone[]> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/milestones?state=${state}&per_page=100`,
+    { requireToken: false }
+  )
+  return Array.isArray(data) ? data.map(mapMilestone) : []
+}
+
+/** 设置或清空 Issue / PR 的里程碑 */
+export async function updateIssueMilestone(
+  fullName: string,
+  number: number,
+  milestoneNumber: number | null
+): Promise<GitHubIssueItem> {
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}`,
+    { method: "PATCH", body: { milestone: milestoneNumber } }
+  )
+  return mapIssue(data)
+}
+
+/** 锁定 Issue / PR 讨论 */
+export async function lockIssue(
+  fullName: string,
+  number: number,
+  reason?: "off-topic" | "too heated" | "resolved" | "spam"
+): Promise<void> {
+  await ghFetch(`/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}/lock`, {
+    method: "PUT",
+    body: reason ? { lock_reason: reason } : undefined,
+  })
+}
+
+/** 解锁 Issue / PR 讨论 */
+export async function unlockIssue(fullName: string, number: number): Promise<void> {
+  await ghFetch(`/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}/lock`, {
+    method: "DELETE",
+  })
+}
+
+/** 新建仓库标签 */
+export async function createRepoLabel(
+  fullName: string,
+  input: { name: string; color: string; description?: string }
+): Promise<GitHubLabel> {
+  const name = input.name.trim()
+  const color = input.color.trim().replace(/^#/, "") || "0969da"
+  if (!name) throw new Error("标签名称不能为空")
+  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/labels`, {
+    method: "POST",
+    body: {
+      name,
+      color,
+      description: (input.description || "").trim() || undefined,
+    },
+  })
+  return { name: String(data?.name || name), color: String(data?.color || color) }
+}
+
+/** 删除仓库标签 */
+export async function deleteRepoLabel(fullName: string, labelName: string): Promise<void> {
+  const clean = labelName.trim()
+  if (!clean) throw new Error("标签名称不能为空")
+  await ghFetch(`/repos/${encodeRepo(fullName)}/labels/${encodeURIComponent(clean)}`, {
+    method: "DELETE",
+  })
+}
+
+/** 编辑已发布的 GitHub Release */
+export async function updateRepoRelease(
+  fullName: string,
+  releaseId: number,
+  input: UpdateGitHubReleaseInput
+): Promise<GitHubRelease> {
+  const body: Record<string, unknown> = {}
+  if (input.tagName !== undefined && input.tagName.trim()) body.tag_name = input.tagName.trim()
+  if (input.name !== undefined) body.name = input.name.trim()
+  if (input.body !== undefined) body.body = input.body
+  if (input.draft !== undefined) body.draft = !!input.draft
+  if (input.prerelease !== undefined) body.prerelease = !!input.prerelease
+  const data = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/releases/${Math.floor(releaseId)}`,
+    { method: "PATCH", body }
+  )
+  return mapRelease(data)
+}
+
+/** 删除已发布的 GitHub Release */
+export async function deleteRepoRelease(fullName: string, releaseId: number): Promise<void> {
+  await ghFetch(`/repos/${encodeRepo(fullName)}/releases/${Math.floor(releaseId)}`, {
+    method: "DELETE",
+  })
+}
+
+/** 通过 GraphQL 拉取仓库 Discussions 列表（需要 Token） */
+export async function listRepoDiscussions(
+  fullName: string,
+  after?: string | null,
+  first = 25
+): Promise<{ items: GitHubDiscussionSummary[]; hasNextPage: boolean; endCursor: string | null }> {
+  if (!getToken()) throw new Error("浏览 Discussions 需要先配置 GitHub Token")
+  const [owner, name] = encodeRepo(fullName).split("/").map(decodeURIComponent)
+  const resp = await githubFetch(GRAPHQL_URL, {
+    method: "POST",
+    body: {
+      query: `query($owner: String!, $name: String!, $first: Int!, $after: String) {
+        repository(owner: $owner, name: $name) {
+          hasDiscussionsEnabled
+          discussions(first: $first, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              id
+              number
+              title
+              url
+              closed
+              upvoteCount
+              createdAt
+              updatedAt
+              answerChosenAt
+              category { name emoji }
+              author { login avatarUrl }
+              comments { totalCount }
+            }
+          }
+        }
+      }`,
+      variables: { owner, name, first, after: after || null },
+    },
+  })
+  if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
+    throw new Error(String(resp.errors[0]?.message || "获取 Discussions 失败"))
+  }
+  const repoNode = resp?.data?.repository
+  if (!repoNode?.hasDiscussionsEnabled) {
+    return { items: [], hasNextPage: false, endCursor: null }
+  }
+  const conn = repoNode.discussions
+  const nodes = Array.isArray(conn?.nodes) ? conn.nodes : []
+  const items: GitHubDiscussionSummary[] = nodes.filter(Boolean).map((d: any) => ({
+    id: String(d.id || ""),
+    number: Number(d.number || 0),
+    title: String(d.title || ""),
+    categoryName: String(d.category?.name || "讨论"),
+    categoryEmoji: String(d.category?.emoji || ""),
+    author: {
+      login: String(d.author?.login || "ghost"),
+      avatarUrl: String(d.author?.avatarUrl || ""),
+    },
+    commentsCount: Number(d.comments?.totalCount || 0),
+    upvoteCount: Number(d.upvoteCount || 0),
+    answered: Boolean(d.answerChosenAt),
+    closed: Boolean(d.closed),
+    createdAt: String(d.createdAt || ""),
+    updatedAt: String(d.updatedAt || ""),
+    url: String(d.url || ""),
+  }))
+  return {
+    items,
+    hasNextPage: Boolean(conn?.pageInfo?.hasNextPage),
+    endCursor: conn?.pageInfo?.endCursor ? String(conn.pageInfo.endCursor) : null,
+  }
+}
+
+/** 读取单条 Discussion 的完整正文与评论（GraphQL） */
+export async function getRepoDiscussion(
+  fullName: string,
+  number: number
+): Promise<GitHubDiscussionDetail> {
+  if (!getToken()) throw new Error("查看 Discussion 详情需要配置 GitHub Token")
+  const [owner, name] = encodeRepo(fullName).split("/").map(decodeURIComponent)
+  const resp = await githubFetch(GRAPHQL_URL, {
+    method: "POST",
+    body: {
+      query: `query($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          discussion(number: $number) {
+            id
+            number
+            title
+            body
+            url
+            closed
+            upvoteCount
+            createdAt
+            updatedAt
+            answerChosenAt
+            category { name emoji }
+            author { login avatarUrl }
+            comments(first: 100) {
+              totalCount
+              nodes {
+                id
+                body
+                createdAt
+                isAnswer
+                author { login avatarUrl }
+              }
+            }
+          }
+        }
+      }`,
+      variables: { owner, name, number: Math.floor(number) },
+    },
+  })
+  if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
+    throw new Error(String(resp.errors[0]?.message || "获取 Discussion 详情失败"))
+  }
+  const d = resp?.data?.repository?.discussion
+  if (!d) throw new Error("未找到该 Discussion")
+  const commentNodes = Array.isArray(d.comments?.nodes) ? d.comments.nodes : []
+  const comments: GitHubDiscussionComment[] = commentNodes.filter(Boolean).map((c: any) => ({
+    id: String(c.id || ""),
+    body: String(c.body || ""),
+    author: {
+      login: String(c.author?.login || "ghost"),
+      avatarUrl: String(c.author?.avatarUrl || ""),
+    },
+    createdAt: String(c.createdAt || ""),
+    isAnswer: Boolean(c.isAnswer),
+  }))
+  return {
+    id: String(d.id || ""),
+    number: Number(d.number || number),
+    title: String(d.title || ""),
+    body: String(d.body || ""),
+    categoryName: String(d.category?.name || "讨论"),
+    categoryEmoji: String(d.category?.emoji || ""),
+    author: {
+      login: String(d.author?.login || "ghost"),
+      avatarUrl: String(d.author?.avatarUrl || ""),
+    },
+    commentsCount: Number(d.comments?.totalCount || comments.length),
+    upvoteCount: Number(d.upvoteCount || 0),
+    answered: Boolean(d.answerChosenAt),
+    closed: Boolean(d.closed),
+    createdAt: String(d.createdAt || ""),
+    updatedAt: String(d.updatedAt || ""),
+    url: String(d.url || ""),
+    comments,
+  }
+}
+
+/** 回复 GitHub Discussion（GraphQL addDiscussionComment） */
+export async function addDiscussionComment(
+  discussionId: string,
+  body: string
+): Promise<GitHubDiscussionComment> {
+  const cleanBody = body.trim()
+  if (!cleanBody) throw new Error("回复内容不能为空")
+  const resp = await githubFetch(GRAPHQL_URL, {
+    method: "POST",
+    body: {
+      query: `mutation($discussionId: ID!, $body: String!) {
+        addDiscussionComment(input: { discussionId: $discussionId, body: $body }) {
+          comment {
+            id
+            body
+            createdAt
+            isAnswer
+            author { login avatarUrl }
+          }
+        }
+      }`,
+      variables: { discussionId, body: cleanBody },
+    },
+  })
+  if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
+    throw new Error(String(resp.errors[0]?.message || "发表回复失败"))
+  }
+  const c = resp?.data?.addDiscussionComment?.comment
+  return {
+    id: String(c?.id || Date.now()),
+    body: String(c?.body || cleanBody),
+    author: {
+      login: String(c?.author?.login || ""),
+      avatarUrl: String(c?.author?.avatarUrl || ""),
+    },
+    createdAt: String(c?.createdAt || new Date().toISOString()),
+    isAnswer: Boolean(c?.isAnswer),
+  }
 }

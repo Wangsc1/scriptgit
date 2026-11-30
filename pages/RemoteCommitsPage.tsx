@@ -60,9 +60,11 @@ function checkIcon(state: CommitCheckState): { icon: string; color: any } {
 export function RemoteCommitsPage({
   fullName,
   branch: initialBranch = "",
+  filePath,
 }: {
   fullName: string
   branch?: string
+  filePath?: string
 }) {
   const [branches, setBranches] = useState<string[]>([])
   const [branch, setBranch] = useState(initialBranch)
@@ -119,6 +121,7 @@ export function RemoteCommitsPage({
     try {
       const res = await listRepoCommits(fullName, {
         sha: targetBranch || undefined,
+        path: filePath || undefined,
         page: nextPage,
         perPage: 25,
       })
@@ -162,13 +165,24 @@ export function RemoteCommitsPage({
     )
   }, [commits, query])
 
+  const pageTitle = filePath
+    ? `${filePath.split("/").pop() || filePath} · 历史`
+    : "提交历史"
+
   return (
     <List
-      navigationTitle="提交历史"
+      navigationTitle={pageTitle}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
       refreshable={() => fetchPage(branch, 1, true)}
     >
+      {filePath ? (
+        <Section>
+          <Text font={12} fontDesign="monospaced" foregroundStyle={COLOR_SECONDARY_LABEL}>
+            {filePath}
+          </Text>
+        </Section>
+      ) : null}
       {branches.length > 0 ? (
         <Section>
           <Picker

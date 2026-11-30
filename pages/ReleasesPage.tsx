@@ -8,6 +8,7 @@ import {
   HStack,
   Image,
   List,
+  Menu,
   ProgressView,
   Section,
   Spacer,
@@ -21,9 +22,11 @@ import {
 } from "scripting"
 import {
   createRepoRelease,
+  deleteRepoRelease,
   generateReleaseNotes,
   getRepo,
   listRepoReleases,
+  updateRepoRelease,
 } from "../api/githubApi"
 import type { GitHubRelease } from "../types/github"
 import { getVerifiedUser, hasToken } from "../services/authStore"
@@ -92,8 +95,9 @@ export function ReleasesPage({
   )
   const allowWrite = canWrite !== undefined ? canWrite : resolvedCanWrite
 
-  // 发布新 Release 表单
+  // 发布 / 编辑 Release 表单
   const [showCreate, setShowCreate] = useState(false)
+  const [editingReleaseId, setEditingReleaseId] = useState<number | null>(null)
   const [tagName, setTagName] = useState("")
   const [targetBranch, setTargetBranch] = useState(resolvedDefaultBranch)
   const [relName, setRelName] = useState("")
@@ -158,11 +162,67 @@ export function ReleasesPage({
     }
   }
 
-  async function handleCreateRelease() {
+  function openCreateSheet() {
+    setEditingReleaseId(null)
+    setTagName("")
+    setTargetBranch(defaultBranch || resolvedDefaultBranch || "main")
+    setRelName("")
+    setRelBody("")
+    setIsPrerelease(false)
+    setIsDraft(false)
+    setCreateError(null)
+    setShowCreate(true)
+  }
+
+  function openEditSheet(rel: GitHubRelease) {
+    setEditingReleaseId(rel.id)
+    setTagName(rel.tagName)
+    setTargetBranch(defaultBranch || resolvedDefaultBranch || "main")
+    setRelName(rel.name || "")
+    setRelBody(rel.body || "")
+    setIsPrerelease(rel.prerelease)
+    setIsDraft(rel.draft)
+    setCreateError(null)
+    setShowCreate(true)
+  }
+
+  async function handleDeleteRelease(rel: GitHubRelease) {
+    const ok = await Dialog.confirm({
+      title: `删除 Release「${rel.tagName}」？`,
+      message: "将删除该发布记录及其说明（对应 Git Tag 本身会保留）。",
+      confirmLabel: "删除 Release",
+    })
+    if (ok !== true) return
+    try {
+      await deleteRepoRelease(fullName, rel.id)
+      if (!aliveRef.current) return
+      setReleases((prev) => prev.filter((item) => item.id !== rel.id))
+      showToast(`已删除 ${rel.tagName}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("删除失败：" + String(e?.message || e), "error")
+    }
+  }
+
+  async function handleSaveRelease() {
     if (!tagName.trim() || creating) return
     setCreating(true)
     setCreateError(null)
     try {
+      if (editingReleaseId !== null) {
+        const updated = await updateRepoRelease(fullName, editingReleaseId, {
+          tagName: tagName.trim(),
+          name: relName.trim() || tagName.trim(),
+          body: relBody,
+          draft: isDraft,
+          prerelease: isPrerelease,
+        })
+        if (!aliveRef.current) return
+        setShowCreate(false)
+        setEditingReleaseId(null)
+        showToast(`已更新 ${updated.tagName}`, "success")
+        await load()
+        return
+      }
       const created = await createRepoRelease(fullName, {
         tagName: tagName.trim(),
         targetCommitish: targetBranch.trim() || undefined,
@@ -181,7 +241,7 @@ export function ReleasesPage({
       showToast(`已发布 ${created.tagName}`, "success")
       await load()
     } catch (e: any) {
-      if (aliveRef.current) setCreateError("发布失败：" + String(e?.message || e))
+      if (aliveRef.current) setCreateError((editingReleaseId !== null ? "更新失败：" : "发布失败：") + String(e?.message || e))
     } finally {
       if (aliveRef.current) setCreating(false)
     }
@@ -203,11 +263,7 @@ export function ReleasesPage({
           <Button
             title="发布 Release"
             systemImage="plus"
-            action={() => {
-              setTargetBranch(defaultBranch || resolvedDefaultBranch || "main")
-              setCreateError(null)
-              setShowCreate(true)
-            }}
+            action={openCreateSheet}
           />
         ) : undefined,
       }}
@@ -216,21 +272,24 @@ export function ReleasesPage({
         onChanged: (presented: boolean) => {
           if (!presented && !creating) {
             setShowCreate(false)
+            setEditingReleaseId(null)
             setCreateError(null)
           }
         },
         content: (
           <FormSheet
-            navigationTitle="发布新 Release"
-            confirmTitle={creating ? "发布中…" : isDraft ? "保存草稿" : "发布"}
+            navigationTitle={editingReleaseId !== null ? "编辑 Release" : "发布新 Release"}
+            confirmTitle={creating ? "保存中…" : editingReleaseId !== null ? "保存" : isDraft ? "保存草稿" : "发布"}
             confirmDisabled={creating || !tagName.trim()}
             error={createError}
-            onCancel={() => { setShowCreate(false); setCreateError(null) }}
-            onConfirm={() => void handleCreateRelease()}
+            onCancel={() => { setShowCreate(false); setEditingReleaseId(null); setCreateError(null) }}
+            onConfirm={() => void handleSaveRelease()}
           >
             <Section header={<Text>版本与目标</Text>}>
               <FormRow label="Tag 版本" value={tagName} onChanged={setTagName} prompt="例如 v1.0.0" />
-              <FormRow label="目标分支" value={targetBranch} onChanged={setTargetBranch} prompt="例如 main" />
+              {editingReleaseId === null ? (
+                <FormRow label="目标分支" value={targetBranch} onChanged={setTargetBranch} prompt="例如 main" />
+              ) : null}
               <FormRow label="标题" value={relName} onChanged={setRelName} prompt="留空默认使用 Tag" />
             </Section>
             <Section header={<Text>更新说明</Text>}>
@@ -309,9 +368,27 @@ export function ReleasesPage({
             }
           >
             <VStack alignment="leading" spacing={6} padding={{ vertical: 2 }}>
-              <Text font={16} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
-                {rel.name || rel.tagName}
-              </Text>
+              <HStack alignment="center" spacing={6}>
+                <Text font={16} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                  {rel.name || rel.tagName}
+                </Text>
+                <Spacer />
+                {allowWrite && hasToken() ? (
+                  <Menu label={<Image systemName="ellipsis" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 4, vertical: 4 }} />}>
+                    <Button
+                      title="编辑 Release"
+                      systemImage="pencil"
+                      action={() => openEditSheet(rel)}
+                    />
+                    <Button
+                      title="删除 Release"
+                      systemImage="trash"
+                      role="destructive"
+                      action={() => void handleDeleteRelease(rel)}
+                    />
+                  </Menu>
+                ) : null}
+              </HStack>
               <HStack alignment="center" spacing={5}>
                 <AvatarView url={rel.author.avatarUrl} size={16} />
                 <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>

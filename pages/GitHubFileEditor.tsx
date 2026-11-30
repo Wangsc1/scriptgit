@@ -9,6 +9,8 @@
 import {
   Button,
   DragGesture,
+  HStack,
+  Image,
   ProgressView,
   ScrollView,
   Text,
@@ -27,6 +29,7 @@ import { FileChangeSwitcher } from "../components/FileChangeSwitcher"
 import { LocalCodeEditor } from "../components/LocalCodeEditor"
 import { createLocalCodeEditorController } from "../services/localCodeEditor"
 import { BusyOverlay } from "../components/BusyOverlay"
+import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { countDiffLines, diffTextsToFileDiff, type FileDiff } from "../utils/patchDiff"
 import { COLOR_SECONDARY_LABEL } from "../constants/colors"
 
@@ -71,6 +74,7 @@ export function GitHubFileEditor({
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState("")
   const [showCommitAlert, setShowCommitAlert] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const [commitMessage, setCommitMessage] = useState(
     isNew ? `feat: add ${file.path.split("/").pop() || file.path}` : `update ${file.path.split("/").pop() || file.path}`
   )
@@ -236,15 +240,35 @@ export function GitHubFileEditor({
       navigationTitle={file.path.split("/").pop() || "远端文件"}
       navigationBarTitleDisplayMode="inline"
       overlay={busy ? { alignment: "center", content: <BusyOverlay title="正在提交到 GitHub…" /> } : undefined}
+      navigationDestination={{
+        isPresented: showHistory,
+        onChanged: (presented: boolean) => { if (!presented) setShowHistory(false) },
+        content: (
+          <RemoteCommitsPage
+            fullName={fullName}
+            branch={branch}
+            filePath={file.path}
+          />
+        ),
+      }}
       toolbar={{
         topBarLeading: <Button title="返回" action={() => void handleClose()} disabled={busy} />,
-        topBarTrailing: !effectiveReadOnly && controller ? (
-          <Button
-            title="提交"
-            action={() => setShowCommitAlert(true)}
-            disabled={busy}
-          />
-        ) : undefined,
+        topBarTrailing: (
+          <HStack alignment="center" spacing={12}>
+            {!isNew ? (
+              <Button action={() => setShowHistory(true)} disabled={busy}>
+                <Image systemName="clock.arrow.circlepath" font={15} />
+              </Button>
+            ) : null}
+            {!effectiveReadOnly && controller ? (
+              <Button
+                title="提交"
+                action={() => setShowCommitAlert(true)}
+                disabled={busy}
+              />
+            ) : null}
+          </HStack>
+        ),
       }}
       alert={{
         title: isNew && !createdSha ? "新建并提交到 GitHub" : "提交更改到 GitHub",
