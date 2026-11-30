@@ -38,7 +38,6 @@ import {
   getRepo,
   getRepoContributorsCount,
   getRepoHomeSummary,
-  getRepoReadme,
   getRepoSubscription,
   isRepoStarred,
   listRepoBranchDetails,
@@ -242,6 +241,7 @@ export function RepoDetailPage({
     readme: { path: string; content: string } | null
     readmeLoaded: boolean
     readmeLoading: boolean
+    readmeError: string | null
     starred: boolean
     subscription: GitHubSubscriptionLevel
     forkStatus: GitHubForkStatus | null
@@ -256,6 +256,7 @@ export function RepoDetailPage({
     readme: cachedSnap?.readme ?? null,
     readmeLoaded: cachedSnap?.readmeLoaded ?? false,
     readmeLoading: !(cachedSnap?.readmeLoaded),
+    readmeError: null,
     starred: initialStarred !== undefined ? Boolean(initialStarred) : Boolean(cachedSnap?.starred),
     subscription: cachedSnap?.subscription ?? "participating",
     forkStatus: cachedSnap?.forkStatus ?? null,
@@ -273,6 +274,7 @@ export function RepoDetailPage({
     readme,
     readmeLoaded,
     readmeLoading,
+    readmeError,
     starred,
     subscription,
     forkStatus,
@@ -321,7 +323,7 @@ export function RepoDetailPage({
     aliveRef.current = true
     const snap = getRepoSnapshot(fullName)
     const missingForkParent = Boolean(snap?.repo?.fork && !snap.repo.parent?.fullName)
-    const freshSnap = snap && Date.now() - snap.updatedAt < 15_000 && !missingForkParent
+    const freshSnap = Boolean(snap && snap.readmeLoaded && Date.now() - snap.updatedAt < 15_000 && !missingForkParent)
     if (!freshSnap) {
       void loadAll(branchRef.current, Boolean(snap))
     }
@@ -339,17 +341,18 @@ export function RepoDetailPage({
     if (!silent) {
       patchView({
         loading: !repo,
-        readmeLoading: !readmeLoadedRef.current,
+        readmeLoading: !readmeLoadedRef.current || forceReadme,
+        readmeError: null,
         refreshing: true,
         error: null,
       })
     } else if (!readmeLoadedRef.current) {
-      patchView({ readmeLoading: true, error: null })
+      patchView({ readmeLoading: true, readmeError: null, error: null })
     }
     try {
-      // 第一时间全并发发出：仓库详情、分支、星标、订阅、摘要与 README 同步请求，不串行等待
+      // 第一波（5 个核心并发，避免瞬时 9+ 请求在移动网络下引发连接重置）：
+      // README 与基础仓库信息第一时间同时发出，且 README 一返回立即渲染展示
       const readmePromise = getOrFetchRepoReadme(fullName, initialRef, forceReadme)
-      // README 一旦返回立刻展示，不必干等其他较慢接口完成
       void readmePromise
         .then((rm) => {
           if (!aliveRef.current || seq !== loadSeqRef.current) return
@@ -357,37 +360,26 @@ export function RepoDetailPage({
             readme: rm ? { path: rm.path, content: rm.content } : null,
             readmeLoaded: true,
             readmeLoading: false,
+            readmeError: null,
           })
         })
-        .catch(() => {
+        .catch((err: any) => {
           if (!aliveRef.current || seq !== loadSeqRef.current) return
           if (!readmeLoadedRef.current) {
-            patchView({ readmeLoading: false })
+            patchView({
+              readmeLoading: false,
+              readmeError: String(err?.message || err || "README 读取失败"),
+            })
           }
         })
 
-      const summaryPromise = getRepoHomeSummary(fullName, initialRef, repo?.openIssuesCount)
-      const knownForkParent = repo?.fork && repo.parent?.fullName ? repo.parent : null
-      const earlyForkPromise =
-        knownForkParent && initialRef
-          ? compareForkWithUpstream(
-              fullName,
-              initialRef,
-              knownForkParent.fullName,
-              knownForkParent.defaultBranch || "main"
-            )
-          : null
-
-      const [detailRes, branchesRes, starRes, subRes, summaryRes, readmeRes, earlyForkRes] =
-        await Promise.allSettled([
-          getRepo(fullName),
-          listRepoBranchDetails(fullName),
-          isRepoStarred(fullName),
-          hasToken() ? getRepoSubscription(fullName) : Promise.resolve("participating" as GitHubSubscriptionLevel),
-          summaryPromise,
-          readmePromise,
-          earlyForkPromise ?? Promise.resolve(null),
-        ])
+      const [detailRes, branchesRes, starRes, subRes, readmeRes] = await Promise.allSettled([
+        getRepo(fullName),
+        listRepoBranchDetails(fullName),
+        isRepoStarred(fullName),
+        hasToken() ? getRepoSubscription(fullName) : Promise.resolve("participating" as GitHubSubscriptionLevel),
+        readmePromise,
+      ])
       if (!aliveRef.current || seq !== loadSeqRef.current) return
 
       let activeRepo = repo
@@ -409,98 +401,75 @@ export function RepoDetailPage({
             ? branchRef.current
             : defaultName
 
-      // 若一开始未知分支（传 undefined），GitHub /readme 与 /commits 默认就是 defaultName，无需重复请求
+      // 若一开始未知分支（传 undefined），GitHub /readme 默认即返回 defaultName，无需重拉
       const branchMatched =
         !nextBranch ||
         nextBranch === initialRef ||
         (!initialRef && nextBranch === defaultName)
 
-      let nextSummary: RepoHomeSummary | null =
-        summaryRes.status === "fulfilled" ? summaryRes.value : summary
-      if (nextSummary && typeof activeRepo?.openIssuesCount === "number") {
-        nextSummary = {
-          ...nextSummary,
-          openIssuesCount:
-            nextSummary.openPullsCount !== null
-              ? Math.max(0, activeRepo.openIssuesCount - nextSummary.openPullsCount)
-              : activeRepo.openIssuesCount,
-        }
-      }
-
       let nextReadme = readme
       let nextReadmeLoaded = readmeLoadedRef.current
+      let nextReadmeError: string | null = null
       if (readmeRes.status === "fulfilled") {
         const rm = readmeRes.value
         nextReadme = rm ? { path: rm.path, content: rm.content } : null
         nextReadmeLoaded = true
+        nextReadmeError = null
       } else if (!readmeLoadedRef.current) {
         nextReadme = null
+        nextReadmeError = String(readmeRes.reason?.message || readmeRes.reason || "README 读取失败")
       }
 
-      let nextForkStatus: GitHubForkStatus | null =
-        earlyForkPromise && earlyForkRes.status === "fulfilled" ? earlyForkRes.value : null
-
-      // 仅在极少数分支不一致或首次才得知 Fork 上游信息时，补拉缺失项
-      const needBranchRefetch = !branchMatched && Boolean(nextBranch)
-      const needForkFetch = Boolean(
-        activeRepo?.fork &&
-          activeRepo.parent?.fullName &&
-          nextBranch &&
-          (!earlyForkPromise || !branchMatched)
-      )
-
-      if (needBranchRefetch || needForkFetch) {
-        patchView({
-          repo: activeRepo,
-          starred: nextStarred,
-          subscription: nextSub,
-          branches: branchList,
-          branch: nextBranch,
-          summary: nextSummary,
-          readme: nextReadme,
-          readmeLoaded: nextReadmeLoaded,
-          loading: false,
-          readmeLoading: needBranchRefetch,
-        })
-        const [fixCommitRes, fixReadmeRes, fixForkRes] = await Promise.allSettled([
-          needBranchRefetch ? getBranchCommitStats(fullName, nextBranch) : Promise.resolve(null),
-          needBranchRefetch ? getRepoReadme(fullName, nextBranch) : Promise.resolve(undefined),
-          needForkFetch
-            ? compareForkWithUpstream(
-                fullName,
-                nextBranch,
-                activeRepo!.parent!.fullName,
-                activeRepo!.parent!.defaultBranch || "main"
-              )
-            : Promise.resolve(null),
-        ])
-        if (!aliveRef.current || seq !== loadSeqRef.current) return
-        if (needBranchRefetch && fixCommitRes.status === "fulfilled" && fixCommitRes.value && nextSummary) {
-          nextSummary = {
-            ...nextSummary,
-            commitsCount: fixCommitRes.value.commitsCount,
-            latestCommit: fixCommitRes.value.latestCommit,
-          }
-        }
-        if (needBranchRefetch && fixReadmeRes.status === "fulfilled" && fixReadmeRes.value !== undefined) {
-          const rm = fixReadmeRes.value
-          nextReadme = rm ? { path: rm.path, content: rm.content } : null
-          nextReadmeLoaded = true
-        }
-        if (needForkFetch && fixForkRes.status === "fulfilled") {
-          nextForkStatus = fixForkRes.value
-        }
-      }
-
+      const needBranchReadme = !branchMatched && Boolean(nextBranch)
+      // 第一波结果落地（核心信息 + README 已就绪）
       patchView({
         repo: activeRepo,
         starred: nextStarred,
         subscription: nextSub,
         branches: branchList,
         branch: nextBranch,
+        readme: nextReadme,
+        readmeLoaded: nextReadmeLoaded,
+        readmeLoading: needBranchReadme,
+        readmeError: needBranchReadme ? null : nextReadmeError,
+        loading: false,
+      })
+
+      // 第二波（错峰发统计摘要与 Fork 对比，避免与第一波及 README 争抢带宽）
+      const shouldCompareFork = Boolean(activeRepo?.fork && activeRepo.parent?.fullName && nextBranch)
+      const [summaryRes, fixReadmeRes, forkRes] = await Promise.allSettled([
+        getRepoHomeSummary(fullName, nextBranch || undefined, activeRepo?.openIssuesCount),
+        needBranchReadme ? getOrFetchRepoReadme(fullName, nextBranch, true) : Promise.resolve(undefined),
+        shouldCompareFork
+          ? compareForkWithUpstream(
+              fullName,
+              nextBranch,
+              activeRepo!.parent!.fullName,
+              activeRepo!.parent!.defaultBranch || "main"
+            )
+          : Promise.resolve(null),
+      ])
+      if (!aliveRef.current || seq !== loadSeqRef.current) return
+
+      const nextSummary = summaryRes.status === "fulfilled" ? summaryRes.value : summary
+      if (needBranchReadme) {
+        if (fixReadmeRes.status === "fulfilled" && fixReadmeRes.value !== undefined) {
+          const rm = fixReadmeRes.value
+          nextReadme = rm ? { path: rm.path, content: rm.content } : null
+          nextReadmeLoaded = true
+          nextReadmeError = null
+        } else if (fixReadmeRes.status === "rejected" && !nextReadmeLoaded) {
+          nextReadmeError = String(fixReadmeRes.reason?.message || fixReadmeRes.reason || "README 读取失败")
+        }
+      }
+      const nextForkStatus =
+        shouldCompareFork && forkRes.status === "fulfilled" ? forkRes.value : null
+
+      patchView({
         summary: nextSummary,
         readme: nextReadme,
         readmeLoaded: nextReadmeLoaded,
+        readmeError: nextReadmeError,
         forkStatus: nextForkStatus,
         readmeLoading: false,
         refreshing: false,
@@ -533,6 +502,29 @@ export function RepoDetailPage({
     }
   }
 
+  async function handleRetryReadme() {
+    const targetBranch = (branchRef.current || repo?.defaultBranch || "").trim() || undefined
+    patchView({ readmeLoading: true, readmeError: null })
+    try {
+      const rm = await getOrFetchRepoReadme(fullName, targetBranch, true)
+      if (!aliveRef.current) return
+      const nextReadme = rm ? { path: rm.path, content: rm.content } : null
+      patchView({
+        readme: nextReadme,
+        readmeLoaded: true,
+        readmeLoading: false,
+        readmeError: null,
+      })
+      persistSnapshot({ readme: nextReadme, readmeLoaded: true })
+    } catch (e: any) {
+      if (!aliveRef.current) return
+      patchView({
+        readmeLoading: false,
+        readmeError: String(e?.message || e || "README 读取失败"),
+      })
+    }
+  }
+
   function persistSnapshot(overrides?: Partial<{
     repo: GitHubRepo
     branch: string
@@ -561,10 +553,10 @@ export function RepoDetailPage({
 
   async function handleBranchChange(nextBranch: string) {
     if (!nextBranch || nextBranch === branch) return
-    patchView({ branch: nextBranch, readmeLoading: true })
+    patchView({ branch: nextBranch, readmeLoading: true, readmeError: null })
     const [commitRes, readmeRes] = await Promise.allSettled([
       getBranchCommitStats(fullName, nextBranch),
-      getRepoReadme(fullName, nextBranch),
+      getOrFetchRepoReadme(fullName, nextBranch, true),
     ])
     if (!aliveRef.current) return
     let nextSummary = summary
@@ -576,16 +568,20 @@ export function RepoDetailPage({
       }
     }
     let nextReadme: { path: string; content: string } | null = null
-    let nextReadmeLoaded = readmeLoadedRef.current
+    let nextReadmeLoaded = false
+    let nextReadmeError: string | null = null
     if (readmeRes.status === "fulfilled") {
       const rm = readmeRes.value
       nextReadme = rm ? { path: rm.path, content: rm.content } : null
       nextReadmeLoaded = true
+    } else {
+      nextReadmeError = String(readmeRes.reason?.message || readmeRes.reason || "README 读取失败")
     }
     patchView({
       summary: nextSummary,
       readme: nextReadme,
       readmeLoaded: nextReadmeLoaded,
+      readmeError: nextReadmeError,
       readmeLoading: false,
     })
     persistSnapshot({
@@ -600,7 +596,7 @@ export function RepoDetailPage({
     setPinned(isRepoPinned(fullName))
     const snap = getRepoSnapshot(fullName)
     const missingForkParent = Boolean(snap?.repo?.fork && !snap.repo.parent?.fullName)
-    if (snap && Date.now() - snap.updatedAt < 15_000 && !missingForkParent) return
+    if (snap && snap.readmeLoaded && Date.now() - snap.updatedAt < 15_000 && !missingForkParent) return
     void loadAll(branchRef.current, true)
   }
 
@@ -1600,6 +1596,21 @@ export function RepoDetailPage({
               branch={branch || repo?.defaultBranch || "HEAD"}
               onImageTap={(url) => setPreviewImageUrl(url)}
             />
+          </VStack>
+        ) : readmeError ? (
+          <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
+            <Text font={13} foregroundStyle={COLOR_RED}>
+              README 读取失败：{readmeError}
+            </Text>
+            <Button
+              buttonStyle="bordered"
+              action={() => void handleRetryReadme()}
+            >
+              <HStack alignment="center" spacing={5}>
+                <Image systemName="arrow.clockwise" font={12} fontWeight="semibold" />
+                <Text font={13} fontWeight="medium">重新加载 README</Text>
+              </HStack>
+            </Button>
           </VStack>
         ) : (
           <Text foregroundStyle={COLOR_SECONDARY_LABEL}>该分支暂无 README 文件</Text>

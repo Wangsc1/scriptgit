@@ -318,7 +318,15 @@ async function ghFetchWithLink(
     error.status = res.status
     throw error
   }
-  const data = res.status === 204 ? null : await res.json()
+  let data: any = null
+  if (res.status !== 204 && res.status !== 205) {
+    if (typeof res.text === "function") {
+      const text = await res.text()
+      data = text && text.trim() ? JSON.parse(text) : null
+    } else {
+      data = await res.json()
+    }
+  }
   return { data, link: readResponseHeader(res, "link") }
 }
 
@@ -1426,16 +1434,75 @@ export async function getRepoLicense(fullName: string): Promise<GitHubRepoLicens
   }
 }
 
-/** 读取仓库默认或指定分支的 README Markdown 内容；不存在返回 null */
+/** 读取仓库默认或指定分支的 README Markdown 内容；仅明确 404 返回 null，临时网络异常自动重试一次 */
 export async function getRepoReadme(
   fullName: string,
   ref?: string
 ): Promise<{ path: string; content: string; htmlUrl: string } | null> {
   const qs = ref ? `?ref=${encodeURIComponent(ref)}` : ""
-  try {
-    const data = await ghFetch(`/repos/${encodeRepo(fullName)}/readme${qs}`, {
-      requireToken: false,
+  const url = `${API_BASE}/repos/${encodeRepo(fullName)}/readme${qs}`
+  const attemptFetch = async (): Promise<{ path: string; content: string; htmlUrl: string } | null> => {
+    const token = getToken()
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github.raw+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if (token) headers.Authorization = `Bearer ${token}`
+    const res = await fetch(url, {
+      method: "GET",
+      headers,
+      timeout: 20,
+      debugLabel: "scriptgit GitHub API",
     })
+    if (res.status === 404) return null
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`
+      try {
+        const err = typeof res.text === "function" ? JSON.parse((await res.text()) || "{}") : await res.json()
+        if (err?.message) msg = String(err.message)
+      } catch {
+        // 忽略错误体解析失败
+      }
+      const error = new Error(`读取 README 失败（HTTP ${res.status}）：${msg}`) as Error & { status: number }
+      error.status = res.status
+      throw error
+    }
+    const contentType = (readResponseHeader(res, "content-type") || "").toLowerCase()
+    // 真实 GitHub 返回 application/vnd.github.raw+json 纯文本，直接读取零 Base64 解码开销
+    if (typeof res.text === "function" && !contentType.includes("application/json")) {
+      const text = await res.text()
+      if (contentType.includes("vnd.github.raw")) {
+        return {
+          path: "README.md",
+          content: text,
+          htmlUrl: `https://github.com/${fullName}#readme`,
+        }
+      }
+      // 兜底：若代理或测试环境无视 Accept 仍返回了 JSON 格式，按 JSON + Base64 解析
+      const trimmed = text.trim()
+      if (trimmed.startsWith("{")) {
+        try {
+          const data = JSON.parse(trimmed)
+          if (data && typeof data.content === "string") {
+            const raw = Data.fromBase64String(data.content.replace(/\s/g, ""))
+            const decoded = raw?.toRawString("utf-8") ?? ""
+            return {
+              path: String(data.path || "README.md"),
+              content: decoded,
+              htmlUrl: String(data.html_url || ""),
+            }
+          }
+        } catch {
+          // 非 JSON 则按原始 Markdown 正文返回
+        }
+      }
+      return {
+        path: "README.md",
+        content: text,
+        htmlUrl: `https://github.com/${fullName}#readme`,
+      }
+    }
+    const data = await res.json()
     if (!data || typeof data.content !== "string") return null
     const raw = Data.fromBase64String(data.content.replace(/\s/g, ""))
     const text = raw?.toRawString("utf-8") ?? ""
@@ -1444,9 +1511,16 @@ export async function getRepoReadme(
       content: text,
       htmlUrl: String(data.html_url || ""),
     }
+  }
+
+  try {
+    return await attemptFetch()
   } catch (e: any) {
-    if (e?.status === 404) return null
-    throw e
+    // 明确 404/401/403 不重试；偶发网络波动或 5xx 自动重试一次
+    const status = Number(e?.status || 0)
+    if (status === 404 || status === 401 || status === 403) throw e
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    return await attemptFetch()
   }
 }
 

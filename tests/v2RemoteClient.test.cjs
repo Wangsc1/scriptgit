@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.28')
+    assert.equal(pkg.version, '2.29')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -369,7 +369,8 @@ async function main() {
     assert.ok(s2.includes('Releases'))
     assert.ok(s2.includes('README.md'), 'RepoDetailPage displays README section')
     const detailSrc = fs.readFileSync(path.join(root, 'pages/RepoDetailPage.tsx'), 'utf8')
-    assert.ok(detailSrc.includes('getRepoReadme'), 'RepoDetailPage fetches README')
+    assert.ok(detailSrc.includes('getOrFetchRepoReadme'), 'RepoDetailPage fetches README via getOrFetchRepoReadme')
+    assert.ok(detailSrc.includes('重新加载 README'), 'RepoDetailPage provides explicit retry button on README error instead of faking empty state')
     assert.ok(detailSrc.includes('content={readme.content}'), 'RepoDetailPage passes content prop to GitHubMarkdown')
     assert.ok(detailSrc.includes('getRepoHomeSummary'), 'RepoDetailPage fetches repo home summary stats')
     assert.ok(detailSrc.includes('handleForkRepo'), 'RepoDetailPage makes Fork button interactive')
@@ -1086,25 +1087,61 @@ async function main() {
     assert.ok(snapTree.includes('bell.badge.fill'), 'RepoDetailPage restores subscription=all from fresh snapshot immediately')
     hSnapRestore.unmount()
 
-    // (6) v2.28 README 进仓同时加载 + 预取在途 Promise 去重校验
+    // (6) v2.28/v2.29 README 进仓同时加载 + 预取去重 + Raw 直出 + 偶发失败自动重试 + 失败显式报错不伪装成暂无 README
     let readmeFetchCount = 0
-    global.fetch = async (url) => {
+    global.fetch = async (url, init) => {
       if (url.includes('/readme')) {
         readmeFetchCount++
+        assert.equal(init.headers.Accept, 'application/vnd.github.raw+json')
         return {
           ok: true,
           status: 200,
-          headers: new Map(),
-          json: async () => ({ path: 'README.md', content: Buffer.from('# Fast README\n').toString('base64'), html_url: '' }),
+          headers: new Map([['content-type', 'application/vnd.github.raw+json; charset=utf-8']]),
+          text: async () => '# Fast Raw README\n',
         }
       }
-      return { ok: true, status: 200, headers: new Map(), json: async () => [] }
+      return { ok: true, status: 200, headers: new Map(), text: async () => '[]', json: async () => [] }
     }
     sharedDetailCache.clearDetailCaches()
     sharedDetailCache.prefetchRepoReadme('Wangsc1/scriptgit', 'main')
     const rm1 = await sharedDetailCache.getOrFetchRepoReadme('Wangsc1/scriptgit', 'main', false)
-    assert.equal(rm1.content, '# Fast README\n')
+    assert.equal(rm1.content, '# Fast Raw README\n')
     assert.equal(readmeFetchCount, 1, 'prefetchRepoReadme and RepoDetailPage share one in-flight README request without duplicate fetch')
+
+    // 偶发 502 自动重试一次并成功
+    let retryHits = 0
+    global.fetch = async (url) => {
+      if (url.includes('/Wangsc1/Parrot/readme')) {
+        retryHits++
+        if (retryHits === 1) {
+          return { ok: false, status: 502, headers: new Map(), text: async () => '{"message":"Bad Gateway"}' }
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map([['content-type', 'application/vnd.github.raw+json; charset=utf-8']]),
+          text: async () => '# Recovered README\n',
+        }
+      }
+      return { ok: true, status: 200, headers: new Map(), text: async () => '[]', json: async () => [] }
+    }
+    sharedDetailCache.clearDetailCaches()
+    const rmRetry = await sharedDetailCache.getOrFetchRepoReadme('Wangsc1/Parrot', 'main', true)
+    assert.equal(rmRetry.content, '# Recovered README\n')
+    assert.equal(retryHits, 2, 'getRepoReadme automatically retries once on transient 5xx failure')
+
+    // 明确 404 不重试，直接返回 null
+    let notFoundHits = 0
+    global.fetch = async (url) => {
+      if (url.includes('/Wangsc1/empty-repo/readme')) {
+        notFoundHits++
+        return { ok: false, status: 404, headers: new Map(), text: async () => '{"message":"Not Found"}' }
+      }
+      return { ok: true, status: 200, headers: new Map(), text: async () => '[]', json: async () => [] }
+    }
+    const rm404 = await sharedDetailCache.getOrFetchRepoReadme('Wangsc1/empty-repo', 'main', true)
+    assert.equal(rm404, null)
+    assert.equal(notFoundHits, 1, 'getRepoReadme returns null immediately on 404 without retrying')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

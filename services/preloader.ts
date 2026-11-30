@@ -16,7 +16,6 @@ import {
   getGist,
   getRepo,
   getRepoHomeSummary,
-  getRepoReadme,
   listAllMyRepos,
   listMyGists,
   listNotifications,
@@ -39,6 +38,7 @@ import {
 import {
   clearDetailCaches,
   getGistSnapshot,
+  getOrFetchRepoReadme,
   getRepoSnapshot,
   saveGistSnapshot,
   saveRepoSnapshot,
@@ -148,13 +148,17 @@ async function warmTopRepos(
   for (const repo of targets) {
     if (seq !== runSeq) return
     const existing = getRepoSnapshot(repo.fullName)
-    if (existing && Date.now() - existing.updatedAt < 15_000) continue
+    if (existing && existing.readmeLoaded && Date.now() - existing.updatedAt < 15_000) continue
     const branch = repo.defaultBranch || "main"
-    const [detailRes, branchesRes, summaryRes, readmeRes] = await Promise.allSettled([
+    // 分两步温和预热，并复用 getOrFetchRepoReadme 避免与用户点击进入产生重复请求
+    const [detailRes, branchesRes, readmeRes] = await Promise.allSettled([
       repo.fork && !repo.parent ? getRepo(repo.fullName) : Promise.resolve(repo),
       listRepoBranchDetails(repo.fullName),
+      getOrFetchRepoReadme(repo.fullName, branch, false),
+    ])
+    if (seq !== runSeq) return
+    const summaryRes = await Promise.allSettled([
       getRepoHomeSummary(repo.fullName, branch, repo.openIssuesCount),
-      getRepoReadme(repo.fullName, branch),
     ])
     if (seq !== runSeq) return
     const resolvedRepo = detailRes.status === "fulfilled" ? detailRes.value : repo
@@ -167,7 +171,7 @@ async function warmTopRepos(
       repo: resolvedRepo,
       branches: branchList,
       branch,
-      summary: summaryRes.status === "fulfilled" ? summaryRes.value : null,
+      summary: summaryRes[0].status === "fulfilled" ? summaryRes[0].value : null,
       readme: rm ? { path: rm.path, content: rm.content } : null,
       readmeLoaded: readmeRes.status === "fulfilled",
       starred: starredSet.has(repo.fullName.toLowerCase()),
