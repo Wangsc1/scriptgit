@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.34')
+    assert.equal(pkg.version, '2.35')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1351,6 +1351,12 @@ async function main() {
     assert.equal(editorSrc.includes('setDiff(null)'), false, 'GitHubFileEditor does not reset diff on every keystroke')
     const gistEditorSrc = fs.readFileSync(path.join(root, 'pages/GistDetailPage.tsx'), 'utf8')
     assert.equal(gistEditorSrc.includes('setHasChanges('), false, 'GistFileEditor keeps FileChangeSwitcher mounted to prevent keyboard dismissal')
+
+    // (12) v2.35 设置页现代卡片 UI 校验：账号名片卡、三格统计、独立 Token 弹窗与项目仓库直达
+    const settingsSrc = fs.readFileSync(path.join(root, 'pages/SettingsPage.tsx'), 'utf8')
+    assert.ok(settingsSrc.includes('StatMiniTile') && settingsSrc.includes('SettingIconRow'), 'SettingsPage uses modern iOS stat tiles and icon rows')
+    assert.ok(settingsSrc.includes('FormSheet') && settingsSrc.includes('从剪贴板粘贴'), 'SettingsPage uses modal FormSheet with clipboard paste for Token setup')
+    assert.ok(settingsSrc.includes('Wangsc1/scriptgit'), 'SettingsPage provides direct link to scriptgit repository')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)
