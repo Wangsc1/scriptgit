@@ -36,6 +36,7 @@ import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import {
   clearToken,
+  getToken,
   getVerifiedUser,
   hasToken,
   saveVerifiedUser,

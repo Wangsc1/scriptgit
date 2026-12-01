@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.64')
+    assert.equal(pkg.version, '2.65')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -2017,6 +2017,52 @@ async function main() {
       assert.equal(scrolled, true, 'scrollable README locates and scrolls to target anchor without throwing')
       assert.equal(mockRoot.style.opacity, '1', 'scrollable README reveals content opacity=1 after locating anchor')
       assert.equal(classes.has('sg-pending-anchor'), false, 'pending-anchor hidden class is removed immediately')
+
+      // (30) v2.65 全仓白名单静态未定义标识符门禁（杜绝 ReferenceError 导致渲染卡死在加载态）
+      const ALLOWED_SCRIPTING_GLOBALS = new Set([
+        'Dialog', 'Safari', 'Pasteboard', 'FileManager', 'DocumentPicker', 'Photos',
+        'Device', 'Widget', 'Script', 'Keychain', 'Storage', 'ShareSheet', 'Data',
+        'Crypto', 'UUID', 'WebViewController', 'BackgroundURLSession', 'Navigation',
+        'Observable', 'Intent', 'Notification', 'Calendar', 'Location', 'URL', 'UIImage',
+        'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+        'console', 'Promise', 'Map', 'Set', 'WeakSet', 'WeakMap', 'Array', 'Object',
+        'Number', 'String', 'Boolean', 'Date', 'Math', 'JSON', 'RegExp', 'Error',
+        'Uint8Array', 'TextDecoder', 'TextEncoder', 'encodeURIComponent', 'decodeURIComponent',
+        'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'globalThis',
+        'VirtualNode', 'DynamicShapeStyle', 'ShapeStyle',
+      ])
+      const allSrcFiles = []
+      const walkTs = (dir) => {
+        for (const name of fs.readdirSync(dir)) {
+          if (name === 'node_modules' || name === '.git' || name === 'tests') continue
+          const p = path.join(dir, name)
+          if (fs.statSync(p).isDirectory()) walkTs(p)
+          else if (/\.tsx?$/.test(name)) allSrcFiles.push(p)
+        }
+      }
+      walkTs(root)
+      const prog = ts.createProgram(allSrcFiles, {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.NodeJs,
+        jsx: ts.JsxEmit.Preserve,
+        noEmit: true,
+        skipLibCheck: true,
+        strictNullChecks: false,
+      })
+      const unexpectedUndefs = []
+      for (const sf of prog.getSourceFiles()) {
+        if (sf.isDeclarationFile) continue
+        for (const d of prog.getSemanticDiagnostics(sf)) {
+          if (d.code !== 2304 && d.code !== 2552) continue
+          const msg = ts.flattenDiagnosticMessageText(d.messageText, '\n')
+          const m = msg.match(/Cannot find name '([^']+)'/)
+          if (m && ALLOWED_SCRIPTING_GLOBALS.has(m[1])) continue
+          const { line } = sf.getLineAndCharacterOfPosition(d.start || 0)
+          unexpectedUndefs.push(`${path.relative(root, sf.fileName)}:${line + 1} ${msg}`)
+        }
+      }
+      assert.deepEqual(unexpectedUndefs, [], 'Zero undefined identifiers across entire codebase')
     }
   })
 

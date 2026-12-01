@@ -1035,6 +1035,7 @@ export function GitHubFilesPage({
               title={isTagRef ? "标签快照" : "分支 / 标签"}
               value={refPickerValue}
               onChanged={(val: string) => {
+                if (val === refPickerValue) return
                 if (val.startsWith("tag:")) {
                   void reloadDir(val.slice(4), false, true)
                 } else if (val.startsWith("branch:")) {
@@ -1145,7 +1146,7 @@ export function GitHubFilesPage({
                         knownBranches={branches}
                         knownProtectedBranches={protectedBranches}
                         isTagRef={isTagRef}
-                        canWrite={canWrite}
+                        canWrite={resolvedCanWrite}
                       />
                     }
                   >

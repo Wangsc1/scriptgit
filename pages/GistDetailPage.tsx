@@ -41,7 +41,7 @@ import {
   updateGist,
 } from "../api/githubApi"
 import type { GitHubGist, GitHubGistFile } from "../types/github"
-import { getVerifiedUser } from "../services/authStore"
+import { getVerifiedUser, hasToken } from "../services/authStore"
 import { isGistPinned, togglePinnedGist } from "../services/remoteStore"
 import { deleteGistSnapshot, getGistSnapshot, saveGistSnapshot } from "../services/detailCache"
 import { AvatarView } from "../components/AvatarView"
