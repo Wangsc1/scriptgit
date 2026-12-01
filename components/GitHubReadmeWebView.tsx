@@ -381,11 +381,10 @@ export function buildGitHubReadmeDocument(
     margin: 0;
     padding: 0;
     width: 100%;
-    height: ${scrollable ? "100%" : "auto !important"};
+    height: auto !important;
     min-height: 0 !important;
     overflow-x: hidden;
-    overflow-y: ${scrollable ? "auto" : "hidden"};
-    -webkit-overflow-scrolling: touch;
+    overflow-y: ${scrollable ? "visible" : "hidden"};
     background: transparent !important;
     color: var(--fg-default);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
@@ -772,14 +771,19 @@ export function buildGitHubReadmeDocument(
       postHeightNow();
     }
     var flashTarget = (el.closest && el.closest("h1,h2,h3,h4,h5,h6,.markdown-heading")) || el;
+    if (flashTarget.scrollIntoView) {
+      try {
+        flashTarget.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "start" });
+      } catch (e) {
+        try { flashTarget.scrollIntoView(true); } catch (e2) {}
+      }
+    }
     if (instant) {
       var rect = flashTarget.getBoundingClientRect();
-      var targetTop = Math.max(0, (window.pageYOffset || document.documentElement.scrollTop || 0) + rect.top - 10);
-      window.scrollTo(0, targetTop);
-      if (document.documentElement) document.documentElement.scrollTop = targetTop;
-      if (document.body) document.body.scrollTop = targetTop;
-    } else if (flashTarget.scrollIntoView) {
-      try { flashTarget.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
+      if (Math.abs(rect.top - 10) > 4) {
+        var targetTop = Math.max(0, (window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0) + rect.top - 10);
+        try { window.scrollTo(0, targetTop); } catch (e) {}
+      }
     }
     flashTarget.classList.add("anchor-highlight");
     setTimeout(function () { flashTarget.classList.remove("anchor-highlight"); }, 1500);
@@ -793,13 +797,20 @@ export function buildGitHubReadmeDocument(
     var markInteracted = function () { userInteracted = true; };
     window.addEventListener("touchstart", markInteracted, { passive: true, once: true });
     window.addEventListener("wheel", markInteracted, { passive: true, once: true });
-    // 首帧完成布局并瞬间定位到目标章节后再显形，彻底消除先闪顶部再往下滚的跳动
+    // 首帧在两拍 RAF 内确保 WebKit 完成首次 layout 后瞬时定位，再揭开 visibility，避免先闪顶部
+    var revealAtAnchor = function () {
+      if (!userInteracted) locateAnchor(initialAnchor, true);
+      root.style.visibility = "visible";
+    };
     locateAnchor(initialAnchor, true);
     requestAnimationFrame(function () {
       if (!userInteracted) locateAnchor(initialAnchor, true);
-      root.style.visibility = "visible";
+      requestAnimationFrame(revealAtAnchor);
     });
-    setTimeout(function () { root.style.visibility = "visible"; }, 250);
+    setTimeout(revealAtAnchor, 120);
+    setTimeout(function () {
+      if (!userInteracted) locateAnchor(initialAnchor, true);
+    }, 280);
     // 上方大图加载完成后若用户尚未手动滚动，静默瞬间锁回目标章节不漂移
     var relockOnMedia = function () {
       if (!userInteracted) locateAnchor(initialAnchor, true);

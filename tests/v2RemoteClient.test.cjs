@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.51')
+    assert.equal(pkg.version, '2.52')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1592,7 +1592,7 @@ async function main() {
     assert.ok(parsedForm.guideText.includes('请贴诊断信息'))
     assert.ok(parsedForm.body.includes('### 品牌和型号') && parsedForm.body.includes('Redmi X65'))
     const scrollDoc = webReadmeMod.buildGitHubReadmeDocument('<a name="user-content-lite"></a>', 'Nonce50', 'lite', true)
-    assert.ok(scrollDoc.includes('code-copy-dock') && scrollDoc.includes('overflow-y: auto') && scrollDoc.includes('querySelector(\'[name="'), 'Scrollable doc enables native scroll, [name=] anchor matching, and code-copy-dock shield')
+    assert.ok(scrollDoc.includes('code-copy-dock') && scrollDoc.includes('overflow-y: visible') && scrollDoc.includes('querySelector(\'[name="'), 'Scrollable doc uses standard document-flow scroll, [name=] anchor matching, and code-copy-dock shield')
 
     // (23) v2.51 锚点首帧隐藏瞬间就位 + 原生文件下载识别 + 2–3 列表格不裁断文字
     assert.ok(scrollDoc.includes('visibility:hidden') && scrollDoc.includes('locateAnchor(initialAnchor, true)') && scrollDoc.includes('wide-data-table') && scrollDoc.includes('compact-two-col'), 'Scrollable anchor doc hides initial top flash and wraps 2-3 col tables without horizontal clipping')
