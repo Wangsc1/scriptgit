@@ -412,6 +412,25 @@ export function SettingsPage() {
     showToast("本地缓存已清空", "success")
   }
 
+  async function handlePreviewWidget() {
+    try {
+      if (typeof Widget !== "undefined" && typeof Widget.preview === "function") {
+        await Widget.preview({ family: "systemMedium" })
+        return
+      }
+      showToast("当前 Scripting 版本不支持小组件预览", "warning")
+    } catch (e: any) {
+      if (aliveRef.current) {
+        showToast("预览小组件失败：" + String(e?.message || e), "error")
+      }
+    }
+  }
+
+  function handleReloadWidgets() {
+    reloadWidgetsSafely()
+    showToast("已刷新桌面小组件", "success")
+  }
+
   function openExternalUrl(url: string) {
     if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
       void Safari.openURL(url)
@@ -859,6 +878,38 @@ export function SettingsPage() {
             trailing={cacheSummary}
             fgColor={COLOR_ORANGE}
             bgColor={SOFT_BG.orange}
+          />
+        </Button>
+      </Section>
+
+      {/* 桌面小组件 */}
+      <Section header={<Text>桌面小组件</Text>}>
+        <Button
+          buttonStyle="plain"
+          contentShape={{ kind: "interaction", shape: "rect" }}
+          action={() => void handlePreviewWidget()}
+        >
+          <SettingIconRow
+            icon="rectangle.on.rectangle.angled"
+            title="预览桌面小组件"
+            subtitle="实时查看小号、中号、大号与锁屏效果"
+            fgColor={COLOR_ACCENT}
+            bgColor={SOFT_BG.blue}
+            showChevron
+          />
+        </Button>
+
+        <Button
+          buttonStyle="plain"
+          contentShape={{ kind: "interaction", shape: "rect" }}
+          action={handleReloadWidgets}
+        >
+          <SettingIconRow
+            icon="arrow.clockwise.circle.fill"
+            title="立即刷新桌面小组件"
+            subtitle="将当前仓库、置顶与未读数同步到桌面"
+            fgColor={COLOR_GREEN}
+            bgColor={SOFT_BG.green}
           />
         </Button>
       </Section>
