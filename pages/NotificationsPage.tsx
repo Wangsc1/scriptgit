@@ -25,6 +25,7 @@ import {
   Toolbar,
   ToolbarItem,
   VStack,
+  Widget,
   ZStack,
   useEffect,
   useMemo,
@@ -77,6 +78,16 @@ import {
 } from "../constants/colors"
 
 type InboxFilter = "all" | "unread" | "participating"
+
+function reloadWidgetsSafely(): void {
+  try {
+    if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+      Widget.reloadAll()
+    }
+  } catch {
+    // 忽略小组件刷新异常
+  }
+}
 
 const REASON_LABELS: Record<string, string> = {
   mention: "提及了你",
@@ -250,6 +261,7 @@ export function NotificationsPage() {
       if (!append && filter !== "participating") {
         try { writeCachedNotifications(next) } catch { /* 忽略缓存错误 */ }
         markChannelSynced("notifications")
+        reloadWidgetsSafely()
       }
       void fetchNotificationActivities(next).then((map) => {
         if (!aliveRef.current || seq !== seqRef.current) return
@@ -309,6 +321,7 @@ export function NotificationsPage() {
         const cachedBase = filter === "participating" ? readCachedNotifications() : next
         const synced = cachedBase.map((x) => (x.id === n.id ? { ...x, unread: false } : x))
         writeCachedNotifications(synced)
+        reloadWidgetsSafely()
       } catch { /* 忽略 */ }
       return next
     })
@@ -331,6 +344,7 @@ export function NotificationsPage() {
           const cachedBase = filter === "participating" ? readCachedNotifications() : next
           const synced = cachedBase.filter((x) => x.id !== n.id)
           writeCachedNotifications(synced)
+          reloadWidgetsSafely()
         } catch { /* 忽略 */ }
         return next
       })
@@ -352,6 +366,7 @@ export function NotificationsPage() {
         try {
           const cachedBase = filter === "participating" ? readCachedNotifications() : next
           writeCachedNotifications(cachedBase.map((x) => ({ ...x, unread: false })))
+          reloadWidgetsSafely()
         } catch { /* 忽略 */ }
         return next
       })

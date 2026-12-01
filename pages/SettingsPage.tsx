@@ -22,6 +22,7 @@ import {
   Toolbar,
   ToolbarItem,
   VStack,
+  Widget,
   ZStack,
   useEffect,
   useRef,
@@ -57,6 +58,16 @@ import {
   subscribePreload,
 } from "../services/preloader"
 import { MemberProfilePage } from "./RepoMorePages"
+
+function reloadWidgetsSafely(): void {
+  try {
+    if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+      Widget.reloadAll()
+    }
+  } catch {
+    // 忽略小组件刷新异常
+  }
+}
 import { RepoDetailPage } from "./RepoDetailPage"
 import type { GitHubRepo, VerifiedGithubUser } from "../types/git"
 import { CARD_BORDER, SOFT_BG } from "../constants/theme"
@@ -331,6 +342,7 @@ export function SettingsPage() {
         try { saveVerifiedUser(next) } catch { /* 忽略 */ }
         resetPreloadState()
         void startAppPreload(true)
+        reloadWidgetsSafely()
         setCounts(readLocalCounts())
         setTokenState("")
         setShowTokenSheet(false)
@@ -363,6 +375,7 @@ export function SettingsPage() {
       clearGitHubApiCaches()
       clearRemoteCaches()
       resetPreloadState()
+      reloadWidgetsSafely()
       setTokenConfigured(false)
       setGithubUser(null)
       setTokenCheck(null)
@@ -380,6 +393,7 @@ export function SettingsPage() {
     try {
       await startAppPreload(true, false)
       if (!aliveRef.current) return
+      reloadWidgetsSafely()
       setCounts(readLocalCounts())
       showToast("已完成全量同步", "success")
     } catch (e: any) {
@@ -393,6 +407,7 @@ export function SettingsPage() {
     clearGitHubApiCaches()
     clearRemoteCaches()
     resetPreloadState()
+    reloadWidgetsSafely()
     setCounts({ repos: 0, starred: 0, gists: 0 })
     showToast("本地缓存已清空", "success")
   }

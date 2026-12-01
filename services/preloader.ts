@@ -326,6 +326,9 @@ export async function startAppPreload(force = false, stagger = true): Promise<vo
       }
       // 合并通知与 GraphQL 摘要为单次广播，避免消息页连续闪绘两次
       if (listChanged || actsChanged) emit("notifications")
+      if (listChanged && typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+        try { Widget.reloadAll() } catch { /* 忽略 */ }
+      }
     } catch {
       // Token 未开启 notifications 权限时静默跳过，交由消息页提示
     } finally {
