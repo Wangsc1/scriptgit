@@ -43,7 +43,7 @@ import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFileEditor } from "./GitHubFileEditor"
 import { RepoCodeSearchPage } from "./RepoCodeSearchPage"
-import { rawFileUrl } from "../utils/rawFileUrl"
+import { rawFileUrl, repoTreeUrl } from "../utils/rawFileUrl"
 import { formatBytes, formatISODate } from "../utils/format"
 import {
   COLOR_ACCENT,
@@ -442,12 +442,12 @@ export function GitHubFilesPage({
                     allowsFullSwipe: false,
                     actions: [
                       <Button
-                        title="Raw 链接"
+                        title="目录链接"
                         tint="systemBlue"
                         action={async () => {
                           try {
-                            await Pasteboard.setString(rawFileUrl(fullName, branch, entry.path))
-                            showToast("已复制 Raw 链接", "success")
+                            await Pasteboard.setString(repoTreeUrl(fullName, branch, entry.path))
+                            showToast("已复制目录链接", "success")
                           } catch (e: any) {
                             showToast(String(e?.message || e), "error")
                           }

@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.58')
+    assert.equal(pkg.version, '2.59')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1701,10 +1701,16 @@ async function main() {
       assert.ok(repoDetailSrc.includes('navTarget?.kind === "editor"') && !repoDetailSrc.includes('editingDoc ?'), 'RepoDetailPage pushes GitHubFileEditor in navigationDestination')
       assert.ok(mdDocSrc.includes('navTarget?.kind === "editor"') && !mdDocSrc.includes('editing ?'), 'RepoMarkdownDocPage pushes GitHubFileEditor in navigationDestination')
       assert.ok(intentSrc.includes('<GitHubWorkPage fullName={target.fullName} initialKind={0} onClose={dismiss} />'), 'intent.tsx passes onClose to GitHubWorkPage')
-      // h. GitHubFilesPage 文件夹与文件左滑均提供 Raw 链接按钮
+      // h. GitHubFilesPage 文件夹左滑复制 GitHub /tree/ 目录链接，文件左滑复制 Raw 链接
+      const rawUtilMod = load('utils/rawFileUrl.ts')
+      assert.equal(
+        rawUtilMod.repoTreeUrl('Wangsc1/scriptgit', 'feat/v2', 'pages/子目录'),
+        'https://github.com/Wangsc1/scriptgit/tree/feat/v2/pages/%E5%AD%90%E7%9B%AE%E5%BD%95'
+      )
+      assert.throws(() => rawUtilMod.repoTreeUrl('Wangsc1/scriptgit', 'main', '../secret'))
       const filesPageSrc = fs.readFileSync(path.join(root, 'pages/GitHubFilesPage.tsx'), 'utf8')
-      const rawBtnMatches = filesPageSrc.match(/title="Raw 链接"/g) || []
-      assert.equal(rawBtnMatches.length, 2, 'GitHubFilesPage provides Raw 链接 swipe action for both directories and files')
+      assert.ok(filesPageSrc.includes('title="目录链接"') && filesPageSrc.includes('repoTreeUrl(fullName, branch, entry.path)'), 'Directories copy GitHub /tree/ URL instead of 404 raw URL')
+      assert.ok(filesPageSrc.includes('title="Raw 链接"') && filesPageSrc.includes('rawFileUrl(fullName, branch, entry.path)'), 'Files retain Raw 链接 swipe action')
     }
   })
 
