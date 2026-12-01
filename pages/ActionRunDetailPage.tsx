@@ -22,6 +22,7 @@ import {
 } from "scripting"
 import type { ActionAnnotation, ActionArtifact, ActionJob, ActionRun, ActionStep } from "../types/github"
 import {
+  cancelWorkflowRun,
   getWorkflowRun,
   listWorkflowJobs,
   getJobLog,
@@ -374,12 +375,47 @@ export function ActionRunDetailPage({
     ? statusVisual(run.status, run.conclusion)
     : null
 
-  /** 右上角菜单：有写权限时提供重新运行（未结束时置灰）+ 在 GitHub 打开 */
+  async function handleCancelCurrentRun() {
+    if (rerunning || !run) return
+    const confirmed = await Dialog.confirm({
+      title: `取消运行 #${run.id}？`,
+      message: `将中止「${run.displayTitle || run.name}」的当前执行。`,
+      confirmLabel: "取消运行",
+    })
+    if (confirmed !== true) return
+    setRerunning(true)
+    try {
+      await cancelWorkflowRun(fullName, run.id)
+      if (!aliveRef.current) return
+      setRun((prev) => (prev ? { ...prev, status: "completed", conclusion: "cancelled" } : prev))
+      showToast("已请求取消运行", "success")
+      if (rerunTimerRef.current !== null) clearTimeout(rerunTimerRef.current)
+      rerunTimerRef.current = setTimeout(() => {
+        if (aliveRef.current) void load()
+      }, 2000)
+    } catch (e: any) {
+      if (aliveRef.current) showToast("取消失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setRerunning(false)
+    }
+  }
+
+  /** 右上角菜单：有写权限时提供取消运行 / 重新运行 + 在 GitHub 打开 */
   function renderMenu(current: ActionRun) {
     const rerun = rerunAvailability(current)
+    const isActive = current.status === "queued" || current.status === "in_progress"
     return (
       <Menu title="更多" systemImage={rerunning ? "hourglass" : "ellipsis.circle"}>
-        {canWrite ? (
+        {canWrite && isActive ? (
+          <Button
+            title="取消运行"
+            systemImage="stop.circle"
+            role="destructive"
+            action={() => void handleCancelCurrentRun()}
+            disabled={rerunning}
+          />
+        ) : null}
+        {canWrite && !isActive ? (
           rerun.canRerunAll ? (
             <Button
               title={rerunModeLabel("all")}

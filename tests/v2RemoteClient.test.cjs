@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.60')
+    assert.equal(pkg.version, '2.61')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -683,7 +683,9 @@ async function main() {
     // (f) 匿名态 GitHubWorkPage 隐藏「新建 Issue」，ActionRunDetailPage 在 canWrite=false 时隐藏重跑菜单
     const { GitHubWorkPage } = load('pages/GitHubWorkPage.tsx')
     const hwAnon = mount(GitHubWorkPage, { fullName: 'crhywun/g1-acq', initialKind: 0 })
-    assert.equal(hwAnon.tree.props.toolbar.topBarTrailing, undefined, 'anonymous user does not see 新建 Issue button')
+    const hwAnonTrailingJson = JSON.stringify(expand(hwAnon.tree.props.toolbar.topBarTrailing))
+    assert.equal(hwAnonTrailingJson.includes('新建'), false, 'anonymous user does not see 新建 Issue button')
+    assert.equal(hwAnonTrailingJson.includes('"plus"'), false, 'anonymous user does not see plus create button')
     hwAnon.unmount()
 
     const { ActionRunDetailPage } = load('pages/ActionRunDetailPage.tsx')
@@ -1333,7 +1335,9 @@ async function main() {
 
     const { GitHubWorkPage } = load('pages/GitHubWorkPage.tsx')
     const hPrReadOnly = mount(GitHubWorkPage, { fullName: 'crhywun/g1-acq', initialKind: 1, canWrite: false })
-    assert.equal(hPrReadOnly.tree.props.toolbar.topBarTrailing, undefined, 'Read-only repo hides New PR button')
+    const hPrReadOnlyTrailingJson = JSON.stringify(expand(hPrReadOnly.tree.props.toolbar.topBarTrailing))
+    assert.equal(hPrReadOnlyTrailingJson.includes('新建'), false, 'Read-only repo hides New PR button')
+    assert.equal(hPrReadOnlyTrailingJson.includes('"plus"'), false, 'Read-only repo hides plus create button')
     hPrReadOnly.unmount()
 
     const shortHexLbl = await ghApi.createRepoLabel('Wangsc1/scriptgit', { name: 'short', color: '#f0a' })
@@ -1733,6 +1737,161 @@ async function main() {
       const localEdSrc = fs.readFileSync(path.join(root, 'services/localCodeEditor.ts'), 'utf8')
       assert.ok(localEdSrc.includes('jumpToLine') && localEdSrc.includes('findText'), 'localCodeEditor exposes jumpToLine and findText')
       assert.equal(fs.existsSync(path.join(root, 'pages/FileBlamePage.tsx')), true, 'FileBlamePage exists')
+
+      // (26) v2.61 仓库内全部 7 大模块网页版功能回归测试
+      // 1) workflow_dispatch inputs YAML 解析器（choice / boolean / string / required / default）
+      const wfDispatchMod = load('utils/workflowDispatch.ts')
+      const sampleYaml = [
+        'name: Release Build',
+        'on:',
+        '  push:',
+        '    branches: [main]',
+        '  workflow_dispatch:',
+        '    inputs:',
+        '      env:',
+        '        description: "目标环境"',
+        '        type: choice',
+        '        required: true',
+        '        default: staging',
+        '        options:',
+        '          - staging',
+        '          - production',
+        '      dry_run:',
+        '        description: 仅演练不发布',
+        '        type: boolean',
+        '        default: true',
+        '      tag_name:',
+        '        description: 发布版本号',
+        '        required: false',
+        'jobs:',
+        '  build:',
+        '    runs-on: ubuntu-latest',
+      ].join('\n')
+      const parsedInputs = wfDispatchMod.parseWorkflowDispatchInputs(sampleYaml)
+      assert.equal(parsedInputs.length, 3, 'parses 3 workflow_dispatch inputs')
+      assert.deepEqual(parsedInputs[0], {
+        name: 'env',
+        description: '目标环境',
+        required: true,
+        defaultValue: 'staging',
+        type: 'choice',
+        options: ['staging', 'production'],
+      })
+      assert.equal(parsedInputs[1].type, 'boolean')
+      assert.equal(parsedInputs[1].defaultValue, 'true')
+      assert.equal(parsedInputs[2].type, 'string')
+      assert.deepEqual(wfDispatchMod.parseWorkflowDispatchInputs('on: [push]\njobs: {}'), [])
+      // 2) api/githubApi.ts 导出全部 7 大模块新增函数
+      const apiMod = load('api/githubApi.ts')
+      for (const fnName of [
+        'updateIssueComment',
+        'deleteIssueComment',
+        'listPullCommits',
+        'listPullReviewComments',
+        'requestPullReviewers',
+        'updatePullRequestBranch',
+        'createRepoMilestone',
+        'updateRepoMilestone',
+        'deleteRepoMilestone',
+        'cancelWorkflowRun',
+        'enableWorkflow',
+        'disableWorkflow',
+        'uploadReleaseAsset',
+        'deleteReleaseAsset',
+        'createRepoTag',
+        'deleteRepoTag',
+        'getBranchProtection',
+        'listCommitComments',
+        'addCommitComment',
+        'listRepoDiscussionCategories',
+        'createRepoDiscussion',
+        'toggleDiscussionUpvote',
+        'markDiscussionCommentAsAnswer',
+        'listRepoForks',
+        'getRepoFeatureFlags',
+        'updateRepoFeatureFlags',
+        'listRepoCollaborators',
+        'addRepoCollaborator',
+        'removeRepoCollaborator',
+        'listRepoWebhooks',
+        'createRepoWebhook',
+        'deleteRepoWebhook',
+        'listRepoActionsVariables',
+        'upsertRepoActionsVariable',
+        'deleteRepoActionsVariable',
+        'listRepoActionsSecrets',
+        'deleteRepoActionsSecret',
+        'listRepoDependabotAlerts',
+      ]) {
+        assert.equal(typeof apiMod[fnName], 'function', `api/githubApi.ts exports ${fnName}`)
+      }
+      // 3) 全部新增页面文件存在且主流程接入到位
+      for (const rel of [
+        'pages/MilestonesPage.tsx',
+        'pages/RefComparePage.tsx',
+        'pages/RepoForksPage.tsx',
+        'pages/RepoAdvancedSettingsPage.tsx',
+      ]) {
+        assert.equal(fs.existsSync(path.join(root, rel)), true, `${rel} exists`)
+      }
+      const workPageSrc = fs.readFileSync(path.join(root, 'pages/GitHubWorkPage.tsx'), 'utf8')
+      assert.ok(
+        workPageSrc.includes('MilestonesPage') &&
+        workPageSrc.includes('searchInput') &&
+        workPageSrc.includes('sortBy') &&
+        workPageSrc.includes('selectedMilestone'),
+        'GitHubWorkPage supports search, sorting, milestone filtering, and MilestonesPage'
+      )
+      const itemDetailSrc = fs.readFileSync(path.join(root, 'pages/GitHubItemDetailPage.tsx'), 'utf8')
+      assert.ok(
+        itemDetailSrc.includes('updateIssueComment') &&
+        itemDetailSrc.includes('deleteIssueComment') &&
+        itemDetailSrc.includes('listPullCommits') &&
+        itemDetailSrc.includes('requestPullReviewers') &&
+        itemDetailSrc.includes('updatePullRequestBranch'),
+        'GitHubItemDetailPage supports comment edit/delete/quote, PR commits, reviewers, and update branch'
+      )
+      const actionsPageSrc = fs.readFileSync(path.join(root, 'pages/ActionsPage.tsx'), 'utf8')
+      assert.ok(
+        actionsPageSrc.includes('cancelWorkflowRun') &&
+        actionsPageSrc.includes('parseWorkflowDispatchInputs') &&
+        actionsPageSrc.includes('disableWorkflow'),
+        'ActionsPage supports cancel, dynamic dispatch inputs, and workflow toggle'
+      )
+      const releasesPageSrc = fs.readFileSync(path.join(root, 'pages/ReleasesPage.tsx'), 'utf8')
+      assert.ok(
+        releasesPageSrc.includes('uploadReleaseAsset') &&
+        releasesPageSrc.includes('deleteReleaseAsset') &&
+        releasesPageSrc.includes('Source code (zip)') &&
+        releasesPageSrc.includes('加载更多 Releases'),
+        'ReleasesPage supports asset upload/delete, pagination, and source zip'
+      )
+      const branchesSrc = fs.readFileSync(path.join(root, 'pages/BranchesTagsPage.tsx'), 'utf8')
+      assert.ok(
+        branchesSrc.includes('RefComparePage') &&
+        branchesSrc.includes('createRepoTag') &&
+        branchesSrc.includes('getBranchProtection') &&
+        branchesSrc.includes('GitHubFilesPage'),
+        'BranchesTagsPage supports compare, tag CRUD, protection details, and file tree'
+      )
+      const commitDetailSrc = fs.readFileSync(path.join(root, 'pages/CommitDetailPage.tsx'), 'utf8')
+      assert.ok(
+        commitDetailSrc.includes('CommitSnapshotTreePage') &&
+        commitDetailSrc.includes('CommitSnapshotFilePage') &&
+        commitDetailSrc.includes('addCommitComment'),
+        'CommitDetailPage supports snapshot tree/file view and commit comments'
+      )
+      const discussionsSrc = fs.readFileSync(path.join(root, 'pages/DiscussionsPage.tsx'), 'utf8')
+      assert.ok(
+        discussionsSrc.includes('createRepoDiscussion') &&
+        discussionsSrc.includes('toggleDiscussionUpvote') &&
+        discussionsSrc.includes('markDiscussionCommentAsAnswer'),
+        'DiscussionsPage supports creating discussions, categories, upvotes, replies, and answers'
+      )
+      assert.ok(
+        repoDetailSrc.includes('RepoForksPage') && repoDetailSrc.includes('RepoAdvancedSettingsPage'),
+        'RepoDetailPage wires RepoForksPage and RepoAdvancedSettingsPage'
+      )
     }
   })
 

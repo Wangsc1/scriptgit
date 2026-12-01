@@ -1,5 +1,8 @@
 /**
- * pages/DiscussionsPage.tsx - GitHub Discussions 社区讨论浏览与回复页（v2.32）
+ * pages/DiscussionsPage.tsx - GitHub Discussions 社区讨论完整交互页（v2.61）
+ *
+ * - 列表页：支持按分类（Category）筛选、发起新讨论（Create Discussion）、分页加载
+ * - 详情页：支持给讨论与评论点赞（Upvote）、二级嵌套回复（Threaded Replies）与标记最佳答案（Mark as Answer）
  */
 
 import {
@@ -8,6 +11,8 @@ import {
   HStack,
   Image,
   List,
+  Menu,
+  Picker,
   ProgressView,
   Section,
   Spacer,
@@ -19,17 +24,25 @@ import {
   useState,
 } from "scripting"
 import type {
+  GitHubDiscussionCategory,
+  GitHubDiscussionComment,
   GitHubDiscussionDetail,
   GitHubDiscussionSummary,
 } from "../types/github"
 import {
   addDiscussionComment,
+  createRepoDiscussion,
   getRepoDiscussion,
+  listRepoDiscussionCategories,
   listRepoDiscussions,
+  markDiscussionCommentAsAnswer,
+  toggleDiscussionUpvote,
 } from "../api/githubApi"
 import { hasToken } from "../services/authStore"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
+import { FormRow } from "../components/FormRow"
+import { FormSheet } from "../components/FormSheet"
 import { GitHubMarkdown } from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
@@ -40,6 +53,7 @@ import {
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
+  COLOR_ORANGE,
   COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
@@ -80,10 +94,47 @@ function DiscussionDetailPage({
     return () => { aliveRef.current = false }
   }, [fullName, number])
 
-  async function handleReply() {
+  async function handleToggleDiscussionUpvote() {
+    if (!detail || !hasToken()) return
+    try {
+      const res = await toggleDiscussionUpvote(detail.id, Boolean(detail.viewerHasUpvoted))
+      if (!aliveRef.current) return
+      setDetail((prev) =>
+        prev
+          ? { ...prev, upvoteCount: res.upvoteCount, viewerHasUpvoted: res.viewerHasUpvoted }
+          : prev
+      )
+    } catch (e: any) {
+      if (aliveRef.current) showToast("点赞操作失败：" + String(e?.message || e), "error")
+    }
+  }
+
+  async function handleToggleCommentUpvote(comment: GitHubDiscussionComment) {
+    if (!detail || !hasToken()) return
+    try {
+      const res = await toggleDiscussionUpvote(comment.id, Boolean(comment.viewerHasUpvoted))
+      if (!aliveRef.current) return
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: prev.comments.map((c) =>
+                c.id === comment.id
+                  ? { ...c, upvoteCount: res.upvoteCount, viewerHasUpvoted: res.viewerHasUpvoted }
+                  : c
+              ),
+            }
+          : prev
+      )
+    } catch (e: any) {
+      if (aliveRef.current) showToast("点赞评论失败：" + String(e?.message || e), "error")
+    }
+  }
+
+  async function handleReply(replyToComment?: GitHubDiscussionComment) {
     if (!detail) return
     const text = await Dialog.prompt({
-      title: `回复讨论 #${detail.number}`,
+      title: replyToComment ? `回复 @${replyToComment.author.login}` : `回复讨论 #${detail.number}`,
       placeholder: "输入 Markdown 回复内容",
       confirmLabel: "发送",
       cancelLabel: "取消",
@@ -91,20 +142,76 @@ function DiscussionDetailPage({
     if (!text?.trim()) return
     setBusyMessage("正在发送回复…")
     try {
-      const created = await addDiscussionComment(detail.id, text)
+      const created = await addDiscussionComment(detail.id, text, replyToComment?.id)
+      if (!aliveRef.current) return
+      if (replyToComment) {
+        setDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                commentsCount: prev.commentsCount + 1,
+                comments: prev.comments.map((c) =>
+                  c.id === replyToComment.id
+                    ? {
+                        ...c,
+                        replies: [
+                          ...(c.replies || []),
+                          {
+                            id: created.id,
+                            body: created.body,
+                            author: created.author,
+                            createdAt: created.createdAt,
+                          },
+                        ],
+                      }
+                    : c
+                ),
+              }
+            : prev
+        )
+      } else {
+        setDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                commentsCount: prev.commentsCount + 1,
+                comments: [...prev.comments, created],
+              }
+            : prev
+        )
+      }
+      showToast("回复已发送", "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("回复失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleMarkAnswer(comment: GitHubDiscussionComment) {
+    if (!detail) return
+    const ok = await Dialog.confirm({
+      title: "标记为最佳回答？",
+      message: `将 @${comment.author.login} 的回复标记为本问答的最佳答案。`,
+      confirmLabel: "标记最佳答案",
+    })
+    if (ok !== true) return
+    setBusyMessage("正在标记最佳答案…")
+    try {
+      await markDiscussionCommentAsAnswer(comment.id)
       if (!aliveRef.current) return
       setDetail((prev) =>
         prev
           ? {
               ...prev,
-              commentsCount: prev.commentsCount + 1,
-              comments: [...prev.comments, created],
+              answered: true,
+              comments: prev.comments.map((c) => ({ ...c, isAnswer: c.id === comment.id })),
             }
           : prev
       )
-      showToast("回复已发送", "success")
+      showToast("已标记为最佳答案", "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("回复失败：" + String(e?.message || e), "error")
+      if (aliveRef.current) showToast("标记失败：" + String(e?.message || e), "error")
     } finally {
       if (aliveRef.current) setBusyMessage(null)
     }
@@ -180,6 +287,47 @@ function DiscussionDetailPage({
                   {detail.author.login} · {relativeTime(detail.createdAt)}
                 </Text>
               </HStack>
+              <HStack alignment="center" spacing={10}>
+                <Button
+                  buttonStyle="plain"
+                  disabled={!hasToken()}
+                  action={() => void handleToggleDiscussionUpvote()}
+                >
+                  <ZStack
+                    alignment="center"
+                    background={<Capsule fill={detail.viewerHasUpvoted ? SOFT_BG.blue : SOFT_BG.gray} />}
+                    fixedSize
+                  >
+                    <HStack alignment="center" spacing={4} padding={{ horizontal: 10, vertical: 4 }}>
+                      <Image
+                        systemName={detail.viewerHasUpvoted ? "arrowtriangle.up.fill" : "arrowtriangle.up"}
+                        font={11}
+                        foregroundStyle={detail.viewerHasUpvoted ? COLOR_ACCENT : COLOR_SECONDARY_LABEL}
+                      />
+                      <Text
+                        font={12}
+                        fontWeight="semibold"
+                        foregroundStyle={detail.viewerHasUpvoted ? COLOR_ACCENT : COLOR_LABEL}
+                      >
+                        {detail.upvoteCount ?? 0}
+                      </Text>
+                    </HStack>
+                  </ZStack>
+                </Button>
+                <Spacer />
+                {detail.url ? (
+                  <Button
+                    buttonStyle="plain"
+                    action={() => {
+                      if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+                        void Safari.openURL(detail.url)
+                      }
+                    }}
+                  >
+                    <Text font={12} foregroundStyle={COLOR_ACCENT}>在 GitHub 打开</Text>
+                  </Button>
+                ) : null}
+              </HStack>
             </VStack>
           </Section>
 
@@ -223,12 +371,85 @@ function DiscussionDetailPage({
                     <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
                       {relativeTime(c.createdAt)}
                     </Text>
+                    {hasToken() ? (
+                      <Menu label={<Image systemName="ellipsis" font={13} foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 4, vertical: 2 }} />}>
+                        <Button
+                          title={c.viewerHasUpvoted ? "取消点赞" : "点赞回复"}
+                          systemImage="arrowtriangle.up"
+                          action={() => void handleToggleCommentUpvote(c)}
+                        />
+                        <Button
+                          title="二级回复此评论"
+                          systemImage="arrowshape.turn.up.left"
+                          action={() => void handleReply(c)}
+                        />
+                        {detail.isAnswerable && !c.isAnswer ? (
+                          <Button
+                            title="标记为最佳回答"
+                            systemImage="checkmark.seal"
+                            action={() => void handleMarkAnswer(c)}
+                          />
+                        ) : null}
+                      </Menu>
+                    ) : null}
                   </HStack>
                   <GitHubMarkdown
                     content={c.body}
                     fullName={fullName}
                     onImageTap={(u) => setPreviewImage({ id: ++seqRef.current, url: u })}
                   />
+                  <HStack alignment="center" spacing={10}>
+                    <Button
+                      buttonStyle="plain"
+                      disabled={!hasToken()}
+                      action={() => void handleToggleCommentUpvote(c)}
+                    >
+                      <HStack alignment="center" spacing={3}>
+                        <Image
+                          systemName={c.viewerHasUpvoted ? "arrowtriangle.up.fill" : "arrowtriangle.up"}
+                          font={10}
+                          foregroundStyle={c.viewerHasUpvoted ? COLOR_ACCENT : COLOR_SECONDARY_LABEL}
+                        />
+                        <Text
+                          font={11}
+                          foregroundStyle={c.viewerHasUpvoted ? COLOR_ACCENT : COLOR_SECONDARY_LABEL}
+                        >
+                          {c.upvoteCount ?? 0}
+                        </Text>
+                      </HStack>
+                    </Button>
+                    {hasToken() ? (
+                      <Button buttonStyle="plain" action={() => void handleReply(c)}>
+                        <Text font={11} foregroundStyle={COLOR_ACCENT}>回复</Text>
+                      </Button>
+                    ) : null}
+                  </HStack>
+                  {c.replies && c.replies.length > 0 ? (
+                    <VStack
+                      alignment="leading"
+                      spacing={6}
+                      padding={{ leading: 14, top: 4 }}
+                    >
+                      {c.replies.map((r) => (
+                        <VStack key={r.id} alignment="leading" spacing={3}>
+                          <HStack alignment="center" spacing={5}>
+                            <AvatarView url={r.author.avatarUrl} size={15} />
+                            <Text font={12} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                              {r.author.login}
+                            </Text>
+                            <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                              {relativeTime(r.createdAt)}
+                            </Text>
+                          </HStack>
+                          <GitHubMarkdown
+                            content={r.body}
+                            fullName={fullName}
+                            onImageTap={(u) => setPreviewImage({ id: ++seqRef.current, url: u })}
+                          />
+                        </VStack>
+                      ))}
+                    </VStack>
+                  ) : null}
                 </VStack>
               ))
             )}
@@ -248,16 +469,45 @@ export function DiscussionsPage({
   initialNumber?: number
   onClose?: () => void
 }) {
+  const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [items, setItems] = useState<GitHubDiscussionSummary[]>([])
+  const [categories, setCategories] = useState<GitHubDiscussionCategory[]>([])
+  const [repositoryId, setRepositoryId] = useState("")
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("")
   const [cursor, setCursor] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectedNumber, setSelectedNumber] = useState<number | null>(initialNumber ?? null)
+
+  // 发起新讨论表单
+  const [showCreateSheet, setShowCreateSheet] = useState(false)
+  const [newCategoryId, setNewCategoryId] = useState("")
+  const [newTitle, setNewTitle] = useState("")
+  const [newBody, setNewBody] = useState("")
+  const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
+
   const aliveRef = useRef(true)
 
-  async function load(reset = true) {
+  async function loadCategories() {
+    if (!hasToken()) return
+    try {
+      const res = await listRepoDiscussionCategories(fullName)
+      if (!aliveRef.current) return
+      setRepositoryId(res.repositoryId)
+      setCategories(res.categories)
+      if (!newCategoryId && res.categories[0]?.id) {
+        setNewCategoryId(res.categories[0].id)
+      }
+    } catch {
+      // 无分类或未启用 Discussions
+    }
+  }
+
+  async function load(reset = true, categoryOverride?: string) {
+    const activeCat = categoryOverride !== undefined ? categoryOverride : selectedCategoryId
     if (reset) {
       setLoading(true)
       setError(null)
@@ -265,7 +515,12 @@ export function DiscussionsPage({
       setLoadingMore(true)
     }
     try {
-      const res = await listRepoDiscussions(fullName, reset ? null : cursor, 25)
+      const res = await listRepoDiscussions(
+        fullName,
+        reset ? null : cursor,
+        25,
+        activeCat || null
+      )
       if (!aliveRef.current) return
       setItems((prev) => (reset ? res.items : [...prev, ...res.items]))
       setCursor(res.endCursor)
@@ -282,21 +537,80 @@ export function DiscussionsPage({
 
   useEffect(() => {
     aliveRef.current = true
-    void load(true)
+    void loadCategories()
     return () => { aliveRef.current = false }
   }, [fullName])
+
+  useEffect(() => {
+    aliveRef.current = true
+    void load(true, selectedCategoryId)
+    return () => { aliveRef.current = false }
+  }, [fullName, selectedCategoryId])
+
+  function openCreateSheet() {
+    setNewTitle("")
+    setNewBody("")
+    setCreateError(null)
+    if (!newCategoryId && categories[0]?.id) setNewCategoryId(categories[0].id)
+    setShowCreateSheet(true)
+  }
+
+  async function handleCreateDiscussion() {
+    if (creating) return
+    if (!repositoryId || !newCategoryId) {
+      setCreateError("未获取到仓库或讨论分类信息，请刷新后重试")
+      return
+    }
+    if (!newTitle.trim() || !newBody.trim()) {
+      setCreateError("标题和正文不能为空")
+      return
+    }
+    setCreating(true)
+    setCreateError(null)
+    try {
+      const created = await createRepoDiscussion({
+        repositoryId,
+        categoryId: newCategoryId,
+        title: newTitle.trim(),
+        body: newBody.trim(),
+      })
+      if (!aliveRef.current) return
+      setShowCreateSheet(false)
+      showToast(`已发起讨论 #${created.number}`, "success")
+      setItems((prev) => [created, ...prev])
+      setSelectedNumber(created.number)
+    } catch (e: any) {
+      if (aliveRef.current) setCreateError("发起失败：" + String(e?.message || e))
+    } finally {
+      if (aliveRef.current) setCreating(false)
+    }
+  }
 
   return (
     <List
       navigationTitle="Discussions"
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={() => load(true)}
+      refreshable={() => Promise.all([load(true), loadCategories()]).then(() => {})}
+      toast={
+        toastState
+          ? {
+              isPresented: toastPresented,
+              onChanged: handleToastChanged,
+              content: toastContent(toastState.message, toastState.type),
+              duration: toastState.duration,
+              position: "top",
+            }
+          : undefined
+      }
       toolbar={{
         topBarLeading: onClose ? (
           <Button action={onClose}>
             <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
           </Button>
+        ) : undefined,
+        topBarTrailing: hasToken() && categories.length > 0 ? (
+          <Button title="发起讨论" systemImage="plus" action={openCreateSheet} />
         ) : undefined,
       }}
       navigationDestination={{
@@ -306,7 +620,64 @@ export function DiscussionsPage({
           <DiscussionDetailPage fullName={fullName} number={selectedNumber} />
         ) : <Text />,
       }}
+      sheet={{
+        isPresented: showCreateSheet,
+        onChanged: (presented: boolean) => {
+          if (!presented && !creating) {
+            setShowCreateSheet(false)
+            setCreateError(null)
+          }
+        },
+        content: (
+          <FormSheet
+            navigationTitle="发起新讨论"
+            confirmTitle={creating ? "发布中…" : "发布"}
+            confirmDisabled={creating || !newTitle.trim() || !newBody.trim() || !newCategoryId}
+            interactiveDismissDisabled={creating}
+            error={createError}
+            onCancel={() => { setShowCreateSheet(false); setCreateError(null) }}
+            onConfirm={() => void handleCreateDiscussion()}
+          >
+            <Section header={<Text>分类与标题</Text>}>
+              {categories.length > 0 ? (
+                <Picker title="讨论分类" value={newCategoryId} onChanged={setNewCategoryId}>
+                  {categories.map((cat) => (
+                    <Text key={cat.id} tag={cat.id}>
+                      {cat.name}{cat.isAnswerable ? "（问答）" : ""}
+                    </Text>
+                  ))}
+                </Picker>
+              ) : null}
+              <FormRow label="标题" value={newTitle} onChanged={setNewTitle} prompt="简明描述你的话题" />
+            </Section>
+            <Section header={<Text>正文（支持 Markdown）</Text>}>
+              <FormRow
+                label="内容"
+                value={newBody}
+                onChanged={setNewBody}
+                prompt="详细说明背景、问题或想法…"
+                multiline
+              />
+            </Section>
+          </FormSheet>
+        ),
+      }}
     >
+      {categories.length > 0 ? (
+        <Section>
+          <Picker
+            title="按分类筛选"
+            value={selectedCategoryId}
+            onChanged={setSelectedCategoryId}
+          >
+            <Text tag="">全部分类</Text>
+            {categories.map((cat) => (
+              <Text key={cat.id} tag={cat.id}>{cat.name}</Text>
+            ))}
+          </Picker>
+        </Section>
+      ) : null}
+
       {error ? (
         <Section>
           <Text foregroundStyle={COLOR_RED}>加载失败：{error}</Text>
@@ -336,37 +707,55 @@ export function DiscussionsPage({
           }
         >
           {items.length === 0 ? (
-            <Text foregroundStyle={COLOR_SECONDARY_LABEL}>该仓库未开启 Discussions 或暂无讨论</Text>
+            <Text foregroundStyle={COLOR_SECONDARY_LABEL}>该仓库未开启 Discussions 或暂无符合条件的讨论</Text>
           ) : (
-            items.map((d) => (
+            items.map((item) => (
               <Button
-                key={d.id}
+                key={item.id}
                 buttonStyle="plain"
                 frame={{ maxWidth: "infinity", alignment: "leading" }}
-                action={() => setSelectedNumber(d.number)}
+                action={() => setSelectedNumber(item.number)}
               >
-                <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
-                  <Image
-                    systemName={d.answered ? "checkmark.bubble.fill" : "bubble.left.and.bubble.right.fill"}
-                    font={15}
-                    foregroundStyle={d.answered ? COLOR_GREEN : COLOR_PURPLE}
-                  />
-                  <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                    <Text font={15} foregroundStyle={COLOR_LABEL} lineLimit={2}>{d.title}</Text>
-                    <HStack alignment="center" spacing={6}>
-                      <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                        #{d.number} · {d.categoryName} · {d.author.login} · {relativeTime(d.updatedAt)}
+                <VStack alignment="leading" spacing={5} padding={{ vertical: 3 }}>
+                  <HStack alignment="center" spacing={6}>
+                    <ZStack alignment="center" background={<Capsule fill={SOFT_BG.purple} />} fixedSize>
+                      <Text font={10} fontWeight="semibold" foregroundStyle={COLOR_PURPLE} padding={{ horizontal: 6, vertical: 2 }}>
+                        {item.categoryName}
                       </Text>
-                      {d.commentsCount > 0 ? (
-                        <HStack spacing={2}>
-                          <Image systemName="bubble.left" font={10} foregroundStyle={COLOR_SECONDARY_LABEL} />
-                          <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>{d.commentsCount}</Text>
-                        </HStack>
-                      ) : null}
+                    </ZStack>
+                    {item.answered ? (
+                      <ZStack alignment="center" background={<Capsule fill={SOFT_BG.green} />} fixedSize>
+                        <Text font={10} fontWeight="semibold" foregroundStyle={COLOR_GREEN} padding={{ horizontal: 6, vertical: 2 }}>
+                          已解答
+                        </Text>
+                      </ZStack>
+                    ) : null}
+                    <Spacer />
+                    <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                      #{item.number}
+                    </Text>
+                  </HStack>
+                  <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={2}>
+                    {item.title}
+                  </Text>
+                  <HStack alignment="center" spacing={6}>
+                    <AvatarView url={item.author.avatarUrl} size={15} />
+                    <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                      {item.author.login} · {relativeTime(item.updatedAt)}
+                    </Text>
+                    <Spacer />
+                    {(item.upvoteCount ?? 0) > 0 ? (
+                      <HStack alignment="center" spacing={2}>
+                        <Image systemName="arrowtriangle.up" font={10} foregroundStyle={COLOR_ORANGE} />
+                        <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>{item.upvoteCount}</Text>
+                      </HStack>
+                    ) : null}
+                    <HStack alignment="center" spacing={3}>
+                      <Image systemName="bubble.right" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                      <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>{item.commentsCount}</Text>
                     </HStack>
-                  </VStack>
-                  <Image systemName="chevron.right" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />
-                </HStack>
+                  </HStack>
+                </VStack>
               </Button>
             ))
           )}
@@ -375,3 +764,5 @@ export function DiscussionsPage({
     </List>
   )
 }
+
+export default DiscussionsPage

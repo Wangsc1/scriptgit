@@ -13,6 +13,7 @@ import {
   Image,
   List,
   Menu,
+  NavigationLink,
   Picker,
   ProgressView,
   Section,
@@ -29,11 +30,13 @@ import type {
   GitHubActor,
   GitHubComment,
   GitHubCommitFile,
+  GitHubCommitSummary,
   GitHubIssueItem,
   GitHubLabel,
   GitHubMilestone,
   GitHubPullCheckItem,
   GitHubPullReview,
+  GitHubPullReviewComment,
   GitHubPullReviewEvent,
   GitHubReaction,
   GitHubReactionContent,
@@ -44,7 +47,9 @@ import {
   addIssueReaction,
   createRepoLabel,
   deleteCommentReaction,
+  deleteIssueComment,
   deleteIssueReaction,
+  deleteRepoBranch,
   deleteRepoLabel,
   getIssueOrPull,
   getRepo,
@@ -52,7 +57,9 @@ import {
   listCommitCheckRuns,
   listIssueComments,
   listIssueReactions,
+  listPullCommits,
   listPullFiles,
+  listPullReviewComments,
   listPullReviews,
   listRepoAssignees,
   listRepoLabels,
@@ -60,12 +67,15 @@ import {
   lockIssue,
   markPullReadyForReview,
   mergePullRequest,
+  requestPullReviewers,
   submitPullReview,
   unlockIssue,
   updateIssueAssignees,
+  updateIssueComment,
   updateIssueItem,
   updateIssueMilestone,
   updateIssueState,
+  updatePullRequestBranch,
 } from "../api/githubApi"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
 import { DiffViewer } from "../components/DiffViewer"
@@ -81,8 +91,9 @@ import { useToast } from "../hooks/useToast"
 import { getVerifiedUser, hasToken } from "../services/authStore"
 import { getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
+import { CommitDetailPage } from "./CommitDetailPage"
 import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
-import { relativeTime } from "../utils/format"
+import { commitTitle, relativeTime, shortOid } from "../utils/format"
 import { CARD_BORDER, SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
@@ -215,7 +226,10 @@ export function GitHubItemDetailPage({
   const [comments, setComments] = useState<GitHubComment[]>([])
   const [prFiles, setPrFiles] = useState<GitHubCommitFile[]>([])
   const [prFilesLoaded, setPrFilesLoaded] = useState(false)
-  const [prTab, setPrTab] = useState<"discussion" | "files">("discussion")
+  const [prReviewComments, setPrReviewComments] = useState<GitHubPullReviewComment[]>([])
+  const [prCommits, setPrCommits] = useState<GitHubCommitSummary[]>([])
+  const [prCommitsLoaded, setPrCommitsLoaded] = useState(false)
+  const [prTab, setPrTab] = useState<"discussion" | "commits" | "files">("discussion")
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
@@ -318,24 +332,39 @@ export function GitHubItemDetailPage({
     return () => { aliveRef.current = false }
   }, [fullName, number])
 
-  async function handlePrTabChange(next: "discussion" | "files") {
+  async function handlePrTabChange(next: "discussion" | "commits" | "files") {
     setPrTab(next)
     if (next === "files" && !prFilesLoaded) {
       try {
-        const files = await listPullFiles(fullName, number)
+        const [files, revComments] = await Promise.all([
+          listPullFiles(fullName, number),
+          listPullReviewComments(fullName, number).catch(() => [] as GitHubPullReviewComment[]),
+        ])
         if (aliveRef.current) {
           setPrFiles(files)
+          setPrReviewComments(revComments)
           setPrFilesLoaded(true)
         }
       } catch (e: any) {
         if (aliveRef.current) showToast("加载 PR 文件改动失败：" + String(e?.message || e), "error")
       }
+    } else if (next === "commits" && !prCommitsLoaded) {
+      try {
+        const list = await listPullCommits(fullName, number)
+        if (aliveRef.current) {
+          setPrCommits(list)
+          setPrCommitsLoaded(true)
+        }
+      } catch (e: any) {
+        if (aliveRef.current) showToast("加载 PR 提交失败：" + String(e?.message || e), "error")
+      }
     }
   }
 
-  async function handleComment() {
+  async function handleComment(initialDraft = "") {
     const body = await Dialog.prompt({
       title: `评论 #${number}`,
+      defaultValue: initialDraft,
       placeholder: "输入 Markdown 评论内容",
       confirmLabel: "发送",
       cancelLabel: "取消",
@@ -349,6 +378,110 @@ export function GitHubItemDetailPage({
       showToast("评论已发送", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("评论失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleEditComment(comment: GitHubComment) {
+    const nextBody = await Dialog.prompt({
+      title: "编辑评论",
+      defaultValue: comment.body,
+      placeholder: "输入新的评论内容",
+      confirmLabel: "保存",
+      cancelLabel: "取消",
+    })
+    if (!nextBody?.trim() || nextBody.trim() === comment.body.trim()) return
+    setBusyMessage("正在保存评论…")
+    try {
+      const updated = await updateIssueComment(fullName, comment.id, nextBody)
+      if (!aliveRef.current) return
+      setComments((prev) => prev.map((c) => (c.id === comment.id ? updated : c)))
+      showToast("评论已更新", "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("编辑失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleDeleteComment(comment: GitHubComment) {
+    const ok = await Dialog.confirm({
+      title: "删除这条评论？",
+      message: "删除后将无法恢复。",
+      confirmLabel: "删除",
+    })
+    if (ok !== true) return
+    setBusyMessage("正在删除评论…")
+    try {
+      await deleteIssueComment(fullName, comment.id)
+      if (!aliveRef.current) return
+      setComments((prev) => prev.filter((c) => c.id !== comment.id))
+      showToast("评论已删除", "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("删除失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleRequestReviewers() {
+    if (!item || !item.isPullRequest) return
+    const input = await Dialog.prompt({
+      title: "指定审查人（Reviewers）",
+      message: "输入 GitHub 用户名（多人用英文逗号分隔）",
+      defaultValue: (item.requestedReviewers || []).map((r) => r.login).join(", "),
+      placeholder: "例如 alice, bob",
+      confirmLabel: "提交",
+      cancelLabel: "取消",
+    })
+    if (!input?.trim()) return
+    const logins = input.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean)
+    if (logins.length === 0) return
+    setBusyMessage("正在指定审查人…")
+    try {
+      const updated = await requestPullReviewers(fullName, number, logins)
+      if (!aliveRef.current) return
+      setItem((prev) => (prev ? { ...prev, requestedReviewers: updated.requestedReviewers ?? prev.requestedReviewers } : prev))
+      showToast("已发送审查请求", "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("指定失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleUpdatePrBranch() {
+    if (!item || !item.isPullRequest) return
+    setBusyMessage("正在更新 PR 分支…")
+    try {
+      const msg = await updatePullRequestBranch(fullName, number, item.headSha)
+      if (!aliveRef.current) return
+      showToast(msg || "已合并最新基线提交到 PR 分支", "success")
+      await load()
+    } catch (e: any) {
+      if (aliveRef.current) showToast("更新分支失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleDeleteMergedHeadBranch(branchToDelete?: string) {
+    const targetBranch = (branchToDelete || item?.headRef || "").trim()
+    if (!targetBranch) return
+    const ok = await Dialog.confirm({
+      title: `删除源分支「${targetBranch}」？`,
+      message: "该 PR 已合并，可安全删除旧的功能分支。",
+      confirmLabel: "删除分支",
+    })
+    if (ok !== true) return
+    setBusyMessage(`正在删除分支 ${targetBranch}…`)
+    try {
+      await deleteRepoBranch(fullName, targetBranch)
+      if (!aliveRef.current) return
+      showToast(`已删除分支 ${targetBranch}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("删除分支失败：" + String(e?.message || e), "error")
     } finally {
       if (aliveRef.current) setBusyMessage(null)
     }
@@ -985,7 +1118,23 @@ export function GitHubItemDetailPage({
               return (
                 <>
                   {item.isPullRequest && item.state === "open" && !item.merged ? (
-                    <Button title="提交代码审查（Review）" systemImage="checkmark.shield" action={openReviewSheet} />
+                    <>
+                      <Button title="提交代码审查（Review）" systemImage="checkmark.shield" action={openReviewSheet} />
+                      {allowRepoWrite ? (
+                        <>
+                          <Button title="指定审查人（Reviewers）" systemImage="person.2" action={() => void handleRequestReviewers()} />
+                          <Button title="更新 PR 分支（Update branch）" systemImage="arrow.triangle.2.circlepath" action={() => void handleUpdatePrBranch()} />
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {allowRepoWrite && item.isPullRequest && item.merged && item.headRef && item.headRef !== item.baseRef ? (
+                    <Button
+                      title={`删除已合并分支（${item.headRef}）`}
+                      systemImage="trash"
+                      role="destructive"
+                      action={() => void handleDeleteMergedHeadBranch(item.headRef)}
+                    />
                   ) : null}
                   {item.isPullRequest && item.draft && item.state === "open" && (allowRepoWrite || isAuthor) ? (
                     <Button
@@ -1187,14 +1336,53 @@ export function GitHubItemDetailPage({
                 value={prTab}
                 options={[
                   { value: "discussion" as const, title: `讨论（${comments.length}）` },
-                  { value: "files" as const, title: "文件改动" },
+                  { value: "commits" as const, title: prCommitsLoaded ? `提交（${prCommits.length}）` : "提交" },
+                  { value: "files" as const, title: prFilesLoaded ? `改动（${prFiles.length}）` : "改动" },
                 ]}
                 onChanged={(v) => void handlePrTabChange(v)}
               />
             </Section>
           ) : null}
 
-          {item.isPullRequest && prTab === "files" ? (
+          {item.isPullRequest && prTab === "commits" ? (
+            !prCommitsLoaded ? (
+              <Section>
+                <HStack spacing={8}>
+                  <ProgressView />
+                  <Text foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载 PR 提交…</Text>
+                </HStack>
+              </Section>
+            ) : prCommits.length === 0 ? (
+              <Section>
+                <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无提交记录</Text>
+              </Section>
+            ) : (
+              <Section header={<Text>PR 提交（{prCommits.length}）</Text>}>
+                {prCommits.map((c) => (
+                  <NavigationLink
+                    key={c.sha}
+                    destination={<CommitDetailPage fullName={fullName} sha={c.sha} />}
+                  >
+                    <VStack alignment="leading" spacing={3} padding={{ vertical: 3 }}>
+                      <Text font={14} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={2}>
+                        {commitTitle(c.message)}
+                      </Text>
+                      <HStack alignment="center" spacing={6}>
+                        <AvatarView url={c.authorAvatarUrl} size={15} />
+                        <Text font={11.5} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                          {c.authorLogin || c.authorName} · {relativeTime(c.date)}
+                        </Text>
+                        <Spacer />
+                        <Text font={{ name: "Menlo", size: 10.5 }} foregroundStyle={COLOR_ACCENT}>
+                          {shortOid(c.sha)}
+                        </Text>
+                      </HStack>
+                    </VStack>
+                  </NavigationLink>
+                ))}
+              </Section>
+            )
+          ) : item.isPullRequest && prTab === "files" ? (
             !prFilesLoaded ? (
               <Section>
                 <HStack spacing={8}>
@@ -1207,27 +1395,50 @@ export function GitHubItemDetailPage({
                 <Text foregroundStyle={COLOR_SECONDARY_LABEL}>没有文件改动</Text>
               </Section>
             ) : (
-              parsedPrFiles.map(({ file, diff }) => (
-                <Section
-                  key={file.filename}
-                  header={
-                    <HStack alignment="center" spacing={6}>
-                      <Text font="caption" foregroundStyle={COLOR_LABEL} lineLimit={1}>{file.filename}</Text>
-                      <Spacer />
-                      {file.additions > 0 ? <Text font="caption" foregroundStyle={COLOR_GREEN}>+{file.additions}</Text> : null}
-                      {file.deletions > 0 ? <Text font="caption" foregroundStyle={COLOR_RED}>-{file.deletions}</Text> : null}
-                    </HStack>
-                  }
-                >
-                  {diff.binary ? (
-                    <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>二进制文件变更</Text>
-                  ) : diff.lines.length === 0 ? (
-                    <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>改动过大或无文本行差异</Text>
-                  ) : (
-                    <DiffViewer diff={diff} compact />
-                  )}
-                </Section>
-              ))
+              parsedPrFiles.map(({ file, diff }) => {
+                const fileRevComments = prReviewComments.filter((rc) => rc.path === file.filename)
+                return (
+                  <Section
+                    key={file.filename}
+                    header={
+                      <HStack alignment="center" spacing={6}>
+                        <Text font="caption" foregroundStyle={COLOR_LABEL} lineLimit={1}>{file.filename}</Text>
+                        <Spacer />
+                        {file.additions > 0 ? <Text font="caption" foregroundStyle={COLOR_GREEN}>+{file.additions}</Text> : null}
+                        {file.deletions > 0 ? <Text font="caption" foregroundStyle={COLOR_RED}>-{file.deletions}</Text> : null}
+                      </HStack>
+                    }
+                  >
+                    {diff.binary ? (
+                      <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>二进制文件变更</Text>
+                    ) : diff.lines.length === 0 ? (
+                      <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>改动过大或无文本行差异</Text>
+                    ) : (
+                      <DiffViewer diff={diff} compact />
+                    )}
+                    {fileRevComments.map((rc) => (
+                      <VStack key={rc.id} alignment="leading" spacing={4} padding={{ vertical: 4 }}>
+                        <HStack alignment="center" spacing={6}>
+                          <AvatarView url={rc.author.avatarUrl} size={16} />
+                          <Text font={12} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                            {rc.author.login}
+                          </Text>
+                          {rc.line != null ? (
+                            <Text font={{ name: "Menlo", size: 10 }} foregroundStyle={COLOR_ACCENT}>
+                              L{rc.line}
+                            </Text>
+                          ) : null}
+                          <Spacer />
+                          <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                            {relativeTime(rc.createdAt)}
+                          </Text>
+                        </HStack>
+                        <GitHubMarkdown content={rc.body} fullName={fullName} onImageTap={setPreviewUrl} />
+                      </VStack>
+                    ))}
+                  </Section>
+                )
+              })
             )
           ) : (
             <>
@@ -1259,27 +1470,71 @@ export function GitHubItemDetailPage({
                 {comments.length === 0 ? (
                   <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无评论</Text>
                 ) : (
-                  comments.map((comment) => (
-                    <VStack key={comment.id} alignment="leading" spacing={6} padding={{ vertical: 4 }}>
-                      <HStack alignment="center" spacing={6}>
-                        <AvatarView url={comment.author.avatarUrl} size={18} />
-                        <Text font="caption" fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
-                          {comment.author.login}
-                        </Text>
-                        <Spacer />
-                        <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                          {relativeTime(comment.createdAt)}
-                        </Text>
-                      </HStack>
-                      <GitHubMarkdown content={comment.body} fullName={fullName} onImageTap={setPreviewUrl} />
-                      <ReactionBar
-                        reactions={commentReactions[comment.id] || []}
-                        currentLogin={getVerifiedUser()?.login || ""}
-                        canReact={hasToken()}
-                        onToggle={(c) => void handleToggleCommentReaction(comment.id, c)}
-                      />
-                    </VStack>
-                  ))
+                  comments.map((comment) => {
+                    const me = (getVerifiedUser()?.login || "").toLowerCase()
+                    const isMine = Boolean(me && comment.author.login.toLowerCase() === me)
+                    const canManageComment = isMine || Boolean(canWrite ?? resolvedCanWrite)
+                    return (
+                      <VStack key={comment.id} alignment="leading" spacing={6} padding={{ vertical: 4 }}>
+                        <HStack alignment="center" spacing={6}>
+                          <AvatarView url={comment.author.avatarUrl} size={18} />
+                          <Text font="caption" fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                            {comment.author.login}
+                          </Text>
+                          <Spacer />
+                          <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                            {relativeTime(comment.createdAt)}
+                          </Text>
+                          {hasToken() ? (
+                            <Menu label={<Image systemName="ellipsis" font={13} foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 4 }} />}>
+                              <Button
+                                title="引用回复"
+                                systemImage="text.quote"
+                                action={() => {
+                                  const quoted = comment.body
+                                    .split("\n")
+                                    .slice(0, 6)
+                                    .map((line) => `> ${line}`)
+                                    .join("\n")
+                                  void handleComment(`${quoted}\n\n`)
+                                }}
+                              />
+                              <Button
+                                title="复制评论"
+                                systemImage="doc.on.doc"
+                                action={async () => {
+                                  await Pasteboard.setString(comment.body)
+                                  showToast("已复制评论", "success")
+                                }}
+                              />
+                              {canManageComment ? (
+                                <>
+                                  <Button
+                                    title="编辑评论"
+                                    systemImage="pencil"
+                                    action={() => void handleEditComment(comment)}
+                                  />
+                                  <Button
+                                    title="删除评论"
+                                    systemImage="trash"
+                                    role="destructive"
+                                    action={() => void handleDeleteComment(comment)}
+                                  />
+                                </>
+                              ) : null}
+                            </Menu>
+                          ) : null}
+                        </HStack>
+                        <GitHubMarkdown content={comment.body} fullName={fullName} onImageTap={setPreviewUrl} />
+                        <ReactionBar
+                          reactions={commentReactions[comment.id] || []}
+                          currentLogin={getVerifiedUser()?.login || ""}
+                          canReact={hasToken()}
+                          onToggle={(c) => void handleToggleCommentReaction(comment.id, c)}
+                        />
+                      </VStack>
+                    )
+                  })
                 )}
               </Section>
             </>

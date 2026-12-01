@@ -95,20 +95,30 @@ const ui = new Proxy(hooks, {
   },
 })
 
-function load(relative, mocks = {}) {
+const transpileCache = new Map()
+
+function load(relative, mocks = {}, moduleCache = new Map()) {
   const filename = path.join(root, relative)
-  const result = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2020,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.React,
-      jsxFactory: '__jsx',
-      jsxFragmentFactory: '__fragment',
-    },
-    fileName: filename,
-    reportDiagnostics: true,
-  })
+  if (moduleCache.has(filename)) return moduleCache.get(filename).exports
+  const source = fs.readFileSync(filename, 'utf8')
+  let compiled = transpileCache.get(filename)
+  if (!compiled || compiled.source !== source) {
+    const result = ts.transpileModule(source, {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2020,
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React,
+        jsxFactory: '__jsx',
+        jsxFragmentFactory: '__fragment',
+      },
+      fileName: filename,
+      reportDiagnostics: true,
+    })
+    compiled = { source, code: result.outputText }
+    transpileCache.set(filename, compiled)
+  }
   const mod = { exports: {} }
+  moduleCache.set(filename, mod)
   const req = (name) => {
     if (Object.hasOwn(mocks, name)) return mocks[name]
     if (name === 'scripting') return ui
@@ -116,13 +126,13 @@ function load(relative, mocks = {}) {
       const base = path.resolve(path.dirname(filename), name)
       for (const ext of ['', '.ts', '.tsx', '.js']) {
         if (fs.existsSync(base + ext) && fs.statSync(base + ext).isFile()) {
-          return load(path.relative(root, base + ext), mocks)
+          return load(path.relative(root, base + ext), mocks, moduleCache)
         }
       }
     }
     throw new Error('Unmocked dependency: ' + name + ' from ' + relative)
   }
-  new Function('require', 'module', 'exports', result.outputText)(req, mod, mod.exports)
+  new Function('require', 'module', 'exports', compiled.code)(req, mod, mod.exports)
   return mod.exports
 }
 

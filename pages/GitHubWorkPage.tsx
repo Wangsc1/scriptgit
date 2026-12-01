@@ -3,11 +3,13 @@ import {
   HStack,
   Image,
   List,
+  Menu,
   Picker,
   ProgressView,
   Section,
   Spacer,
   Text,
+  TextField,
   Toggle,
   VStack,
   useEffect,
@@ -19,6 +21,7 @@ import type {
   GitHubIssueFilter,
   GitHubIssueItem,
   GitHubLabel,
+  GitHubMilestone,
 } from "../types/github"
 import {
   compareRepoBranches,
@@ -27,6 +30,7 @@ import {
   listIssuesOrPulls,
   listRepoBranches,
   listRepoLabels,
+  listRepoMilestones,
   loadRepoIssueTemplate,
 } from "../api/githubApi"
 import { getVerifiedUser, hasToken } from "../services/authStore"
@@ -40,6 +44,7 @@ import { GitHubLabelPills } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubItemDetailPage } from "./GitHubItemDetailPage"
+import { MilestonesPage } from "./MilestonesPage"
 import { relativeTime } from "../utils/format"
 import {
   COLOR_ACCENT,
@@ -143,8 +148,13 @@ export function GitHubWorkPage({
       : canWriteRepo(snapRepo, fullName, getVerifiedUser()?.login || "")
   const [kind] = useState<ItemKind>(initialKind as ItemKind)
   const [filter, setFilter] = useState<FilterTab>(0)
+  const [sortBy, setSortBy] = useState<"updated" | "created" | "comments">("updated")
+  const [searchInput, setSearchInput] = useState("")
+  const [appliedQuery, setAppliedQuery] = useState("")
   const [selectedLabel, setSelectedLabel] = useState<string>("")
+  const [selectedMilestone, setSelectedMilestone] = useState<string>("")
   const [repoLabels, setRepoLabels] = useState<GitHubLabel[]>([])
+  const [repoMilestones, setRepoMilestones] = useState<GitHubMilestone[]>([])
   const [items, setItems] = useState<GitHubIssueItem[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -160,6 +170,7 @@ export function GitHubWorkPage({
   }>({ navTitle: "新建 Issue", title: "", body: "" })
   const [createError, setCreateError] = useState<string | null>(null)
   const [selectedNumber, setSelectedNumber] = useState<number | null>(null)
+  const [showMilestones, setShowMilestones] = useState(false)
 
   // 新建 Pull Request 表单状态
   const [showCreatePr, setShowCreatePr] = useState(false)
@@ -245,7 +256,10 @@ export function GitHubWorkPage({
     reset = true,
     targetFilter: FilterTab = filter,
     targetKind: ItemKind = kind,
-    targetLabel: string = selectedLabel
+    targetLabel: string = selectedLabel,
+    targetQuery: string = appliedQuery,
+    targetSort: "updated" | "created" | "comments" = sortBy,
+    targetMilestone: string = selectedMilestone
   ) {
     const request = ++requestRef.current
     const nextPage = reset ? 1 : page + 1
@@ -257,7 +271,12 @@ export function GitHubWorkPage({
         FILTER_VALUES[targetFilter],
         nextPage,
         PAGE_SIZE,
-        targetLabel || undefined
+        targetLabel || undefined,
+        {
+          query: targetQuery || undefined,
+          sort: targetSort,
+          milestone: targetMilestone || undefined,
+        }
       )
       if (request !== requestRef.current) return
       setItems((current) =>
@@ -279,11 +298,14 @@ export function GitHubWorkPage({
 
   useEffect(() => {
     let alive = true
-    void listRepoLabels(fullName)
-      .then((list) => {
-        if (alive) setRepoLabels(list)
-      })
-      .catch(() => {})
+    void Promise.allSettled([
+      listRepoLabels(fullName),
+      listRepoMilestones(fullName, "open"),
+    ]).then(([lblRes, msRes]) => {
+      if (!alive) return
+      if (lblRes.status === "fulfilled") setRepoLabels(lblRes.value)
+      if (msRes.status === "fulfilled") setRepoMilestones(msRes.value)
+    })
     return () => { alive = false }
   }, [fullName])
 
@@ -293,7 +315,7 @@ export function GitHubWorkPage({
     return () => {
       requestRef.current++
     }
-  }, [fullName, filter, kind, selectedLabel])
+  }, [fullName, filter, kind, selectedLabel, appliedQuery, sortBy, selectedMilestone])
 
   async function openCreatePrSheet() {
     setPrCreateError(null)
@@ -425,34 +447,65 @@ export function GitHubWorkPage({
             <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
           </Button>
         ) : undefined,
-        topBarTrailing: hasToken() && !snapRepo?.archived ? (
-          kind === 0 ? (
-            <Button
-              title="新建 Issue"
-              systemImage="plus"
-              action={() => {
-                setCreateError(null)
-                setIssuePreset({ navTitle: "新建 Issue", title: "", body: "" })
-                setShowCreate(true)
-              }}
-              disabled={creating}
-            />
-          ) : kind === 1 && effectiveCanWrite ? (
-            <Button
-              title="新建 PR"
-              systemImage="plus"
-              action={() => void openCreatePrSheet()}
-              disabled={creating}
-            />
-          ) : undefined
-        ) : undefined,
+        topBarTrailing: (
+          <HStack alignment="center" spacing={10}>
+            <Menu label={<Image systemName="ellipsis.circle" font={16} foregroundStyle={COLOR_LABEL} />}>
+              <Button
+                title="管理里程碑"
+                systemImage="flag"
+                action={() => setShowMilestones(true)}
+              />
+              <Button
+                title="按最近更新排序"
+                systemImage={sortBy === "updated" ? "checkmark" : "clock"}
+                action={() => setSortBy("updated")}
+              />
+              <Button
+                title="按最新创建排序"
+                systemImage={sortBy === "created" ? "checkmark" : "calendar"}
+                action={() => setSortBy("created")}
+              />
+              <Button
+                title="按最多评论排序"
+                systemImage={sortBy === "comments" ? "checkmark" : "bubble.left.and.bubble.right"}
+                action={() => setSortBy("comments")}
+              />
+            </Menu>
+            {hasToken() && !snapRepo?.archived ? (
+              kind === 0 ? (
+                <Button
+                  title="新建 Issue"
+                  systemImage="plus"
+                  action={() => {
+                    setCreateError(null)
+                    setIssuePreset({ navTitle: "新建 Issue", title: "", body: "" })
+                    setShowCreate(true)
+                  }}
+                  disabled={creating}
+                />
+              ) : kind === 1 && effectiveCanWrite ? (
+                <Button
+                  title="新建 PR"
+                  systemImage="plus"
+                  action={() => void openCreatePrSheet()}
+                  disabled={creating}
+                />
+              ) : null
+            ) : null}
+          </HStack>
+        ),
       }}
       navigationDestination={{
-        isPresented: selectedNumber != null,
+        isPresented: selectedNumber != null || showMilestones,
         onChanged: (presented: boolean) => {
-          if (!presented) setSelectedNumber(null)
+          if (!presented) {
+            setSelectedNumber(null)
+            setShowMilestones(false)
+          }
         },
-        content: selectedNumber != null ? (
+        content: showMilestones ? (
+          <MilestonesPage fullName={fullName} canWrite={effectiveCanWrite} />
+        ) : selectedNumber != null ? (
           <GitHubItemDetailPage
             key={`${fullName}-${selectedNumber}`}
             fullName={fullName}
@@ -560,6 +613,27 @@ export function GitHubWorkPage({
       }
     >
       <Section>
+        <HStack alignment="center" spacing={8}>
+          <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+          <TextField
+            title={`搜索 ${sectionTitle}（支持关键词或 author:xxx）`}
+            value={searchInput}
+            onChanged={setSearchInput}
+            onSubmit={() => setAppliedQuery(searchInput.trim())}
+          />
+          {searchInput || appliedQuery ? (
+            <Button
+              title="清除"
+              action={() => {
+                setSearchInput("")
+                setAppliedQuery("")
+              }}
+            />
+          ) : null}
+          {searchInput.trim() && searchInput.trim() !== appliedQuery ? (
+            <Button title="搜索" action={() => setAppliedQuery(searchInput.trim())} />
+          ) : null}
+        </HStack>
         <Picker
           title="状态"
           value={filter}
@@ -578,6 +652,18 @@ export function GitHubWorkPage({
             <Text tag="">全部标签</Text>
             {repoLabels.map((lbl) => (
               <Text key={lbl.name} tag={lbl.name}>{lbl.name}</Text>
+            ))}
+          </Picker>
+        ) : null}
+        {repoMilestones.length > 0 ? (
+          <Picker
+            title="里程碑筛选"
+            value={selectedMilestone}
+            onChanged={(value: string) => setSelectedMilestone(value)}
+          >
+            <Text tag="">全部里程碑</Text>
+            {repoMilestones.map((m) => (
+              <Text key={m.number} tag={m.title}>{m.title}</Text>
             ))}
           </Picker>
         ) : null}

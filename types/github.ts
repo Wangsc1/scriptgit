@@ -43,6 +43,7 @@ export interface GitHubIssueItem {
   headRef?: string
   headSha?: string
   baseRef?: string
+  requestedReviewers?: GitHubActor[]
 }
 
 export interface GitHubComment {
@@ -419,6 +420,88 @@ export interface GitHubBranchCompare {
   totalCommits: number
   commits: GitHubCommitSummary[]
   filesCount: number
+  files?: GitHubCommitFile[]
+}
+
+export interface GitHubPullReviewComment {
+  id: number
+  path: string
+  line: number | null
+  side?: string
+  body: string
+  author: GitHubActor
+  createdAt: string
+  diffHunk?: string
+}
+
+export interface GitHubBranchProtection {
+  protected: boolean
+  enforceAdmins: boolean
+  requiredApprovingReviews: number
+  dismissStaleReviews: boolean
+  allowForcePushes: boolean
+  allowDeletions: boolean
+  requiredStatusChecks: string[]
+}
+
+export interface GitHubCommitComment {
+  id: number
+  body: string
+  path?: string
+  line?: number | null
+  author: GitHubActor
+  createdAt: string
+}
+
+export interface GitHubCollaborator {
+  login: string
+  avatarUrl: string
+  roleName: string
+  permissions?: { admin: boolean; push: boolean; pull: boolean }
+}
+
+export interface GitHubWebhook {
+  id: number
+  name: string
+  active: boolean
+  url: string
+  events: string[]
+  contentType: string
+  lastStatus?: string
+}
+
+export interface GitHubActionsVariable {
+  name: string
+  value: string
+  updatedAt: string
+}
+
+export interface GitHubActionsSecret {
+  name: string
+  updatedAt: string
+}
+
+export interface GitHubDependabotAlert {
+  number: number
+  state: string
+  severity: string
+  packageName: string
+  ecosystem: string
+  summary: string
+  patchedVersion?: string
+  htmlUrl: string
+  createdAt: string
+}
+
+export interface GitHubRepoFeatureFlags {
+  hasIssues: boolean
+  hasWiki: boolean
+  hasDiscussions: boolean
+  hasProjects: boolean
+  allowMergeCommit: boolean
+  allowSquashMerge: boolean
+  allowRebaseMerge: boolean
+  deleteBranchOnMerge: boolean
 }
 
 export type GitHubPullReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT"
@@ -519,20 +602,38 @@ export interface UpdateGitHubReleaseInput {
   prerelease?: boolean
 }
 
+export interface GitHubDiscussionCategory {
+  id: string
+  name: string
+  emoji: string
+  description: string
+  isAnswerable: boolean
+}
+
 export interface GitHubDiscussionSummary {
   id: string
   number: number
   title: string
+  categoryId?: string
   categoryName: string
   categoryEmoji: string
+  isAnswerable?: boolean
   author: GitHubActor
   commentsCount: number
   upvoteCount: number
+  viewerHasUpvoted?: boolean
   answered: boolean
   closed: boolean
   createdAt: string
   updatedAt: string
   url: string
+}
+
+export interface GitHubDiscussionReply {
+  id: string
+  body: string
+  author: GitHubActor
+  createdAt: string
 }
 
 export interface GitHubDiscussionComment {
@@ -541,6 +642,7 @@ export interface GitHubDiscussionComment {
   author: GitHubActor
   createdAt: string
   isAnswer: boolean
+  replies?: GitHubDiscussionReply[]
 }
 
 export interface GitHubDiscussionDetail extends GitHubDiscussionSummary {

@@ -75,6 +75,8 @@ export function RemoteCommitsPage({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [query, setQuery] = useState("")
+  const [authorFilter, setAuthorFilter] = useState("")
+  const [appliedAuthor, setAppliedAuthor] = useState("")
   const [error, setError] = useState<string | null>(null)
 
   const aliveRef = useRef(true)
@@ -110,8 +112,15 @@ export function RemoteCommitsPage({
     }
   }
 
-  async function fetchPage(targetBranch: string, nextPage: number, reset: boolean, seqOverride?: number) {
+  async function fetchPage(
+    targetBranch: string,
+    nextPage: number,
+    reset: boolean,
+    seqOverride?: number,
+    authorOverride?: string
+  ) {
     const seq = seqOverride ?? ++reqRef.current
+    const effectiveAuthor = (authorOverride !== undefined ? authorOverride : appliedAuthor).trim()
     if (reset) {
       setLoading(true)
       setError(null)
@@ -122,6 +131,7 @@ export function RemoteCommitsPage({
       const res = await listRepoCommits(fullName, {
         sha: targetBranch || undefined,
         path: filePath || undefined,
+        author: effectiveAuthor || undefined,
         page: nextPage,
         perPage: 25,
       })
@@ -232,9 +242,38 @@ export function RemoteCommitsPage({
       >
         <HStack alignment="center" spacing={8}>
           <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-          <TextField title="筛选提交信息、作者或 SHA" value={query} onChanged={setQuery} />
+          <TextField title="本地筛选提交信息 / SHA" value={query} onChanged={setQuery} />
           {query ? (
             <Button buttonStyle="plain" action={() => setQuery("")}>
+              <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+            </Button>
+          ) : null}
+        </HStack>
+        <HStack alignment="center" spacing={8}>
+          <Image systemName="person.crop.circle" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+          <TextField
+            title="按作者远端检索（用户名或邮箱）"
+            value={authorFilter}
+            onChanged={setAuthorFilter}
+          />
+          {authorFilter.trim() !== appliedAuthor ? (
+            <Button
+              title="查询"
+              action={() => {
+                const next = authorFilter.trim()
+                setAppliedAuthor(next)
+                void fetchPage(branch, 1, true, undefined, next)
+              }}
+            />
+          ) : appliedAuthor ? (
+            <Button
+              buttonStyle="plain"
+              action={() => {
+                setAuthorFilter("")
+                setAppliedAuthor("")
+                void fetchPage(branch, 1, true, undefined, "")
+              }}
+            >
               <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
             </Button>
           ) : null}

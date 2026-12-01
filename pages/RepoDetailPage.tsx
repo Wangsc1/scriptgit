@@ -114,6 +114,8 @@ import { CommitDetailPage } from "./CommitDetailPage"
 import { GistDetailPage } from "./GistDetailPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
+import { RepoForksPage } from "./RepoForksPage"
+import { RepoAdvancedSettingsPage } from "./RepoAdvancedSettingsPage"
 import {
   MemberProfilePage,
   RepoContributorsPage,
@@ -154,6 +156,7 @@ function actionRunBrief(run: ActionRun): { icon: string; color: any; label: stri
 
 function NavItemRow({
   icon,
+  iconNode,
   title,
   subtitle,
   trailing,
@@ -162,6 +165,7 @@ function NavItemRow({
   bgColor,
 }: {
   icon: string
+  iconNode?: VirtualNode
   title: string
   subtitle?: string
   trailing?: string
@@ -177,7 +181,9 @@ function NavItemRow({
         background={<RoundedRectangle cornerRadius={8} fill={bgColor} />}
         fixedSize
       >
-        <Image systemName={icon} font={14} fontWeight="semibold" foregroundStyle={fgColor as any} />
+        {iconNode ?? (
+          <Image systemName={icon} font={14} fontWeight="semibold" foregroundStyle={fgColor as any} />
+        )}
       </ZStack>
       <VStack alignment="leading" spacing={2}>
         <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
@@ -360,6 +366,7 @@ export function RepoDetailPage({
     | { kind: "editor"; navId: number; fullName: string; branch: string; file: RemoteTextFile; readOnly: boolean; isReadme: boolean }
     | { kind: "tree_dir"; fullName: string; branch: string; dirPath: string; canWrite: boolean }
     | { kind: "work_list"; fullName: string; initialKind: 0 | 1 }
+    | { kind: "advanced_settings"; fullName: string; canAdmin: boolean }
     | null
   >(null)
   const navSeqRef = useRef(0)
@@ -1579,6 +1586,12 @@ export function RepoDetailPage({
             initialKind={navTarget.initialKind}
             canWrite={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canWrite : false}
           />
+        ) : navTarget?.kind === "advanced_settings" ? (
+          <RepoAdvancedSettingsPage
+            key={`${navTarget.fullName}-adv-settings`}
+            fullName={navTarget.fullName}
+            canAdmin={navTarget.canAdmin}
+          />
         ) : <Text />,
       }}
       fullScreenCover={{
@@ -1737,6 +1750,13 @@ export function RepoDetailPage({
                 showToast("已复制链接", "success")
               }}
             />
+            {hasToken() ? (
+              <Button
+                title="高级设置与安全中心"
+                systemImage="gearshape.2"
+                action={() => setNavTarget({ kind: "advanced_settings", fullName, canAdmin })}
+              />
+            ) : null}
             <Button
               title="在浏览器中打开"
               systemImage="safari"
@@ -2223,6 +2243,44 @@ export function RepoDetailPage({
               trailing={repo?.subscribersCount != null ? String(repo.subscribersCount) : undefined}
               fgColor={{ light: "#b58100", dark: "#ffd60a" }}
               bgColor={BADGE_BG.amber}
+            />
+          </NavigationLink>
+        ) : null}
+
+        {moreExpanded ? (
+          <NavigationLink
+            destination={
+              <RepoForksPage
+                fullName={fullName}
+                renderRepoDestination={renderMemberRepoDestination}
+              />
+            }
+          >
+            <NavItemRow
+              icon="arrow.triangle.branch"
+              iconNode={<ForkIcon size={15} lightColor="#248a3d" darkColor="#30d158" />}
+              title="Fork 列表"
+              trailing={repo?.forksCount != null ? String(repo.forksCount) : undefined}
+              fgColor={COLOR_GREEN}
+              bgColor={BADGE_BG.green}
+            />
+          </NavigationLink>
+        ) : null}
+
+        {moreExpanded && hasToken() ? (
+          <NavigationLink
+            destination={
+              <RepoAdvancedSettingsPage
+                fullName={fullName}
+                canAdmin={canAdmin}
+              />
+            }
+          >
+            <NavItemRow
+              icon="shield.lefthalf.filled"
+              title="高级设置与安全"
+              fgColor={COLOR_PURPLE}
+              bgColor={BADGE_BG.purple}
             />
           </NavigationLink>
         ) : null}

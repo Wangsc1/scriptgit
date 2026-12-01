@@ -22,12 +22,15 @@ import {
 } from "scripting"
 import {
   createRepoRelease,
+  deleteReleaseAsset,
   deleteRepoRelease,
   generateReleaseNotes,
   getRepo,
   listRepoReleases,
   resolveReleaseAssetDownload,
+  resolveRepoArchiveDownload,
   updateRepoRelease,
+  uploadReleaseAsset,
 } from "../api/githubApi"
 import type { GitHubRelease } from "../types/github"
 import { getVerifiedUser, hasToken } from "../services/authStore"
@@ -81,6 +84,9 @@ export function ReleasesPage({
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [releases, setReleases] = useState<GitHubRelease[]>([])
+  const [page, setPage] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
@@ -114,16 +120,100 @@ export function ReleasesPage({
 
   const aliveRef = useRef(true)
 
-  async function load() {
-    setLoading(true)
+  async function load(targetPage = 1, append = false) {
+    if (append) setLoadingMore(true)
+    else setLoading(true)
     setError(null)
     try {
-      const res = await listRepoReleases(fullName, 1, 30)
-      if (aliveRef.current) setReleases(res.releases)
+      const res = await listRepoReleases(fullName, targetPage, 30)
+      if (!aliveRef.current) return
+      setReleases((prev) =>
+        append
+          ? prev.concat(res.releases.filter((r) => !prev.some((p) => p.id === r.id)))
+          : res.releases
+      )
+      setPage(targetPage)
+      setHasMore(res.hasMore)
     } catch (e: any) {
       if (aliveRef.current) setError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) setLoading(false)
+      if (aliveRef.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
+    }
+  }
+
+  async function handleUploadAsset(rel: GitHubRelease) {
+    if (busyMessage) return
+    try {
+      const urls = await DocumentPicker.pickFiles({ allowsMultipleSelection: false })
+      const filePath = urls?.[0]
+      if (!filePath) return
+      const data = await FileManager.readAsData(filePath)
+      if (!data) throw new Error("无法读取所选文件")
+      const filename = filePath.split("/").pop() || `asset-${Date.now()}.bin`
+      setBusyMessage(`正在上传 ${filename}…`)
+      const uploaded = await uploadReleaseAsset(fullName, rel.id, { filename, data })
+      if (!aliveRef.current) return
+      setReleases((prev) =>
+        prev.map((r) => (r.id === rel.id ? { ...r, assets: [...r.assets, uploaded] } : r))
+      )
+      showToast(`已上传附件 ${uploaded.name}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("上传附件失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleDeleteAsset(rel: GitHubRelease, assetId: number, assetName: string) {
+    const ok = await Dialog.confirm({
+      title: `删除附件「${assetName}」？`,
+      message: "将从该 Release 中永久删除此下载附件。",
+      confirmLabel: "删除附件",
+    })
+    if (ok !== true) return
+    setBusyMessage(`正在删除 ${assetName}…`)
+    try {
+      await deleteReleaseAsset(fullName, assetId)
+      if (!aliveRef.current) return
+      setReleases((prev) =>
+        prev.map((r) =>
+          r.id === rel.id ? { ...r, assets: r.assets.filter((a) => a.id !== assetId) } : r
+        )
+      )
+      showToast(`已删除附件 ${assetName}`, "success")
+    } catch (e: any) {
+      if (aliveRef.current) showToast("删除附件失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleDownloadSourceZip(rel: GitHubRelease) {
+    if (busyMessage) return
+    setBusyMessage(`正在准备 ${rel.tagName} 源码包…`)
+    try {
+      const resolved = await resolveRepoArchiveDownload(fullName, rel.tagName)
+      if (!aliveRef.current) return
+      await downloadAndPresentFile(resolved.url, {
+        filename: resolved.filename,
+        headers: resolved.headers,
+        onProgress: (p) => {
+          if (!aliveRef.current) return
+          const pct = Math.round(p * 100)
+          setBusyMessage(
+            pct > 0 && pct < 100
+              ? `正在下载 ${resolved.filename} (${pct}%)…`
+              : `正在下载 ${resolved.filename}…`
+          )
+        },
+      })
+    } catch (e: any) {
+      if (aliveRef.current) showToast("下载源码包失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
     }
   }
 
@@ -386,6 +476,11 @@ export function ReleasesPage({
                 {allowWrite && hasToken() ? (
                   <Menu label={<Image systemName="ellipsis" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 4, vertical: 4 }} />}>
                     <Button
+                      title="上传附件"
+                      systemImage="arrow.up.doc"
+                      action={() => void handleUploadAsset(rel)}
+                    />
+                    <Button
                       title="编辑 Release"
                       systemImage="pencil"
                       action={() => openEditSheet(rel)}
@@ -451,6 +546,15 @@ export function ReleasesPage({
                         showToast(`已复制 ${asset.name} 下载链接`, "success")
                       }}
                     />,
+                    ...(allowWrite && hasToken()
+                      ? [
+                          <Button
+                            title="删除"
+                            tint="systemRed"
+                            action={() => void handleDeleteAsset(rel, asset.id, asset.name)}
+                          />,
+                        ]
+                      : []),
                   ],
                 }}
               >
@@ -467,9 +571,32 @@ export function ReleasesPage({
                 </HStack>
               </Button>
             ))}
+            {rel.tagName ? (
+              <Button action={() => void handleDownloadSourceZip(rel)}>
+                <HStack alignment="center" spacing={8}>
+                  <Image systemName="doc.zipper" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                  <Text font={14} foregroundStyle={COLOR_LABEL}>Source code (zip)</Text>
+                  <Spacer />
+                  <Image systemName="arrow.down.circle" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                </HStack>
+              </Button>
+            ) : null}
           </Section>
         ))
       )}
+      {hasMore && !loading ? (
+        <Section>
+          <HStack frame={{ maxWidth: "infinity" }}>
+            <Spacer />
+            <Button
+              title={loadingMore ? "加载中…" : "加载更多 Releases"}
+              disabled={loadingMore}
+              action={() => void load(page + 1, true)}
+            />
+            <Spacer />
+          </HStack>
+        </Section>
+      ) : null}
     </List>
   )
 }
