@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.41')
+    assert.equal(pkg.version, '2.42')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1074,7 +1074,7 @@ async function main() {
       branches: [{ name: 'main', sha: '', protected: false }],
       branch: 'main',
       summary: null,
-      readme: null,
+      readmeHtml: null,
       readmeLoaded: true,
       starred: true,
       subscription: 'all',
@@ -1087,26 +1087,26 @@ async function main() {
     assert.ok(snapTree.includes('bell.badge.fill'), 'RepoDetailPage restores subscription=all from fresh snapshot immediately')
     hSnapRestore.unmount()
 
-    // (6) v2.28/v2.29 README 进仓同时加载 + 预取去重 + Raw 直出 + 偶发失败自动重试 + 失败显式报错不伪装成暂无 README
+    // (6) v2.28–v2.42 README HTML 进仓同时加载 + 预取去重 + 偶发失败自动重试 + 404 不重试
     let readmeFetchCount = 0
     global.fetch = async (url, init) => {
-      if (url.includes('/readme')) {
+      if (url.includes('/Wangsc1/scriptgit/readme')) {
         readmeFetchCount++
-        assert.equal(init.headers.Accept, 'application/vnd.github.raw+json')
+        assert.equal(init.headers.Accept, 'application/vnd.github.html+json')
         return {
           ok: true,
           status: 200,
-          headers: new Map([['content-type', 'application/vnd.github.raw+json; charset=utf-8']]),
-          text: async () => '# Fast Raw README\n',
+          headers: new Map([['content-type', 'application/vnd.github.html+json; charset=utf-8']]),
+          text: async () => '<div data-path="README.md"><h1>Fast HTML README</h1></div>',
         }
       }
       return { ok: true, status: 200, headers: new Map(), text: async () => '[]', json: async () => [] }
     }
     sharedDetailCache.clearDetailCaches()
-    sharedDetailCache.prefetchRepoReadme('Wangsc1/scriptgit', 'main')
-    const rm1 = await sharedDetailCache.getOrFetchRepoReadme('Wangsc1/scriptgit', 'main', false)
-    assert.equal(rm1.content, '# Fast Raw README\n')
-    assert.equal(readmeFetchCount, 1, 'prefetchRepoReadme and RepoDetailPage share one in-flight README request without duplicate fetch')
+    sharedDetailCache.prefetchRepoReadmeHtml('Wangsc1/scriptgit', 'main')
+    const rm1 = await sharedDetailCache.getOrFetchRepoReadmeHtml('Wangsc1/scriptgit', 'main', false)
+    assert.ok(rm1.html.includes('<h1>Fast HTML README</h1>'))
+    assert.equal(readmeFetchCount, 1, 'prefetchRepoReadmeHtml and RepoDetailPage share one in-flight README HTML request without duplicate fetch')
 
     // 偶发 502 自动重试一次并成功
     let retryHits = 0
@@ -1119,16 +1119,16 @@ async function main() {
         return {
           ok: true,
           status: 200,
-          headers: new Map([['content-type', 'application/vnd.github.raw+json; charset=utf-8']]),
-          text: async () => '# Recovered README\n',
+          headers: new Map([['content-type', 'application/vnd.github.html+json; charset=utf-8']]),
+          text: async () => '<h1>Recovered README</h1>',
         }
       }
       return { ok: true, status: 200, headers: new Map(), text: async () => '[]', json: async () => [] }
     }
     sharedDetailCache.clearDetailCaches()
-    const rmRetry = await sharedDetailCache.getOrFetchRepoReadme('Wangsc1/Parrot', 'main', true)
-    assert.equal(rmRetry.content, '# Recovered README\n')
-    assert.equal(retryHits, 2, 'getRepoReadme automatically retries once on transient 5xx failure')
+    const rmRetry = await sharedDetailCache.getOrFetchRepoReadmeHtml('Wangsc1/Parrot', 'main', true)
+    assert.ok(rmRetry.html.includes('Recovered README'))
+    assert.equal(retryHits, 2, 'getRepoReadmeHtml automatically retries once on transient 5xx failure')
 
     // 明确 404 不重试，直接返回 null
     let notFoundHits = 0
@@ -1139,9 +1139,9 @@ async function main() {
       }
       return { ok: true, status: 200, headers: new Map(), text: async () => '[]', json: async () => [] }
     }
-    const rm404 = await sharedDetailCache.getOrFetchRepoReadme('Wangsc1/empty-repo', 'main', true)
+    const rm404 = await sharedDetailCache.getOrFetchRepoReadmeHtml('Wangsc1/empty-repo', 'main', true)
     assert.equal(rm404, null)
-    assert.equal(notFoundHits, 1, 'getRepoReadme returns null immediately on 404 without retrying')
+    assert.equal(notFoundHits, 1, 'getRepoReadmeHtml returns null immediately on 404 without retrying')
 
     // (7) v2.30 长 README 安全分块为多个 List Row：不拆断代码块和表格，按章节切分
     const { splitLongMarkdownText, buildGitHubMarkdownListBlocks } = load('components/GitHubMarkdown.tsx')
@@ -1464,6 +1464,20 @@ async function main() {
     assert.equal(htmlAcceptHeader, 'application/vnd.github.html+json')
     assert.equal(rmHtml.path, 'README.md')
     assert.ok(rmHtml.html.includes('<h1>Sub2API</h1>'))
+
+    // (18) v2.42 安全与代码审查回归：CSP Nonce 替代 unsafe-inline、危险标签/onclick/javascript: 剥离、data-canonical-src 识别与全类型原生跳转
+    const dirtyHtml = `<p onclick="alert(1)">hi</p><script>evil()</script><iframe src="https://x.com"></iframe><a href="javascript:alert(2)">bad</a>`
+    const cleaned = rewriteGitHubReadmeHtml(dirtyHtml, 'Wangsc1/scriptgit', 'main')
+    assert.equal(cleaned.includes('<script'), false, 'Sanitizer strips <script> tags')
+    assert.equal(cleaned.includes('<iframe'), false, 'Sanitizer strips <iframe> tags')
+    assert.equal(cleaned.includes('onclick'), false, 'Sanitizer strips inline on* event handlers')
+    assert.ok(cleaned.includes('href="#"'), 'Sanitizer neutralizes javascript: links')
+    const nonceDoc = buildGitHubReadmeDocument(cleaned, 'TestNonce123')
+    assert.ok(nonceDoc.includes("script-src 'nonce-TestNonce123'") && nonceDoc.includes('<script nonce="TestNonce123">'), 'CSP uses strict per-render script nonce without unsafe-inline')
+    assert.equal(nonceDoc.includes("script-src 'unsafe-inline'"), false)
+    assert.ok(nonceDoc.includes('data-canonical-src') && nonceDoc.includes('root.offsetHeight'), 'Badge detection checks data-canonical-src and height uses offsetHeight for collapse shrink')
+    const detailPageSrc = fs.readFileSync(path.join(root, 'pages/RepoDetailPage.tsx'), 'utf8')
+    assert.ok(detailPageSrc.includes('case "issue_or_pr":') && detailPageSrc.includes('case "discussions":') && detailPageSrc.includes('case "releases":'), 'RepoDetailPage routes all GitHub link types natively in-app')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

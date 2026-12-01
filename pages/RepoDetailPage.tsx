@@ -90,6 +90,9 @@ import { BranchesTagsPage } from "./BranchesTagsPage"
 import { RepoTrafficPage } from "./RepoTrafficPage"
 import { DiscussionsPage } from "./DiscussionsPage"
 import { GitHubWorkPage } from "./GitHubWorkPage"
+import { GitHubItemDetailPage } from "./GitHubItemDetailPage"
+import { CommitDetailPage } from "./CommitDetailPage"
+import { GistDetailPage } from "./GistDetailPage"
 import { ActionsPage } from "./ActionsPage"
 import { ReleasesPage } from "./ReleasesPage"
 import {
@@ -317,6 +320,13 @@ export function RepoDetailPage({
     | { kind: "repo"; fullName: string }
     | { kind: "owner"; login: string; avatarUrl?: string }
     | { kind: "topic"; topic: string }
+    | { kind: "issue_or_pr"; fullName: string; number: number }
+    | { kind: "commit"; fullName: string; sha: string }
+    | { kind: "releases"; fullName: string }
+    | { kind: "actions"; fullName: string }
+    | { kind: "discussions"; fullName: string; number?: number }
+    | { kind: "branches_tags"; fullName: string; tab?: "branches" | "tags" }
+    | { kind: "gist"; gistId: string }
     | null
   >(null)
   const [moreExpanded, setMoreExpanded] = useState(false)
@@ -541,7 +551,6 @@ export function RepoDetailPage({
           branches: branchList.length > 0 ? branchList : nextBranch ? [{ name: nextBranch, sha: "", protected: false }] : [],
           branch: nextBranch,
           summary: nextSummary,
-          readme: null,
           readmeHtml: nextReadmeHtml,
           readmeLoaded: nextReadmeLoaded,
           starred: nextStarred,
@@ -604,7 +613,6 @@ export function RepoDetailPage({
       branches: branches.length > 0 ? branches : activeBranch ? [{ name: activeBranch, sha: "", protected: false }] : [],
       branch: activeBranch,
       summary: overrides && "summary" in overrides ? (overrides.summary ?? null) : summary,
-      readme: null,
       readmeHtml: overrides && "readmeHtml" in overrides ? (overrides.readmeHtml ?? null) : readmeHtml,
       readmeLoaded: overrides?.readmeLoaded ?? readmeLoadedRef.current,
       starred: overrides?.starred ?? starred,
@@ -1091,25 +1099,57 @@ export function RepoDetailPage({
   )
   function handleTapReadmeLink(url: string) {
     const clean = String(url || "").trim()
-    if (!clean) return
-    // GitHub 仓库/用户/Topic 主页链接优先在应用内原生跳转，其余外链（含 /blob/ 文件、文档、官网）用 Safari 打开
+    if (!clean || clean === "#") return
+    // mailto: 等非网页协议不交给 SafariViewController，避免异常
+    if (/^mailto:/i.test(clean)) {
+      const addr = clean.replace(/^mailto:/i, "").split("?")[0]
+      void Pasteboard.setString(addr)
+      showToast(`已复制邮箱 ${addr}`, "success")
+      return
+    }
+    if (!/^https?:\/\//i.test(clean)) return
+
+    // GitHub 各类页面链接优先在应用内原生推入，/blob/、/tree/、/wiki/ 等文件网页仍用 Safari 打开
     const parsed = parseGitHubShareInput(clean)
-    if (
-      parsed &&
-      parsed.kind === "repo" &&
-      !/\/(?:blob|tree|raw|wiki|compare)\//i.test(clean) &&
-      parsed.fullName.toLowerCase() !== fullName.toLowerCase()
-    ) {
-      setNavTarget({ kind: "repo", fullName: parsed.fullName })
-      return
-    }
-    if (parsed && parsed.kind === "profile") {
-      setNavTarget({ kind: "owner", login: parsed.login })
-      return
-    }
-    if (parsed && parsed.kind === "topic") {
-      setNavTarget({ kind: "topic", topic: parsed.topic })
-      return
+    if (parsed) {
+      switch (parsed.kind) {
+        case "issue_or_pr":
+          setNavTarget({ kind: "issue_or_pr", fullName: parsed.fullName, number: parsed.number })
+          return
+        case "commit":
+          setNavTarget({ kind: "commit", fullName: parsed.fullName, sha: parsed.sha })
+          return
+        case "releases":
+          setNavTarget({ kind: "releases", fullName: parsed.fullName })
+          return
+        case "actions":
+          setNavTarget({ kind: "actions", fullName: parsed.fullName })
+          return
+        case "discussions":
+          setNavTarget({ kind: "discussions", fullName: parsed.fullName, number: parsed.number })
+          return
+        case "branches_tags":
+          setNavTarget({ kind: "branches_tags", fullName: parsed.fullName, tab: parsed.tab })
+          return
+        case "gist":
+          setNavTarget({ kind: "gist", gistId: parsed.gistId })
+          return
+        case "profile":
+          setNavTarget({ kind: "owner", login: parsed.login })
+          return
+        case "topic":
+          setNavTarget({ kind: "topic", topic: parsed.topic })
+          return
+        case "repo":
+          if (
+            !/\/(?:blob|tree|raw|wiki|compare|pulls|issues)\b/i.test(clean) &&
+            parsed.fullName.toLowerCase() !== fullName.toLowerCase()
+          ) {
+            setNavTarget({ kind: "repo", fullName: parsed.fullName })
+            return
+          }
+          break
+      }
     }
     if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
       void Safari.openURL(clean)
@@ -1159,6 +1199,36 @@ export function RepoDetailPage({
             topic={navTarget.topic}
             renderRepoDestination={renderMemberRepoDestination}
           />
+        ) : navTarget?.kind === "issue_or_pr" ? (
+          <GitHubItemDetailPage
+            key={`${navTarget.fullName}-${navTarget.number}`}
+            fullName={navTarget.fullName}
+            number={navTarget.number}
+          />
+        ) : navTarget?.kind === "commit" ? (
+          <CommitDetailPage
+            key={`${navTarget.fullName}-${navTarget.sha}`}
+            fullName={navTarget.fullName}
+            sha={navTarget.sha}
+          />
+        ) : navTarget?.kind === "releases" ? (
+          <ReleasesPage key={`${navTarget.fullName}-rel`} fullName={navTarget.fullName} />
+        ) : navTarget?.kind === "actions" ? (
+          <ActionsPage key={`${navTarget.fullName}-act`} fullName={navTarget.fullName} />
+        ) : navTarget?.kind === "discussions" ? (
+          <DiscussionsPage
+            key={`${navTarget.fullName}-disc-${navTarget.number ?? 0}`}
+            fullName={navTarget.fullName}
+            initialNumber={navTarget.number}
+          />
+        ) : navTarget?.kind === "branches_tags" ? (
+          <BranchesTagsPage
+            key={`${navTarget.fullName}-bt-${navTarget.tab ?? "branches"}`}
+            fullName={navTarget.fullName}
+            initialTab={navTarget.tab}
+          />
+        ) : navTarget?.kind === "gist" ? (
+          <GistDetailPage key={navTarget.gistId} gistId={navTarget.gistId} />
         ) : <Text />,
       }}
       fullScreenCover={{

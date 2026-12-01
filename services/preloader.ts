@@ -172,7 +172,6 @@ async function warmTopRepos(
       branches: branchList,
       branch,
       summary: summaryRes[0].status === "fulfilled" ? summaryRes[0].value : null,
-      readme: null,
       readmeHtml: rm ? { path: rm.path, html: rm.html } : null,
       readmeLoaded: readmeRes.status === "fulfilled",
       starred: starredSet.has(repo.fullName.toLowerCase()),

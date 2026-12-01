@@ -252,7 +252,12 @@ export function GitHubFileEditor({
               <Button
                 title="历史"
                 systemImage="clock.arrow.circlepath"
-                action={() => setShowHistory(true)}
+                action={() => {
+                  void controller?.webController
+                    .evaluateJavaScript("if (document.activeElement && document.activeElement.blur) document.activeElement.blur()")
+                    .catch(() => {})
+                  setShowHistory(true)
+                }}
                 disabled={busy}
               />
             </ToolbarItem>

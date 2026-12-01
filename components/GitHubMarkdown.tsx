@@ -793,29 +793,6 @@ export function buildGitHubMarkdownListBlocks(
   return splitMarkdownBlocks(markdown, true, badgeContext ? { fullName, ...badgeContext } : { fullName })
 }
 
-export function renderGitHubMarkdownListRows(
-  blocks: MarkdownBlock[],
-  onImageTap?: (url: string) => void
-): VirtualNode[] {
-  const total = blocks.length
-  return blocks.map((block, index) => (
-    <VStack
-      key={`gh-md-row-${index}`}
-      alignment="leading"
-      frame={{ maxWidth: "infinity", alignment: "leading" }}
-      listRowSeparator="hidden"
-      listRowInsets={{
-        top: index === 0 ? 14 : 6,
-        bottom: index === total - 1 ? 18 : 6,
-        leading: 16,
-        trailing: 16,
-      }}
-    >
-      {renderMarkdownBlock(block, index, onImageTap)}
-    </VStack>
-  ))
-}
-
 export function GitHubMarkdown({
   content,
   markdown: markdownProp,
