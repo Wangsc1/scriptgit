@@ -1550,8 +1550,8 @@ export function RepoDetailPage({
               <HStack
                 alignment="center"
                 spacing={5}
-                padding={{ horizontal: 6, vertical: 9 }}
-                frame={{ maxWidth: Infinity, alignment: "center" }}
+                padding={{ horizontal: 6 }}
+                frame={{ maxWidth: Infinity, height: 36, alignment: "center" }}
                 background={
                   <RoundedRectangle
                     cornerRadius={11}
@@ -1594,8 +1594,8 @@ export function RepoDetailPage({
               <HStack
                 alignment="center"
                 spacing={5}
-                padding={{ horizontal: 6, vertical: 9 }}
-                frame={{ maxWidth: Infinity, alignment: "center" }}
+                padding={{ horizontal: 6 }}
+                frame={{ maxWidth: Infinity, height: 36, alignment: "center" }}
                 background={<RoundedRectangle cornerRadius={11} fill={BADGE_BG.pillIdle} />}
                 overlay={
                   <RoundedRectangle
