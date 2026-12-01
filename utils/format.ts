@@ -69,3 +69,60 @@ export function formatISODate(iso?: string): string {
   if (isNaN(date.getTime())) return ""
   return `${date.getMonth() + 1}/${date.getDate()}/${String(date.getFullYear()).slice(-2)}`
 }
+
+/** GitHub 风格紧凑数字缩写（如 999 → "999", 1000 → "1k", 60794 → "60.8k", 267312 → "267.3k"） */
+export function formatCompactCount(count?: number): string {
+  if (count == null || !Number.isFinite(count) || count < 0) return "0"
+  if (count < 1000) return String(Math.floor(count))
+  if (count < 999_950) {
+    return `${(count / 1000).toFixed(1).replace(/\.0$/, "")}k`
+  }
+  return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`
+}
+
+/** 估算 SF Pro 11pt Medium 单字符宽度（pt），用于精确紧凑折行 */
+function estimateTopicCharWidth(ch: string): number {
+  const code = ch.charCodeAt(0)
+  if (code > 0x2e7f) return 11.2
+  if (ch === "i" || ch === "l" || ch === "j" || ch === "t" || ch === "f" || ch === "1" || ch === "I" || ch === "." || ch === "|") {
+    return 3.4
+  }
+  if (ch === "r" || ch === "-" || ch === "_" || ch === "(" || ch === ")") return 4.3
+  if (ch === "m" || ch === "w") return 9.0
+  if (ch === "M" || ch === "W") return 9.8
+  if (code >= 65 && code <= 90) return 7.2
+  return 6.2
+}
+
+/** 按卡片实际可用宽度（pt）将仓库 Topics 紧凑排布成多行，避免右侧大面积留白 */
+export function packTopicRows(
+  topics: string[],
+  availableWidth = 320,
+  pillPaddingH = 18,
+  gap = 6
+): string[][] {
+  const limit = Math.max(180, availableWidth)
+  const rows: string[][] = []
+  let cur: string[] = []
+  let used = 0
+  for (const raw of topics) {
+    const topic = String(raw || "").trim()
+    if (!topic) continue
+    let textW = 0
+    for (let i = 0; i < topic.length; i++) {
+      textW += estimateTopicCharWidth(topic[i])
+    }
+    const pillW = textW + pillPaddingH
+    const nextUsed = cur.length > 0 ? used + gap + pillW : pillW
+    if (cur.length > 0 && nextUsed > limit) {
+      rows.push(cur)
+      cur = [topic]
+      used = pillW
+    } else {
+      cur.push(topic)
+      used = nextUsed
+    }
+  }
+  if (cur.length > 0) rows.push(cur)
+  return rows
+}

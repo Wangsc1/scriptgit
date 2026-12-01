@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.42')
+    assert.equal(pkg.version, '2.43')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -399,7 +399,7 @@ async function main() {
     assert.equal(sOtherMenu.includes('删除仓库'), false, 'other repo hides delete repo in menu')
     assert.ok(sOtherMenu.includes('Fork 仓库'), 'other repo offers Fork action in menu')
     const sOther = JSON.stringify(expand(hOther.tree))
-    assert.ok(sOther.includes('Star · 1864') || sOther.includes('已星标 · 1864'), 'prominent clickable Star pill shown')
+    assert.ok(sOther.includes('Star · 1.9k') || sOther.includes('已星标 · 1.9k'), 'prominent clickable Star pill shown')
     assert.ok(sOther.includes('Fork · 428'), 'prominent clickable Fork pill shown')
     hOther.unmount()
 
@@ -1478,6 +1478,23 @@ async function main() {
     assert.ok(nonceDoc.includes('data-canonical-src') && nonceDoc.includes('root.offsetHeight'), 'Badge detection checks data-canonical-src and height uses offsetHeight for collapse shrink')
     const detailPageSrc = fs.readFileSync(path.join(root, 'pages/RepoDetailPage.tsx'), 'utf8')
     assert.ok(detailPageSrc.includes('case "issue_or_pr":') && detailPageSrc.includes('case "discussions":') && detailPageSrc.includes('case "releases":'), 'RepoDetailPage routes all GitHub link types natively in-app')
+
+    // (19) v2.43 Topics 紧凑全宽折行（不截断 12 个）与 Star/Fork 紧凑数字缩写
+    const fmt = load('utils/format.ts')
+    const hermesTopics = [
+      'ai', 'ai-agent', 'ai-agents', 'anthropic', 'chatgpt',
+      'claude', 'claude-code', 'codex', 'hermes',
+      'hermes-agent', 'llm', 'nous-research', 'openai',
+    ]
+    const packedRows = fmt.packTopicRows(hermesTopics, 321, 18, 6)
+    assert.equal(packedRows.length, 3, 'hermes-agent 13 topics pack cleanly into 3 rows on iPhone width')
+    assert.deepEqual(packedRows.flat(), hermesTopics, 'All topics including the 13th (openai) are preserved without truncation')
+    assert.deepEqual(packedRows[0], ['ai', 'ai-agent', 'ai-agents', 'anthropic', 'chatgpt'])
+    assert.equal(fmt.formatCompactCount(64), '64')
+    assert.equal(fmt.formatCompactCount(1000), '1k')
+    assert.equal(fmt.formatCompactCount(60794), '60.8k')
+    assert.equal(fmt.formatCompactCount(267312), '267.3k')
+    assert.equal(fmt.formatCompactCount(1250000), '1.3m')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

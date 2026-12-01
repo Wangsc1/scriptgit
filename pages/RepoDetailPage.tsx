@@ -74,6 +74,7 @@ import {
   saveRepoSnapshot,
 } from "../services/detailCache"
 import { canAdminRepo, canWriteRepo } from "../utils/github"
+import { formatCompactCount, packTopicRows } from "../utils/format"
 import { parseGitHubShareInput } from "../utils/githubUrlRouter"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
@@ -1508,21 +1509,9 @@ export function RepoDetailPage({
           ) : null}
 
           {repo?.topics && repo.topics.length > 0 ? (() => {
-            const rows: string[][] = []
-            let cur: string[] = []
-            let units = 0
-            for (const topic of repo.topics.slice(0, 12)) {
-              const u = topic.length + 4
-              if (cur.length > 0 && units + u > 34) {
-                rows.push(cur)
-                cur = [topic]
-                units = u
-              } else {
-                cur.push(topic)
-                units += u
-              }
-            }
-            if (cur.length > 0) rows.push(cur)
+            const screenWidth = typeof Device !== "undefined" ? (Device.screen?.width ?? 393) : 393
+            const cardContentWidth = Math.max(220, screenWidth - 72)
+            const rows = packTopicRows(repo.topics, cardContentWidth, 18, 6)
             return (
               <VStack alignment="leading" spacing={6}>
                 {rows.map((row, rIdx) => (
@@ -1539,7 +1528,7 @@ export function RepoDetailPage({
                             fontWeight="medium"
                             foregroundStyle={COLOR_ACCENT}
                             lineLimit={1}
-                            padding={{ horizontal: 8, vertical: 3 }}
+                            padding={{ horizontal: 9, vertical: 3.5 }}
                           >
                             {topic}
                           </Text>
@@ -1592,7 +1581,7 @@ export function RepoDetailPage({
                   foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
                   lineLimit={1}
                 >
-                  {`${starred ? "已星标" : "Star"} · ${repo?.stargazersCount ?? 0}`}
+                  {`${starred ? "已星标" : "Star"} · ${formatCompactCount(repo?.stargazersCount)}`}
                 </Text>
                 <Spacer minLength={0} />
               </HStack>
@@ -1622,7 +1611,7 @@ export function RepoDetailPage({
                 <Spacer minLength={0} />
                 <ForkIcon size={13} lightColor="#1c1c1e" darkColor="#f2f2f7" />
                 <Text font={13} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
-                  {`Fork · ${repo?.forksCount ?? 0}`}
+                  {`Fork · ${formatCompactCount(repo?.forksCount)}`}
                 </Text>
                 <Spacer minLength={0} />
               </HStack>
