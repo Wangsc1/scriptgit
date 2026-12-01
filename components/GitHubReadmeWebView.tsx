@@ -771,6 +771,10 @@ export function buildGitHubReadmeDocument(
       postHeightNow();
     }
     var flashTarget = (el.closest && el.closest("h1,h2,h3,h4,h5,h6,.markdown-heading")) || el;
+    var targetRect = flashTarget.getBoundingClientRect ? flashTarget.getBoundingClientRect() : null;
+    if (targetRect && targetRect.height === 0 && targetRect.width === 0) {
+      flashTarget = flashTarget.nextElementSibling || flashTarget.parentElement || flashTarget;
+    }
     if (flashTarget.scrollIntoView) {
       try {
         flashTarget.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "start" });
@@ -795,7 +799,7 @@ export function buildGitHubReadmeDocument(
   var userInteracted = false;
   if (isScrollable && initialAnchor) {
     var markInteracted = function () { userInteracted = true; };
-    window.addEventListener("touchstart", markInteracted, { passive: true, once: true });
+    window.addEventListener("touchmove", markInteracted, { passive: true, once: true });
     window.addEventListener("wheel", markInteracted, { passive: true, once: true });
     // 首帧在两拍 RAF 内确保 WebKit 完成首次 layout 后瞬时定位，再揭开 visibility，避免先闪顶部
     var revealAtAnchor = function () {
@@ -810,17 +814,22 @@ export function buildGitHubReadmeDocument(
     setTimeout(revealAtAnchor, 120);
     setTimeout(function () {
       if (!userInteracted) locateAnchor(initialAnchor, true);
-    }, 280);
-    // 上方大图加载完成后若用户尚未手动滚动，静默瞬间锁回目标章节不漂移
+    }, 380);
+    // 上方大图加载或推入动画结束后高度变化，在用户未主动拖动前静默锁回目标章节不漂移
     var relockOnMedia = function () {
       if (!userInteracted) locateAnchor(initialAnchor, true);
     };
     window.addEventListener("load", relockOnMedia);
+    if (typeof ResizeObserver === "function") {
+      var anchorRo = new ResizeObserver(relockOnMedia);
+      anchorRo.observe(root);
+      setTimeout(function () { try { anchorRo.disconnect(); } catch (e) {} }, 2500);
+    }
     var initImgs = root.querySelectorAll("img");
     for (var ii = 0; ii < initImgs.length; ii++) {
       initImgs[ii].addEventListener("load", relockOnMedia);
     }
-    setTimeout(function () { userInteracted = true; }, 2200);
+    setTimeout(function () { userInteracted = true; }, 2500);
   } else {
     root.style.visibility = "visible";
   }
@@ -1048,6 +1057,7 @@ export function GitHubReadmeWebView({
   )
 
   const [height, setHeight] = useState(220)
+  const instanceIdRef = useRef(`${Date.now()}-${Math.floor(Math.random() * 100000)}`)
   const disposedRef = useRef(false)
   const loadedCtrlRef = useRef<WebViewController | null>(null)
   const onImageTapRef = useRef(onImageTap)
@@ -1152,7 +1162,7 @@ export function GitHubReadmeWebView({
   if (scrollable) {
     return (
       <WebView
-        key={`readme-scroll-${fullName}-${branch}-${isPrivate ? "priv" : "pub"}-${rewrittenHtml.length}`}
+        key={`readme-scroll-${instanceIdRef.current}-${fullName}-${branch}-${initialAnchor || ""}-${isPrivate ? "priv" : "pub"}-${rewrittenHtml.length}`}
         controller={controller}
         onAppear={() => void startLoad()}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}

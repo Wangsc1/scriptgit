@@ -105,7 +105,7 @@ export function RepoMarkdownDocPage({
   const [issueError, setIssueError] = useState<string | null>(null)
   const [scrollRequest, setScrollRequest] = useState<{ anchor: string; seq: number } | null>(null)
   const [navTarget, setNavTarget] = useState<
-    | { kind: "md"; fullName: string; branch: string; path: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
+    | { kind: "md"; navId: number; fullName: string; branch: string; path: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
     | { kind: "tree"; fullName: string; branch: string; dirPath: string; canWrite: boolean }
     | { kind: "issue_or_pr"; fullName: string; number: number }
     | { kind: "work_list"; fullName: string; initialKind: 0 | 1 }
@@ -114,6 +114,7 @@ export function RepoMarkdownDocPage({
   >(null)
 
   const previewSeqRef = useRef(0)
+  const navSeqRef = useRef(0)
   const scrollSeqRef = useRef(0)
   const aliveRef = useRef(true)
   const seqRef = useRef(0)
@@ -298,6 +299,7 @@ export function RepoMarkdownDocPage({
       if (MD_EXT_RE.test(blobOrTree.path)) {
         setNavTarget({
           kind: "md",
+          navId: ++navSeqRef.current,
           fullName: blobOrTree.fullName,
           branch: blobOrTree.ref,
           path: blobOrTree.path,
@@ -428,7 +430,7 @@ export function RepoMarkdownDocPage({
         onChanged: (presented: boolean) => { if (!presented) setNavTarget(null) },
         content: navTarget?.kind === "md" ? (
           <RepoMarkdownDocPage
-            key={`${navTarget.fullName}-${navTarget.branch}-${navTarget.path}-${navTarget.anchor || ""}`}
+            key={`md-${navTarget.navId}-${navTarget.fullName}-${navTarget.path}-${navTarget.anchor || ""}`}
             fullName={navTarget.fullName}
             branch={navTarget.branch}
             filePath={navTarget.path}

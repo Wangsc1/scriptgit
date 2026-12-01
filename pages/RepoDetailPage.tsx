@@ -356,11 +356,12 @@ export function RepoDetailPage({
     | { kind: "discussions"; fullName: string; number?: number }
     | { kind: "branches_tags"; fullName: string; tab?: "branches" | "tags" }
     | { kind: "gist"; gistId: string }
-    | { kind: "markdown_doc"; fullName: string; branch: string; path: string; preloadedHtml?: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
+    | { kind: "markdown_doc"; navId: number; fullName: string; branch: string; path: string; preloadedHtml?: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
     | { kind: "tree_dir"; fullName: string; branch: string; dirPath: string; canWrite: boolean }
     | { kind: "work_list"; fullName: string; initialKind: 0 | 1 }
     | null
   >(null)
+  const navSeqRef = useRef(0)
   const [moreExpanded, setMoreExpanded] = useState(false)
   const [contributorsCount, setContributorsCount] = useState<number | null>(null)
   const contributorsLoadedRef = useRef(false)
@@ -1225,6 +1226,7 @@ export function RepoDetailPage({
     if (!readmeHtml) return
     setNavTarget({
       kind: "markdown_doc",
+      navId: ++navSeqRef.current,
       fullName,
       branch: readmeBranch,
       path: readmeHtml.path || "README.md",
@@ -1285,6 +1287,7 @@ export function RepoDetailPage({
       if (/\.(md|markdown|mdown|mkd)$/i.test(blobOrTree.path)) {
         setNavTarget({
           kind: "markdown_doc",
+          navId: ++navSeqRef.current,
           fullName: blobOrTree.fullName,
           branch: blobOrTree.ref,
           path: blobOrTree.path,
@@ -1480,7 +1483,7 @@ export function RepoDetailPage({
           <GistDetailPage key={navTarget.gistId} gistId={navTarget.gistId} />
         ) : navTarget?.kind === "markdown_doc" ? (
           <RepoMarkdownDocPage
-            key={`${navTarget.fullName}-${navTarget.branch}-${navTarget.path}-${navTarget.anchor || ""}`}
+            key={`md-${navTarget.navId}-${navTarget.fullName}-${navTarget.path}-${navTarget.anchor || ""}`}
             fullName={navTarget.fullName}
             branch={navTarget.branch}
             filePath={navTarget.path}

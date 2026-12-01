@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, '..')
 const source = fs.readFileSync(path.join(root, 'pages/SettingsPage.tsx'), 'utf8')
 const metadata = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
 
-assert.equal(metadata.version, '2.52')
+assert.equal(metadata.version, '2.53')
 assert.match(source, /const scriptVersion = Script\.metadata\.version/)
 assert.match(source, /v\{scriptVersion\}/)
 assert.match(source, /const dismiss = Navigation\.useDismiss\(\)/)
