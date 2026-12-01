@@ -18,6 +18,8 @@ import {
   Section,
   Spacer,
   Text,
+  Toolbar,
+  ToolbarItem,
   VStack,
   ZStack,
   useEffect,
@@ -403,15 +405,17 @@ export function BranchesTagsPage({
             }
           : undefined
       }
-      toolbar={{
-        topBarLeading: onClose ? (
-          <Button action={onClose}>
-            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
-          </Button>
-        ) : undefined,
-        topBarTrailing: (
-          <HStack alignment="center" spacing={10}>
-            {allCompareRefs.length >= 2 ? (
+      toolbar={
+        <Toolbar>
+          {onClose ? (
+            <ToolbarItem placement="topBarLeading">
+              <Button action={onClose}>
+                <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+              </Button>
+            </ToolbarItem>
+          ) : null}
+          {allCompareRefs.length >= 2 ? (
+            <ToolbarItem placement="topBarTrailing">
               <Button
                 title="对比"
                 systemImage="arrow.left.arrow.right"
@@ -423,16 +427,18 @@ export function BranchesTagsPage({
                   })
                 }
               />
-            ) : null}
-            {canWrite && hasToken() ? (
-              <Menu label={<Image systemName="plus" font={16} foregroundStyle={COLOR_LABEL} />}>
+            </ToolbarItem>
+          ) : null}
+          {canWrite && hasToken() ? (
+            <ToolbarItem placement="topBarTrailing">
+              <Menu title="新建" systemImage="plus">
                 <Button title="新建分支" systemImage="arrow.triangle.branch" action={openCreateBranchSheet} />
                 <Button title="新建标签（Tag）" systemImage="tag" action={openCreateTagSheet} />
               </Menu>
-            ) : null}
-          </HStack>
-        ),
-      }}
+            </ToolbarItem>
+          ) : null}
+        </Toolbar>
+      }
       navigationDestination={{
         isPresented: navTarget !== null,
         onChanged: (presented: boolean) => { if (!presented) setNavTarget(null) },

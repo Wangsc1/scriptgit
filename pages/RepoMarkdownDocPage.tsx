@@ -14,6 +14,8 @@ import {
   ProgressView,
   Spacer,
   Text,
+  Toolbar,
+  ToolbarItem,
   VStack,
   useEffect,
   useMemo,
@@ -502,20 +504,11 @@ export function RepoMarkdownDocPage({
           />
         ) : <></>,
       }}
-      toolbar={{
-        topBarTrailing: (
-          <HStack alignment="center" spacing={12}>
-            {headings.length > 0 ? (
-              <Menu
-                label={
-                  <Image
-                    systemName="list.bullet"
-                    font={16}
-                    fontWeight="medium"
-                    foregroundStyle={COLOR_LABEL}
-                  />
-                }
-              >
+      toolbar={
+        <Toolbar>
+          {headings.length > 0 ? (
+            <ToolbarItem placement="topBarTrailing">
+              <Menu title="目录" systemImage="list.bullet">
                 {headings.map((h, idx) => (
                   <Button
                     key={`${h.id}-${idx}`}
@@ -526,17 +519,10 @@ export function RepoMarkdownDocPage({
                   />
                 ))}
               </Menu>
-            ) : null}
-            <Menu
-              label={
-                <Image
-                  systemName="ellipsis.circle"
-                  font={16}
-                  fontWeight="medium"
-                  foregroundStyle={COLOR_LABEL}
-                />
-              }
-            >
+            </ToolbarItem>
+          ) : null}
+          <ToolbarItem placement="topBarTrailing">
+            <Menu title="更多" systemImage="ellipsis.circle">
               {canWrite && hasToken() ? (
                 <Button
                   title="编辑文档"
@@ -572,9 +558,9 @@ export function RepoMarkdownDocPage({
                 }}
               />
             </Menu>
-          </HStack>
-        ),
-      }}
+          </ToolbarItem>
+        </Toolbar>
+      }
     >
       {loading && !html ? (
         <VStack alignment="center" spacing={10} padding={24} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>

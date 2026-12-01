@@ -19,6 +19,8 @@ import {
   Spacer,
   Text,
   Toggle,
+  Toolbar,
+  ToolbarItem,
   VStack,
   useEffect,
   useRef,
@@ -684,15 +686,17 @@ export function ActionsPage({
           </FormSheet>
         ) : <Text />,
       }}
-      toolbar={{
-        topBarLeading: onClose ? (
-          <Button action={onClose}>
-            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
-          </Button>
-        ) : undefined,
-        topBarTrailing: workflows.length > 0 ? (
-          <HStack alignment="center" spacing={10}>
-            {allowWrite && hasToken() ? (
+      toolbar={
+        <Toolbar>
+          {onClose ? (
+            <ToolbarItem placement="topBarLeading">
+              <Button action={onClose}>
+                <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+              </Button>
+            </ToolbarItem>
+          ) : null}
+          {workflows.length > 0 && allowWrite && hasToken() ? (
+            <ToolbarItem placement="topBarTrailing">
               <Menu title="触发" systemImage="play.circle">
                 {workflows.map((wf) => (
                   <Button
@@ -704,39 +708,43 @@ export function ActionsPage({
                   />
                 ))}
               </Menu>
-            ) : null}
-            <Menu label={<Image systemName="ellipsis.circle" font={16} foregroundStyle={COLOR_LABEL} />}>
-              {selectedWorkflowObj ? (
-                <>
-                  {selectedWorkflowObj.path ? (
+            </ToolbarItem>
+          ) : null}
+          {workflows.length > 0 ? (
+            <ToolbarItem placement="topBarTrailing">
+              <Menu title="更多" systemImage="ellipsis.circle">
+                {selectedWorkflowObj ? (
+                  <>
+                    {selectedWorkflowObj.path ? (
+                      <Button
+                        title={`查看 ${selectedWorkflowObj.name} YAML`}
+                        systemImage="doc.plaintext"
+                        action={() => void handleOpenWorkflowYaml(selectedWorkflowObj)}
+                      />
+                    ) : null}
+                    {allowWrite && hasToken() ? (
+                      <Button
+                        title={selectedWorkflowObj.state === "active" ? `禁用「${selectedWorkflowObj.displayName}」` : `启用「${selectedWorkflowObj.displayName}」`}
+                        systemImage={selectedWorkflowObj.state === "active" ? "pause.circle" : "play.circle"}
+                        action={() => void handleToggleWorkflowState(selectedWorkflowObj)}
+                      />
+                    ) : null}
+                  </>
+                ) : (
+                  workflows.slice(0, 8).map((wf) => (
                     <Button
-                      title={`查看 ${selectedWorkflowObj.name} YAML`}
+                      key={`yaml-${wf.id}`}
+                      title={`查看 ${wf.displayName} YAML`}
                       systemImage="doc.plaintext"
-                      action={() => void handleOpenWorkflowYaml(selectedWorkflowObj)}
+                      action={() => void handleOpenWorkflowYaml(wf)}
                     />
-                  ) : null}
-                  {allowWrite && hasToken() ? (
-                    <Button
-                      title={selectedWorkflowObj.state === "active" ? `禁用「${selectedWorkflowObj.displayName}」` : `启用「${selectedWorkflowObj.displayName}」`}
-                      systemImage={selectedWorkflowObj.state === "active" ? "pause.circle" : "play.circle"}
-                      action={() => void handleToggleWorkflowState(selectedWorkflowObj)}
-                    />
-                  ) : null}
-                </>
-              ) : (
-                workflows.slice(0, 8).map((wf) => (
-                  <Button
-                    key={`yaml-${wf.id}`}
-                    title={`查看 ${wf.displayName} YAML`}
-                    systemImage="doc.plaintext"
-                    action={() => void handleOpenWorkflowYaml(wf)}
-                  />
-                ))
-              )}
-            </Menu>
-          </HStack>
-        ) : undefined,
-      }}
+                  ))
+                )}
+              </Menu>
+            </ToolbarItem>
+          ) : null}
+        </Toolbar>
+      }
       toast={
         toastState
           ? {

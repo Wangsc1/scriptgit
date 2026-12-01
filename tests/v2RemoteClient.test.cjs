@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.61')
+    assert.equal(pkg.version, '2.62')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -683,7 +683,7 @@ async function main() {
     // (f) 匿名态 GitHubWorkPage 隐藏「新建 Issue」，ActionRunDetailPage 在 canWrite=false 时隐藏重跑菜单
     const { GitHubWorkPage } = load('pages/GitHubWorkPage.tsx')
     const hwAnon = mount(GitHubWorkPage, { fullName: 'crhywun/g1-acq', initialKind: 0 })
-    const hwAnonTrailingJson = JSON.stringify(expand(hwAnon.tree.props.toolbar.topBarTrailing))
+    const hwAnonTrailingJson = JSON.stringify(expand(hwAnon.tree.props.toolbar))
     assert.equal(hwAnonTrailingJson.includes('新建'), false, 'anonymous user does not see 新建 Issue button')
     assert.equal(hwAnonTrailingJson.includes('"plus"'), false, 'anonymous user does not see plus create button')
     hwAnon.unmount()
@@ -1057,8 +1057,9 @@ async function main() {
     // ActionsPage 在未显式传 canWrite 时，对他人仓库默认隐藏触发工作流按钮
     const { ActionsPage: ActionsCheck } = load('pages/ActionsPage.tsx')
     const hActOther = mount(ActionsCheck, { fullName: 'crhywun/g1-acq', onClose: () => {} })
-    assert.equal(hActOther.tree.props.toolbar.topBarTrailing, undefined, 'ActionsPage hides dispatch menu on foreign repo when canWrite omitted')
-    assert.ok(hActOther.tree.props.toolbar.topBarLeading, 'ActionsPage renders xmark close button when onClose provided')
+    const actToolbarJson = JSON.stringify(expand(hActOther.tree.props.toolbar))
+    assert.equal(actToolbarJson.includes('触发'), false, 'ActionsPage hides dispatch menu on foreign repo when canWrite omitted')
+    assert.ok(actToolbarJson.includes('topBarLeading') && actToolbarJson.includes('xmark'), 'ActionsPage renders xmark close button when onClose provided')
     hActOther.unmount()
 
     // ReleasesPage 在未显式传 canWrite 时，对自己仓库自动显示发布 Release 按钮
@@ -1335,7 +1336,7 @@ async function main() {
 
     const { GitHubWorkPage } = load('pages/GitHubWorkPage.tsx')
     const hPrReadOnly = mount(GitHubWorkPage, { fullName: 'crhywun/g1-acq', initialKind: 1, canWrite: false })
-    const hPrReadOnlyTrailingJson = JSON.stringify(expand(hPrReadOnly.tree.props.toolbar.topBarTrailing))
+    const hPrReadOnlyTrailingJson = JSON.stringify(expand(hPrReadOnly.tree.props.toolbar))
     assert.equal(hPrReadOnlyTrailingJson.includes('新建'), false, 'Read-only repo hides New PR button')
     assert.equal(hPrReadOnlyTrailingJson.includes('"plus"'), false, 'Read-only repo hides plus create button')
     hPrReadOnly.unmount()
@@ -1892,6 +1893,18 @@ async function main() {
         repoDetailSrc.includes('RepoForksPage') && repoDetailSrc.includes('RepoAdvancedSettingsPage'),
         'RepoDetailPage wires RepoForksPage and RepoAdvancedSettingsPage'
       )
+      // (27) v2.62 顶栏多按钮全部使用独立 <ToolbarItem placement="topBarTrailing">，禁止 topBarTrailing 内嵌 HStack 导致 iOS 26 胶囊偏移
+      for (const rel of [
+        'pages/GitHubWorkPage.tsx',
+        'pages/ActionsPage.tsx',
+        'pages/BranchesTagsPage.tsx',
+        'pages/GitHubFilesPage.tsx',
+        'pages/RepoMarkdownDocPage.tsx',
+      ]) {
+        const s = fs.readFileSync(path.join(root, rel), 'utf8')
+        assert.ok(s.includes('<ToolbarItem placement="topBarTrailing">'), `${rel} uses separate ToolbarItems`)
+        assert.equal(/topBarTrailing\s*:\s*[\s\S]{0,60}<HStack/.test(s), false, `${rel} never wraps topBarTrailing in HStack`)
+      }
     }
   })
 

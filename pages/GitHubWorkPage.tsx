@@ -11,6 +11,8 @@ import {
   Text,
   TextField,
   Toggle,
+  Toolbar,
+  ToolbarItem,
   VStack,
   useEffect,
   useRef,
@@ -441,15 +443,17 @@ export function GitHubWorkPage({
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
       refreshable={() => load(true)}
-      toolbar={{
-        topBarLeading: onClose ? (
-          <Button action={onClose}>
-            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
-          </Button>
-        ) : undefined,
-        topBarTrailing: (
-          <HStack alignment="center" spacing={10}>
-            <Menu label={<Image systemName="ellipsis.circle" font={16} foregroundStyle={COLOR_LABEL} />}>
+      toolbar={
+        <Toolbar>
+          {onClose ? (
+            <ToolbarItem placement="topBarLeading">
+              <Button action={onClose}>
+                <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+              </Button>
+            </ToolbarItem>
+          ) : null}
+          <ToolbarItem placement="topBarTrailing">
+            <Menu title="更多" systemImage="ellipsis.circle">
               <Button
                 title="管理里程碑"
                 systemImage="flag"
@@ -471,8 +475,10 @@ export function GitHubWorkPage({
                 action={() => setSortBy("comments")}
               />
             </Menu>
-            {hasToken() && !snapRepo?.archived ? (
-              kind === 0 ? (
+          </ToolbarItem>
+          {hasToken() && !snapRepo?.archived ? (
+            kind === 0 ? (
+              <ToolbarItem placement="topBarTrailing">
                 <Button
                   title="新建 Issue"
                   systemImage="plus"
@@ -483,18 +489,20 @@ export function GitHubWorkPage({
                   }}
                   disabled={creating}
                 />
-              ) : kind === 1 && effectiveCanWrite ? (
+              </ToolbarItem>
+            ) : kind === 1 && effectiveCanWrite ? (
+              <ToolbarItem placement="topBarTrailing">
                 <Button
                   title="新建 PR"
                   systemImage="plus"
                   action={() => void openCreatePrSheet()}
                   disabled={creating}
                 />
-              ) : null
-            ) : null}
-          </HStack>
-        ),
-      }}
+              </ToolbarItem>
+            ) : null
+          ) : null}
+        </Toolbar>
+      }
       navigationDestination={{
         isPresented: selectedNumber != null || showMilestones,
         onChanged: (presented: boolean) => {

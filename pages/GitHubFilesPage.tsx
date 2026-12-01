@@ -22,6 +22,8 @@ import {
   Section,
   Spacer,
   Text,
+  Toolbar,
+  ToolbarItem,
   VStack,
   useEffect,
   useMemo,
@@ -274,11 +276,11 @@ function InlineMarkdownViewerPage({
           />
         ) : <></>,
       }}
-      toolbar={{
-        topBarTrailing: (
-          <HStack alignment="center" spacing={12}>
-            {headings.length > 0 ? (
-              <Menu label={<Image systemName="list.bullet" font={16} foregroundStyle={COLOR_LABEL} />}>
+      toolbar={
+        <Toolbar>
+          {headings.length > 0 ? (
+            <ToolbarItem placement="topBarTrailing">
+              <Menu title="目录" systemImage="list.bullet">
                 {headings.map((h, idx) => (
                   <Button
                     key={`${h.id}-${idx}`}
@@ -287,8 +289,10 @@ function InlineMarkdownViewerPage({
                   />
                 ))}
               </Menu>
-            ) : null}
-            <Menu label={<Image systemName="ellipsis.circle" font={16} foregroundStyle={COLOR_LABEL} />}>
+            </ToolbarItem>
+          ) : null}
+          <ToolbarItem placement="topBarTrailing">
+            <Menu title="更多" systemImage="ellipsis.circle">
               {canWrite && !isTagRef ? (
                 <Button title="编辑源码" systemImage="pencil" action={() => void openSourceEditor(false)} />
               ) : null}
@@ -343,9 +347,9 @@ function InlineMarkdownViewerPage({
                 }}
               />
             </Menu>
-          </HStack>
-        ),
-      }}
+          </ToolbarItem>
+        </Toolbar>
+      }
     >
       {loading && !html ? (
         <VStack alignment="center" spacing={10} padding={24} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
@@ -948,53 +952,57 @@ export function GitHubFilesPage({
           />
         ) : <></>,
       }}
-      toolbar={{
-        topBarTrailing: branch ? (
-          <HStack alignment="center" spacing={10}>
+      toolbar={
+        branch ? (
+          <Toolbar>
             {effectiveCanWrite ? (
-              <Menu label={<Image systemName="plus" font={16} fontWeight="medium" foregroundStyle={COLOR_LABEL} />}>
-                <Button title="新建文本文件" systemImage="doc.badge.plus" action={() => void handleCreateNewFile()} />
-                <Button title="上传文件" systemImage="arrow.up.doc" action={() => void handleUploadFile(false)} />
-                <Button title="上传图片" systemImage="photo.badge.plus" action={() => void handleUploadFile(true)} />
-              </Menu>
+              <ToolbarItem placement="topBarTrailing">
+                <Menu title="新建" systemImage="plus">
+                  <Button title="新建文本文件" systemImage="doc.badge.plus" action={() => void handleCreateNewFile()} />
+                  <Button title="上传文件" systemImage="arrow.up.doc" action={() => void handleUploadFile(false)} />
+                  <Button title="上传图片" systemImage="photo.badge.plus" action={() => void handleUploadFile(true)} />
+                </Menu>
+              </ToolbarItem>
             ) : null}
-            <Menu label={<Image systemName="ellipsis.circle" font={16} foregroundStyle={COLOR_LABEL} />}>
-              <Button
-                title={isRoot ? "查看分支提交历史" : "查看当前目录历史"}
-                systemImage="clock.arrow.circlepath"
-                action={() => setNavTarget({ kind: "history", dirPath: dirPath || undefined })}
-              />
-              {!isRoot ? (
+            <ToolbarItem placement="topBarTrailing">
+              <Menu title="更多" systemImage="ellipsis.circle">
                 <Button
-                  title="复制当前目录路径"
-                  systemImage="folder"
+                  title={isRoot ? "查看分支提交历史" : "查看当前目录历史"}
+                  systemImage="clock.arrow.circlepath"
+                  action={() => setNavTarget({ kind: "history", dirPath: dirPath || undefined })}
+                />
+                {!isRoot ? (
+                  <Button
+                    title="复制当前目录路径"
+                    systemImage="folder"
+                    action={async () => {
+                      await Pasteboard.setString(dirPath)
+                      showToast("已复制目录路径", "success")
+                    }}
+                  />
+                ) : null}
+                <Button
+                  title="复制当前目录链接"
+                  systemImage="link"
                   action={async () => {
-                    await Pasteboard.setString(dirPath)
-                    showToast("已复制目录路径", "success")
+                    try {
+                      await Pasteboard.setString(repoTreeUrl(fullName, branch, dirPath))
+                      showToast("已复制目录链接", "success")
+                    } catch (e: any) {
+                      showToast(String(e?.message || e), "error")
+                    }
                   }}
                 />
-              ) : null}
-              <Button
-                title="复制当前目录链接"
-                systemImage="link"
-                action={async () => {
-                  try {
-                    await Pasteboard.setString(repoTreeUrl(fullName, branch, dirPath))
-                    showToast("已复制目录链接", "success")
-                  } catch (e: any) {
-                    showToast(String(e?.message || e), "error")
-                  }
-                }}
-              />
-              <Button
-                title={`下载源码 ZIP（${branch}）`}
-                systemImage="arrow.down.circle"
-                action={() => void handleDownloadArchive()}
-              />
-            </Menu>
-          </HStack>
-        ) : undefined,
-      }}
+                <Button
+                  title={`下载源码 ZIP（${branch}）`}
+                  systemImage="arrow.down.circle"
+                  action={() => void handleDownloadArchive()}
+                />
+              </Menu>
+            </ToolbarItem>
+          </Toolbar>
+        ) : undefined
+      }
     >
       {isRoot && branch ? (
         <Section>
