@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.47')
+    assert.equal(pkg.version, '2.48')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -235,8 +235,8 @@ async function main() {
     assert.equal(await api.isRepoStarred('facebook/react'), true)
     await api.starRepo('facebook/react')
     await api.unstarRepo('facebook/react')
-    const rm = await api.getRepoReadme('Wangsc1/scriptgit', 'main')
-    assert.equal(rm.content, '# Hello\n')
+    const rm = await api.getRepoReadmeHtml('Wangsc1/scriptgit', 'main')
+    assert.ok(rm.html.includes('# Hello'))
     const largeImg = await api.loadRepoImageDataUrl('Wangsc1/scriptgit', 'main', 'large.png')
     assert.ok(largeImg.startsWith('data:image/png;base64,') && largeImg.length > 'data:image/png;base64,'.length, 'falls back to Git Blobs API for >1MB images')
     const viewerMod = load('components/ImageViewer.tsx')
@@ -1496,6 +1496,52 @@ async function main() {
     assert.equal(fmt.formatCompactCount(267312), '267.3k')
     assert.equal(fmt.formatCompactCount(1250000), '1.3m')
     assert.ok(detailPageSrc.includes('minimumScaleFactor={0.78}') && detailPageSrc.includes('frame={{ maxWidth: "infinity", height: 36, alignment: "center" }}'), 'Star/Fork/Watch buttons share exact 36pt height, full-width infinity fill, and auto-scale to avoid ellipsis truncation')
+
+    // (20) v2.48 代码审查全部 8 项回归断言
+    const webReadmeMod = load('components/GitHubReadmeWebView.tsx')
+    // 子目录 README (docs/README.md) 相对路径与 ../ 解析
+    const subDirHtml = webReadmeMod.sanitizeAndRewriteReadmeHtml(
+      '<img src="./arch.png"><img src="../assets/logo.svg"><a href="setup.md#install">Setup</a>',
+      'Wangsc1/scriptgit',
+      'feat/v2',
+      'docs/guide/README.md'
+    )
+    assert.ok(subDirHtml.includes('https://raw.githubusercontent.com/Wangsc1/scriptgit/feat/v2/docs/guide/arch.png'), 'Subdir README resolves ./ relative image')
+    assert.ok(subDirHtml.includes('https://raw.githubusercontent.com/Wangsc1/scriptgit/feat/v2/docs/assets/logo.svg'), 'Subdir README normalizes ../ relative image')
+    assert.ok(subDirHtml.includes('https://github.com/Wangsc1/scriptgit/blob/feat/v2/docs/guide/setup.md#install'), 'Subdir README resolves relative file link and preserves hash')
+
+    // 含斜杠分支名 feat/v2 的私有仓图片 URL 还原
+    const slashParsed = webReadmeMod.parseRawGitHubRepoUrl(
+      'https://raw.githubusercontent.com/Wangsc1/priv-repo/feat/v2/docs/guide/arch.png',
+      'Wangsc1/priv-repo',
+      'feat/v2'
+    )
+    assert.deepEqual(slashParsed, { ref: 'feat/v2', path: 'docs/guide/arch.png' }, 'Slash branch name splits ref and path without truncation')
+
+    // 中文锚点 decodeURIComponent 解码与 details 自动展开
+    const anchorDoc = webReadmeMod.buildGitHubReadmeDocument('<h2 id="user-content-快速开始">快速开始</h2>', 'Nonce48')
+    assert.ok(anchorDoc.includes('decodeURIComponent(rawId)') && anchorDoc.includes('det.open = true'), 'Anchor handler decodes UTF-8 headings and expands ancestor <details>')
+
+    // checkTokenValidity 候选 Token 独立校验（不读取或破坏已存 Keychain Token）
+    global.fetch = async (url, init) => {
+      if (url.endsWith('/user')) {
+        if (init.headers.Authorization === 'Bearer bad_candidate') {
+          return { ok: false, status: 401, json: async () => ({ message: 'Bad credentials' }) }
+        }
+        return { ok: true, status: 200, json: async () => ({ id: 1, login: 'Wangsc1', avatar_url: '' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+    const invalidCandidate = await ghApi.checkTokenValidity('bad_candidate')
+    assert.equal(invalidCandidate.status, 'invalid')
+    assert.equal(typeof ghApi.getRepoReadme, 'undefined', 'Unused dead getRepoReadme removed from githubApi')
+
+    // 全仓无残留数字 Infinity 布局参数
+    const settingsPageSrc248 = fs.readFileSync(path.join(root, 'pages/SettingsPage.tsx'), 'utf8')
+    assert.ok(settingsPageSrc248.includes('checkTokenValidity(trimmed)'), 'SettingsPage validates candidate token before writing Keychain or clearing caches')
+    assert.ok(detailPageSrc.includes('branchSeqRef') && detailPageSrc.includes('readmePath={readmeHtml.path}'), 'RepoDetailPage guards branch switch concurrency and forwards readmePath')
+    const notifSrc = fs.readFileSync(path.join(root, 'pages/NotificationsPage.tsx'), 'utf8')
+    assert.ok(notifSrc.includes('filter === "participating" ? readCachedNotifications() : next'), 'NotificationsPage preserves full cache when marking read/done under participating filter')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

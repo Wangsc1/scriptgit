@@ -332,14 +332,14 @@ export function RepoCodeSearchPage({
                 <Button
                   key={item.path}
                   buttonStyle="plain"
-                  frame={{ maxWidth: Infinity, alignment: "leading" }}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
                   action={() => void openRepoFile(item.path)}
                 >
                   <HStack
                     alignment="center"
                     spacing={10}
                     padding={{ vertical: 3 }}
-                    frame={{ maxWidth: Infinity, alignment: "leading" }}
+                    frame={{ maxWidth: "infinity", alignment: "leading" }}
                     contentShape={{ kind: "interaction", shape: "rect" }}
                   >
                     <FileTypeIcon name={name} isDir={false} />
@@ -390,14 +390,14 @@ export function RepoCodeSearchPage({
               <Button
                 key={hit.path}
                 buttonStyle="plain"
-                frame={{ maxWidth: Infinity, alignment: "leading" }}
+                frame={{ maxWidth: "infinity", alignment: "leading" }}
                 action={() => void openRepoFile(hit.path, defaultBranch)}
               >
                 <VStack
                   alignment="leading"
                   spacing={6}
                   padding={{ vertical: 4 }}
-                  frame={{ maxWidth: Infinity, alignment: "leading" }}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
                   contentShape={{ kind: "interaction", shape: "rect" }}
                 >
                   <HStack alignment="center" spacing={8}>
@@ -419,7 +419,7 @@ export function RepoCodeSearchPage({
                       foregroundStyle={COLOR_SECONDARY_LABEL}
                       lineLimit={4}
                       padding={{ horizontal: 8, vertical: 6 }}
-                      frame={{ maxWidth: Infinity, alignment: "leading" }}
+                      frame={{ maxWidth: "infinity", alignment: "leading" }}
                       background={<RoundedRectangle cornerRadius={7} fill={SOFT_BG.codeChip} />}
                     >
                       {hit.textMatches[0]}

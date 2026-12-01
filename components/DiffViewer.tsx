@@ -99,7 +99,7 @@ function DiffSkipLineView({
         spacing={6}
         alignment="center"
         background={colors.skipBg}
-        frame={{ maxWidth: Infinity, minHeight: 28, alignment: "center" }}
+        frame={{ maxWidth: "infinity", minHeight: 28, alignment: "center" }}
         padding={{ leading: 10, trailing: 10, top: 6, bottom: 6 }}
       >
         <Image
@@ -110,7 +110,7 @@ function DiffSkipLineView({
         <Text
           font="caption"
           foregroundStyle={colors.skipFg}
-          frame={{ maxWidth: Infinity, alignment: "center" }}
+          frame={{ maxWidth: "infinity", alignment: "center" }}
         >
           {`展开 ${count} 行`}
         </Text>
@@ -154,7 +154,7 @@ function DiffLineContent({
       <Text
         font={font}
         foregroundStyle={fg}
-        frame={{ maxWidth: Infinity, alignment: "leading" }}
+        frame={{ maxWidth: "infinity", alignment: "leading" }}
         padding={pad}
       >
         {content || " "}
@@ -168,7 +168,7 @@ function DiffLineContent({
     <VStack
       spacing={0}
       alignment="leading"
-      frame={{ maxWidth: Infinity, alignment: "leading" }}
+      frame={{ maxWidth: "infinity", alignment: "leading" }}
       padding={pad}
     >
       {rows.map((row, ri) => (
@@ -205,7 +205,7 @@ function DiffLineView({
   if (line.type === "skip") {
     if (compact) return <Button buttonStyle="plain" action={onExpandSkip ?? (() => {})}>
       <Text font="caption" foregroundStyle={colors.lineNoFg}
-        frame={{ maxWidth: Infinity, alignment: "leading" }} padding={{ leading: 18, vertical: 6 }}>⋮</Text>
+        frame={{ maxWidth: "infinity", alignment: "leading" }} padding={{ leading: 18, vertical: 6 }}>⋮</Text>
     </Button>
     return (
       <DiffSkipLineView
@@ -229,7 +229,7 @@ function DiffLineView({
       spacing={0}
       alignment="top"
       background={bg}
-      frame={{ maxWidth: Infinity, alignment: "leading" }}
+      frame={{ maxWidth: "infinity", alignment: "leading" }}
     >
       {/* 编辑器内对照采用截图式单行号；其他差异页保持双行号。 */}
       {compact ? <Text font="caption" foregroundStyle={colors.lineNoFg}
@@ -339,7 +339,7 @@ export function DiffViewer({
   }
 
   return (
-    <VStack spacing={0} alignment="leading" frame={{ maxWidth: Infinity }}>
+    <VStack spacing={0} alignment="leading" frame={{ maxWidth: "infinity" }}>
       {lines.map((line, idx) => (
         <DiffLineView
           key={idx}

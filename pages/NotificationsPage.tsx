@@ -305,7 +305,11 @@ export function NotificationsPage() {
     if (!n.unread) return
     setItems((prev) => {
       const next = prev.map((x) => (x.id === n.id ? { ...x, unread: false } : x))
-      try { writeCachedNotifications(next) } catch { /* 忽略 */ }
+      try {
+        const cachedBase = filter === "participating" ? readCachedNotifications() : next
+        const synced = cachedBase.map((x) => (x.id === n.id ? { ...x, unread: false } : x))
+        writeCachedNotifications(synced)
+      } catch { /* 忽略 */ }
       return next
     })
     try {
@@ -323,7 +327,11 @@ export function NotificationsPage() {
       if (!aliveRef.current) return
       setItems((prev) => {
         const next = prev.filter((x) => x.id !== n.id)
-        try { writeCachedNotifications(next) } catch { /* 忽略 */ }
+        try {
+          const cachedBase = filter === "participating" ? readCachedNotifications() : next
+          const synced = cachedBase.filter((x) => x.id !== n.id)
+          writeCachedNotifications(synced)
+        } catch { /* 忽略 */ }
         return next
       })
       showToast("已标为完成", "success")
@@ -341,7 +349,10 @@ export function NotificationsPage() {
       if (!aliveRef.current) return
       setItems((prev) => {
         const next = prev.map((x) => ({ ...x, unread: false }))
-        try { writeCachedNotifications(next) } catch { /* 忽略 */ }
+        try {
+          const cachedBase = filter === "participating" ? readCachedNotifications() : next
+          writeCachedNotifications(cachedBase.map((x) => ({ ...x, unread: false })))
+        } catch { /* 忽略 */ }
         return next
       })
       showToast("全部消息已标为已读", "success")
@@ -470,7 +481,7 @@ export function NotificationsPage() {
 
       {!configured ? (
         <Section>
-          <VStack alignment="center" spacing={10} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: Infinity }}>
+          <VStack alignment="center" spacing={10} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: "infinity" }}>
             <ZStack
               alignment="center"
               frame={{ width: 52, height: 52 }}
@@ -511,7 +522,7 @@ export function NotificationsPage() {
               <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载消息…</Text>
             </HStack>
           ) : visibleItems.length === 0 ? (
-            <VStack alignment="center" spacing={8} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: Infinity }}>
+            <VStack alignment="center" spacing={8} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: "infinity" }}>
               <ZStack
                 alignment="center"
                 frame={{ width: 46, height: 46 }}
@@ -558,14 +569,14 @@ export function NotificationsPage() {
                 >
                   <Button
                     buttonStyle="plain"
-                    frame={{ maxWidth: Infinity, alignment: "leading" }}
+                    frame={{ maxWidth: "infinity", alignment: "leading" }}
                     action={() => setSelectedNotification(n)}
                   >
                     <HStack
                       alignment="top"
                       spacing={11}
                       padding={{ vertical: 5 }}
-                      frame={{ maxWidth: Infinity, alignment: "leading" }}
+                      frame={{ maxWidth: "infinity", alignment: "leading" }}
                       contentShape={{ kind: "interaction", shape: "rect" }}
                     >
                       <VStack alignment="center" spacing={6} padding={{ top: 1 }} frame={{ width: 30 }}>
@@ -582,7 +593,7 @@ export function NotificationsPage() {
                         ) : null}
                       </VStack>
 
-                      <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+                      <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                         <HStack alignment="center" spacing={6}>
                           <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
                             {formatRepoAndNumber(n)}

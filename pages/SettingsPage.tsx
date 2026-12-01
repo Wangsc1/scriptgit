@@ -153,7 +153,7 @@ function StatMiniTile({
       alignment="leading"
       spacing={4}
       padding={{ horizontal: 10, vertical: 8 }}
-      frame={{ maxWidth: Infinity, alignment: "leading" }}
+      frame={{ maxWidth: "infinity", alignment: "leading" }}
       background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.tile} />}
       overlay={
         <RoundedRectangle
@@ -304,19 +304,23 @@ export function SettingsPage() {
       setSheetError("请输入 GitHub Personal Access Token")
       return
     }
-    clearGitHubApiCaches()
-    clearRemoteCaches()
+    const previousToken = getToken()
+    const hadPreviousToken = Boolean(previousToken)
+    const isSameToken = hadPreviousToken && previousToken === trimmed
     setVerifying(true)
     setSheetError(null)
     const seq = ++tokenCheckSeq.current
     try {
-      setToken(trimmed)
-      resetPreloadState()
-      if (!aliveRef.current || seq !== tokenCheckSeq.current) return
-      setTokenConfigured(true)
-      const result = await checkTokenValidity()
+      // 先用候选 Token 独立请求 /user 校验，确认有效后再覆盖 Keychain 与清空旧账号缓存，避免输错点取消误清原登录态
+      const result = await checkTokenValidity(trimmed)
       if (!aliveRef.current || seq !== tokenCheckSeq.current) return
       if (result.status === "valid") {
+        if (!isSameToken) {
+          clearGitHubApiCaches()
+          clearRemoteCaches()
+        }
+        setToken(trimmed)
+        setTokenConfigured(true)
         const next = {
           login: result.user.login,
           id: result.user.id,
@@ -327,17 +331,22 @@ export function SettingsPage() {
         try { saveVerifiedUser(next) } catch { /* 忽略 */ }
         resetPreloadState()
         void startAppPreload(true)
+        setCounts(readLocalCounts())
         setTokenState("")
         setShowTokenSheet(false)
         showToast(`已登录 @${next.login}`, "success")
       } else if (result.status === "invalid") {
-        setGithubUser(null)
-        setTokenCheck({ status: "invalid", message: result.message })
         setSheetError("Token 无效：" + result.message)
       } else {
-        setTokenCheck({ status: "error", message: result.message })
-        setShowTokenSheet(false)
-        showAlert("已保存，但暂无法校验", result.message)
+        if (!hadPreviousToken) {
+          setToken(trimmed)
+          setTokenConfigured(true)
+          setTokenCheck({ status: "error", message: result.message })
+          setShowTokenSheet(false)
+          showAlert("已保存，但暂无法校验", result.message)
+        } else {
+          setSheetError("暂无法联网校验新 Token（原账号与缓存已保留）：" + result.message)
+        }
       }
     } catch (e: any) {
       if (aliveRef.current) setSheetError("保存失败：" + String(e?.message || e))
@@ -629,7 +638,7 @@ export function SettingsPage() {
             <HStack spacing={9}>
               <Button
                 buttonStyle="plain"
-                frame={{ maxWidth: Infinity }}
+                frame={{ maxWidth: "infinity" }}
                 disabled={verifying || tokenCheck?.status === "checking"}
                 action={() => void runTokenCheck(true)}
               >
@@ -637,7 +646,7 @@ export function SettingsPage() {
                   alignment="center"
                   spacing={5}
                   padding={{ horizontal: 10, vertical: 9 }}
-                  frame={{ maxWidth: Infinity }}
+                  frame={{ maxWidth: "infinity" }}
                   background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.pillIdle} />}
                   overlay={
                     <RoundedRectangle
@@ -661,7 +670,7 @@ export function SettingsPage() {
 
               <Button
                 buttonStyle="plain"
-                frame={{ maxWidth: Infinity }}
+                frame={{ maxWidth: "infinity" }}
                 disabled={verifying}
                 action={openTokenSheet}
               >
@@ -669,7 +678,7 @@ export function SettingsPage() {
                   alignment="center"
                   spacing={5}
                   padding={{ horizontal: 10, vertical: 9 }}
-                  frame={{ maxWidth: Infinity }}
+                  frame={{ maxWidth: "infinity" }}
                   background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}
                   overlay={
                     <RoundedRectangle
@@ -718,14 +727,14 @@ export function SettingsPage() {
             ) : null}
             <Button
               buttonStyle="plain"
-              frame={{ maxWidth: Infinity }}
+              frame={{ maxWidth: "infinity" }}
               action={openTokenSheet}
             >
               <HStack
                 alignment="center"
                 spacing={6}
                 padding={{ vertical: 10 }}
-                frame={{ maxWidth: Infinity }}
+                frame={{ maxWidth: "infinity" }}
                 background={<RoundedRectangle cornerRadius={11} fill={COLOR_ACCENT} />}
               >
                 <Spacer minLength={0} />

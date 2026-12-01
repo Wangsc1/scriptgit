@@ -222,7 +222,7 @@ export function GitHubFileEditor({
     <VStack
       navigationBarBackButtonHidden={true}
       spacing={0}
-      frame={{ maxWidth: Infinity, maxHeight: Infinity }}
+      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       background={{ light: "white", dark: "#242424" }}
       foregroundStyle="label"
       ignoresSafeArea={{ regions: "all", edges: "bottom" }}
@@ -315,7 +315,7 @@ export function GitHubFileEditor({
           changes={
             viewKind === 1 ? (
               <ScrollView
-                frame={{ maxWidth: Infinity, maxHeight: Infinity }}
+                frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
                 background={{ light: "white", dark: "#242424" }}
                 ignoresSafeArea={{ regions: "all", edges: "bottom" }}
                 simultaneousGesture={DragGesture({

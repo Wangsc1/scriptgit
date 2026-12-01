@@ -506,8 +506,8 @@ export type TokenCheckResult =
  * 直接读 HTTP 状态码区分：401/403 为无效（凭据错误/权限不足），
  * 其余非 2xx 与 fetch 抛异常（超时/断网）归为无法校验，不误删已验证状态。
  */
-export async function checkTokenValidity(): Promise<TokenCheckResult> {
-  const token = getToken()
+export async function checkTokenValidity(candidateToken?: string): Promise<TokenCheckResult> {
+  const token = candidateToken !== undefined ? candidateToken.trim() : getToken()
   if (!token) return { status: "invalid", message: "未配置 Token" }
   try {
     const res = await fetch(`${API_BASE}/user`, {
@@ -1478,96 +1478,6 @@ export async function getRepoLicense(fullName: string): Promise<GitHubRepoLicens
   }
 }
 
-/** 读取仓库默认或指定分支的 README Markdown 内容；仅明确 404 返回 null，临时网络异常自动重试一次 */
-export async function getRepoReadme(
-  fullName: string,
-  ref?: string
-): Promise<{ path: string; content: string; htmlUrl: string } | null> {
-  const qs = ref ? `?ref=${encodeURIComponent(ref)}` : ""
-  const url = `${API_BASE}/repos/${encodeRepo(fullName)}/readme${qs}`
-  const attemptFetch = async (): Promise<{ path: string; content: string; htmlUrl: string } | null> => {
-    const token = getToken()
-    const headers: Record<string, string> = {
-      Accept: "application/vnd.github.raw+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    }
-    if (token) headers.Authorization = `Bearer ${token}`
-    const res = await fetch(url, {
-      method: "GET",
-      headers,
-      timeout: 20,
-      debugLabel: "scriptgit GitHub API",
-    })
-    if (res.status === 404) return null
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`
-      try {
-        const err = typeof res.text === "function" ? JSON.parse((await res.text()) || "{}") : await res.json()
-        if (err?.message) msg = String(err.message)
-      } catch {
-        // 忽略错误体解析失败
-      }
-      const error = new Error(`读取 README 失败（HTTP ${res.status}）：${msg}`) as Error & { status: number }
-      error.status = res.status
-      throw error
-    }
-    const contentType = (readResponseHeader(res, "content-type") || "").toLowerCase()
-    // 真实 GitHub 返回 application/vnd.github.raw+json 纯文本，直接读取零 Base64 解码开销
-    if (typeof res.text === "function" && !contentType.includes("application/json")) {
-      const text = await res.text()
-      if (contentType.includes("vnd.github.raw")) {
-        return {
-          path: "README.md",
-          content: text,
-          htmlUrl: `https://github.com/${fullName}#readme`,
-        }
-      }
-      // 兜底：若代理或测试环境无视 Accept 仍返回了 JSON 格式，按 JSON + Base64 解析
-      const trimmed = text.trim()
-      if (trimmed.startsWith("{")) {
-        try {
-          const data = JSON.parse(trimmed)
-          if (data && typeof data.content === "string") {
-            const raw = Data.fromBase64String(data.content.replace(/\s/g, ""))
-            const decoded = raw?.toRawString("utf-8") ?? ""
-            return {
-              path: String(data.path || "README.md"),
-              content: decoded,
-              htmlUrl: String(data.html_url || ""),
-            }
-          }
-        } catch {
-          // 非 JSON 则按原始 Markdown 正文返回
-        }
-      }
-      return {
-        path: "README.md",
-        content: text,
-        htmlUrl: `https://github.com/${fullName}#readme`,
-      }
-    }
-    const data = await res.json()
-    if (!data || typeof data.content !== "string") return null
-    const raw = Data.fromBase64String(data.content.replace(/\s/g, ""))
-    const text = raw?.toRawString("utf-8") ?? ""
-    return {
-      path: String(data.path || "README.md"),
-      content: text,
-      htmlUrl: String(data.html_url || ""),
-    }
-  }
-
-  try {
-    return await attemptFetch()
-  } catch (e: any) {
-    // 明确 404/401/403 不重试；偶发网络波动或 5xx 自动重试一次
-    const status = Number(e?.status || 0)
-    if (status === 404 || status === 401 || status === 403) throw e
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    return await attemptFetch()
-  }
-}
-
 /** 读取 GitHub 服务端官方渲染的 README 成品 HTML（与 github.com 网页版一致；仅 404 返回 null，偶发波动自动重试一次） */
 export async function getRepoReadmeHtml(
   fullName: string,
@@ -1601,11 +1511,30 @@ export async function getRepoReadmeHtml(
       error.status = res.status
       throw error
     }
-    const html = typeof res.text === "function" ? await res.text() : String((await res.json())?.content || "")
-    const pathMatch = html.match(/data-path=["']([^"']+)["']/i)
+    const bodyText = typeof res.text === "function" ? await res.text() : JSON.stringify(await res.json())
+    // 兜底：若代理无视 Accept 头返回了标准 JSON 响应，解码 Base64 内容转义包裹展示，不把裸 JSON 渲染到页面
+    if (bodyText.trim().startsWith("{")) {
+      try {
+        const parsed = JSON.parse(bodyText)
+        if (parsed && typeof parsed.content === "string") {
+          const raw = Data.fromBase64String(parsed.content.replace(/\s/g, ""))
+          const decoded = (raw?.toRawString("utf-8") ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+          return {
+            path: String(parsed.path || "README.md"),
+            html: `<div class="markdown-body"><pre>${decoded}</pre></div>`,
+          }
+        }
+      } catch {
+        // 解析失败则按 HTML 处理
+      }
+    }
+    const pathMatch = bodyText.match(/data-path=["']([^"']+)["']/i)
     return {
       path: pathMatch?.[1] || "README.md",
-      html,
+      html: bodyText,
     }
   }
 

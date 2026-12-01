@@ -97,7 +97,7 @@ export function FormRow(props: FormRowProps) {
     <HStack
       alignment={multiline ? "top" : "center"}
       spacing={12}
-      frame={{ maxWidth: Infinity }}
+      frame={{ maxWidth: "infinity" }}
     >
       <Text frame={{ width: labelWidth, alignment: "leading" }}>{label}</Text>
       {field}

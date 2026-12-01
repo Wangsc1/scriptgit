@@ -160,7 +160,7 @@ function GistOverviewCard({
     { key: "secret", icon: "lock.fill", value: secretCount, title: "私密", accent: COLOR_PURPLE, activeBg: SOFT_BG.purple, activeBorder: ACTIVE_BORDER.purple },
   ]
   return (
-    <HStack alignment="center" spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: Infinity }}>
+    <HStack alignment="center" spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity" }}>
       {tiles.map((item) => {
         const selected = activeFilter === item.key
         const hasValue = item.value > 0
@@ -171,12 +171,12 @@ function GistOverviewCard({
           <Button
             key={item.key}
             buttonStyle="plain"
-            frame={{ maxWidth: Infinity }}
+            frame={{ maxWidth: "infinity" }}
             action={() => onSelectFilter(item.key)}
           >
             <ZStack
               alignment="center"
-              frame={{ maxWidth: Infinity }}
+              frame={{ maxWidth: "infinity" }}
               background={<RoundedRectangle cornerRadius={14} fill={bg} />}
               overlay={
                 <RoundedRectangle
@@ -188,7 +188,7 @@ function GistOverviewCard({
                 />
               }
             >
-              <VStack alignment="center" spacing={4} padding={{ vertical: 11, horizontal: 4 }} frame={{ maxWidth: Infinity }}>
+              <VStack alignment="center" spacing={4} padding={{ vertical: 11, horizontal: 4 }} frame={{ maxWidth: "infinity" }}>
                 <HStack alignment="center" spacing={4}>
                   <Image systemName={item.icon} font={11} fontWeight="semibold" foregroundStyle={iconColor} />
                   <Text font={19} fontWeight="bold" foregroundStyle={fg} lineLimit={1}>
@@ -265,7 +265,7 @@ function GistRow({
         </ZStack>
       )}
 
-      <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+      <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         <HStack alignment="center" spacing={5}>
           <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
             {primaryName}
@@ -808,7 +808,7 @@ export function GistsPage() {
 
       {!configured && !hasAnyGists ? (
         <Section>
-          <VStack alignment="center" spacing={12} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: Infinity }}>
+          <VStack alignment="center" spacing={12} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: "infinity" }}>
             <ZStack
               alignment="center"
               frame={{ width: 56, height: 56 }}
@@ -846,7 +846,7 @@ export function GistsPage() {
           }
           footer={
             filter === "all" && hasMore ? (
-              <HStack frame={{ maxWidth: Infinity }}>
+              <HStack frame={{ maxWidth: "infinity" }}>
                 <Spacer />
                 <Button
                   title={loadingMore ? "加载中…" : "加载更多 Gist"}
@@ -934,13 +934,13 @@ export function GistsPage() {
                 >
                   <Button
                     buttonStyle="plain"
-                    frame={{ maxWidth: Infinity, alignment: "leading" }}
+                    frame={{ maxWidth: "infinity", alignment: "leading" }}
                     action={() => setSelectedGist({ gist, starred: isStarred })}
                   >
                     <HStack
                       alignment="center"
                       spacing={6}
-                      frame={{ maxWidth: Infinity, alignment: "leading" }}
+                      frame={{ maxWidth: "infinity", alignment: "leading" }}
                       contentShape={{ kind: "interaction", shape: "rect" }}
                     >
                       <GistRow

@@ -1,10 +1,10 @@
 /**
- * components/GitHubReadmeWebView.tsx - GitHub 官方 HTML 原生无缝 README 渲染器（v2.42）
+ * components/GitHubReadmeWebView.tsx - GitHub 官方 HTML 原生无缝 README 渲染器（v2.48）
  *
  * - 直接渲染 GitHub REST API (`Accept: application/vnd.github.html+json`) 返回的官方成品 HTML
  * - 安全防护：入口剥离任何危险标签/事件属性，并为宿主引导脚本使用一次性随机 CSP Nonce（禁用 unsafe-inline 脚本）
+ * - 支持子目录 README（如 docs/README.md）相对路径解析、含斜杠分支名私有仓图片鉴权内联与中文目录锚点解码
  * - 透明背景 + isScrollEnabled: false + ResizeObserver 测量真实 offsetHeight，展开/收起 <details> 双向精准自适应高度
- * - 点击截图调起原生全屏 ImageViewer（自动识别 data-canonical-src 排除徽章）；点击 GitHub 链接在 App 内原生跳转
  */
 
 import {
@@ -17,7 +17,93 @@ import {
 } from "scripting"
 import { loadRepoImageDataUrl } from "../api/githubApi"
 
-function resolveRawUrl(rawVal: string, fullName: string, branch: string): string {
+function safeDecode(seg: string): string {
+  try {
+    return decodeURIComponent(seg)
+  } catch {
+    return seg
+  }
+}
+
+function encodeSlashPreserved(value: string): string {
+  return value
+    .split("/")
+    .filter((s) => s.length > 0)
+    .map((s) => encodeURIComponent(safeDecode(s)))
+    .join("/")
+}
+
+/** 基于 README 所在路径（如 docs/README.md）解析并规范化仓库内相对路径（支持 ./ 与 ../） */
+export function resolveRepoRelativePath(rawRel: string, readmePath = "README.md"): { path: string; suffix: string } {
+  const match = rawRel.match(/^([^?#]*)([?#][\s\S]*)?$/)
+  const pathname = match ? match[1] : rawRel
+  const suffix = match?.[2] || ""
+
+  const baseSegs = String(readmePath || "")
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter(Boolean)
+  // 去掉文件名本身，保留所在子目录段
+  if (baseSegs.length > 0) baseSegs.pop()
+
+  const stack = pathname.startsWith("/") ? [] : [...baseSegs]
+  for (const seg of pathname.split("/")) {
+    if (!seg || seg === ".") continue
+    if (seg === "..") {
+      if (stack.length > 0) stack.pop()
+    } else {
+      stack.push(safeDecode(seg))
+    }
+  }
+  const encodedPath = stack.map((s) => encodeURIComponent(s)).join("/")
+  return { path: encodedPath, suffix }
+}
+
+/** 从 raw.githubusercontent.com 仓内图片 URL 精确还原分支与文件路径（兼容含斜杠分支名如 feat/v2 与 refs/heads/） */
+export function parseRawGitHubRepoUrl(
+  rawUrl: string,
+  fullName: string,
+  knownBranch?: string
+): { ref: string; path: string } | null {
+  const prefix = `https://raw.githubusercontent.com/${fullName}/`
+  if (!rawUrl.toLowerCase().startsWith(prefix.toLowerCase())) return null
+  let rest = rawUrl.slice(prefix.length).split(/[?#]/)[0]
+  if (!rest) return null
+  if (rest.startsWith("refs/heads/")) rest = rest.slice("refs/heads/".length)
+  else if (rest.startsWith("refs/tags/")) rest = rest.slice("refs/tags/".length)
+
+  const branch = (knownBranch || "").trim()
+  if (branch) {
+    const candidates = [
+      encodeSlashPreserved(branch),
+      encodeURIComponent(branch),
+      branch,
+    ]
+    for (const cand of candidates) {
+      if (cand && rest.startsWith(`${cand}/`)) {
+        const rawPath = rest.slice(cand.length + 1)
+        if (rawPath) {
+          return {
+            ref: branch,
+            path: rawPath.split("/").map(safeDecode).join("/"),
+          }
+        }
+      }
+    }
+  }
+
+  const slash = rest.indexOf("/")
+  if (slash <= 0) return null
+  const ref = safeDecode(rest.slice(0, slash))
+  const path = rest
+    .slice(slash + 1)
+    .split("/")
+    .map(safeDecode)
+    .join("/")
+  return path ? { ref, path } : null
+}
+
+function resolveRawUrl(rawVal: string, fullName: string, branch: string, readmePath = "README.md"): string {
   const val = rawVal.trim()
   if (!val || val.startsWith("#") || /^data:image\//i.test(val)) return val
   if (val.startsWith("//")) return `https:${val}`
@@ -29,35 +115,42 @@ function resolveRawUrl(rawVal: string, fullName: string, branch: string): string
     return val
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(val)) return ""
-  const safeRef = encodeURIComponent(branch || "HEAD")
-  if (val.startsWith("/")) {
-    if (/^\/(?:user-attachments|assets|images\/modules)\//i.test(val)) {
-      return `https://github.com${val}`
-    }
-    return `https://raw.githubusercontent.com/${fullName}/${safeRef}/${val.replace(/^\/+/, "")}`
+  if (val.startsWith("/") && /^\/(?:user-attachments|assets|images\/modules)\//i.test(val)) {
+    return `https://github.com${val}`
   }
-  const cleanPath = val.replace(/^\.\//, "")
-  return `https://raw.githubusercontent.com/${fullName}/${safeRef}/${cleanPath}`
+  const safeRef = encodeSlashPreserved(branch || "HEAD") || "HEAD"
+  const { path } = resolveRepoRelativePath(val, readmePath)
+  return path ? `https://raw.githubusercontent.com/${fullName}/${safeRef}/${path}` : ""
 }
 
-function resolveLinkUrl(rawVal: string, fullName: string, branch: string): string {
+function resolveLinkUrl(rawVal: string, fullName: string, branch: string, readmePath = "README.md"): string {
   const val = rawVal.trim()
   if (!val || val.startsWith("#")) return val
   if (/^(?:https?:|mailto:)/i.test(val)) return val
   if (val.startsWith("//")) return `https:${val}`
   // 拦截 javascript: / data: / vbscript: 等危险协议
   if (/^[a-z][a-z0-9+.-]*:/i.test(val)) return "#"
-  if (val.startsWith("/")) return `https://github.com${val}`
-  const safeRef = encodeURIComponent(branch || "HEAD")
-  const cleanPath = val.replace(/^\.\//, "")
-  return `https://github.com/${fullName}/blob/${safeRef}/${cleanPath}`
+  // 以 /owner/repo/... 开头的站内根路径直接补齐 https://github.com
+  if (val.startsWith("/")) {
+    const lowerPrefix = `/${fullName.toLowerCase()}/`
+    if (
+      val.toLowerCase().startsWith(lowerPrefix) ||
+      /^\/(?:topics|orgs|users|sponsors|settings|notifications|marketplace|features)\b/i.test(val)
+    ) {
+      return `https://github.com${val}`
+    }
+  }
+  const safeRef = encodeSlashPreserved(branch || "HEAD") || "HEAD"
+  const { path, suffix } = resolveRepoRelativePath(val, readmePath)
+  return `https://github.com/${fullName}/blob/${safeRef}/${path}${suffix}`
 }
 
 /** 净化并重写 GitHub HTML API 返回片段（剥离危险标签/事件属性，重写相对图片与链接） */
 export function sanitizeAndRewriteReadmeHtml(
   rawHtml: string,
   fullName: string,
-  branch: string
+  branch: string,
+  readmePath = "README.md"
 ): string {
   const ref = (branch || "HEAD").trim()
   // 1. 双重防御：剥离任何 <script> / <iframe> / <object> / <embed> / <form> / <base> / <meta> 标签及内联 on*= 事件处理器
@@ -70,7 +163,7 @@ export function sanitizeAndRewriteReadmeHtml(
   out = out.replace(/<(img|source|video)\b([^>]*)>/gi, (_tag, tagName: string, attrs: string) => {
     let nextAttrs = attrs.replace(
       /\bsrc=(["'])([^"']+)\1/gi,
-      (_m, q: string, u: string) => `src=${q}${resolveRawUrl(u, fullName, ref)}${q}`
+      (_m, q: string, u: string) => `src=${q}${resolveRawUrl(u, fullName, ref, readmePath)}${q}`
     )
     nextAttrs = nextAttrs.replace(
       /\bsrcset=(["'])([^"']+)\1/gi,
@@ -80,7 +173,7 @@ export function sanitizeAndRewriteReadmeHtml(
           .map((entry) => {
             const parts = entry.trim().split(/\s+/)
             if (!parts[0]) return entry
-            parts[0] = resolveRawUrl(parts[0], fullName, ref)
+            parts[0] = resolveRawUrl(parts[0], fullName, ref, readmePath)
             return parts.join(" ")
           })
           .join(", ")
@@ -94,7 +187,7 @@ export function sanitizeAndRewriteReadmeHtml(
   out = out.replace(/<a\b([^>]*)>/gi, (_tag, attrs: string) => {
     const nextAttrs = attrs.replace(
       /\bhref=(["'])([^"']+)\1/gi,
-      (_m, q: string, u: string) => `href=${q}${resolveLinkUrl(u, fullName, ref)}${q}`
+      (_m, q: string, u: string) => `href=${q}${resolveLinkUrl(u, fullName, ref, readmePath)}${q}`
     )
     return `<a${nextAttrs}>`
   })
@@ -440,9 +533,22 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
       }
       if (href.charAt(0) === "#") {
         ev.preventDefault();
-        var id = href.slice(1);
-        var el = document.getElementById(id) || document.getElementById("user-content-" + id);
-        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth" });
+        var rawId = href.slice(1);
+        var decodedId = rawId;
+        try { decodedId = decodeURIComponent(rawId); } catch (e) {}
+        var el =
+          document.getElementById(decodedId) ||
+          document.getElementById("user-content-" + decodedId) ||
+          document.getElementById(rawId) ||
+          document.getElementById("user-content-" + rawId);
+        if (el && el.closest) {
+          var det = el.closest("details");
+          while (det) {
+            det.open = true;
+            det = det.parentElement && det.parentElement.closest ? det.parentElement.closest("details") : null;
+          }
+          postHeightNow();
+        }
         return;
       }
       ev.preventDefault();
@@ -479,12 +585,9 @@ async function inlinePrivateRepoImages(
     await Promise.allSettled(
       batch.map(async (rawUrl) => {
         if (isCancelled()) return
-        const rest = rawUrl.slice(prefix.length).split(/[?#]/)[0]
-        const slash = rest.indexOf("/")
-        if (slash <= 0) return
-        const refPart = decodeURIComponent(rest.slice(0, slash))
-        const pathPart = rest.slice(slash + 1)
-        const dataUrl = await loadRepoImageDataUrl(fullName, refPart || branch, pathPart)
+        const parsed = parseRawGitHubRepoUrl(rawUrl, fullName, branch)
+        if (!parsed) return
+        const dataUrl = await loadRepoImageDataUrl(fullName, parsed.ref || branch, parsed.path)
         if (dataUrl && !isCancelled()) {
           result = result.split(rawUrl).join(dataUrl)
         }
@@ -498,6 +601,7 @@ export function GitHubReadmeWebView({
   html,
   fullName,
   branch,
+  readmePath = "README.md",
   isPrivate = false,
   onImageTap,
   onLinkTap,
@@ -505,13 +609,14 @@ export function GitHubReadmeWebView({
   html: string
   fullName: string
   branch: string
+  readmePath?: string
   isPrivate?: boolean
   onImageTap?: (url: string) => void
   onLinkTap?: (url: string) => void
 }) {
   const rewrittenHtml = useMemo(
-    () => sanitizeAndRewriteReadmeHtml(html, fullName, branch),
-    [html, fullName, branch]
+    () => sanitizeAndRewriteReadmeHtml(html, fullName, branch, readmePath),
+    [html, fullName, branch, readmePath]
   )
   const controller = useMemo(
     () =>
@@ -526,7 +631,7 @@ export function GitHubReadmeWebView({
           underPageBackgroundColor: "rgba(0,0,0,0)",
         },
       }),
-    [rewrittenHtml]
+    [rewrittenHtml, isPrivate]
   )
 
   const [height, setHeight] = useState(220)
@@ -599,7 +704,7 @@ export function GitHubReadmeWebView({
       listRowInsets={{ top: 0, bottom: 0, leading: 0, trailing: 0 }}
     >
       <WebView
-        key={`readme-web-${fullName}-${branch}-${html.length}`}
+        key={`readme-web-${fullName}-${branch}-${isPrivate ? "priv" : "pub"}-${rewrittenHtml.length}`}
         controller={controller}
         onAppear={() => void startLoad()}
         frame={{ maxWidth: "infinity", height }}

@@ -218,7 +218,7 @@ export function RemoteCommitsPage({
         }
         footer={
           hasMore ? (
-            <HStack frame={{ maxWidth: Infinity }}>
+            <HStack frame={{ maxWidth: "infinity" }}>
               <Spacer />
               <Button
                 title={loadingMore ? "加载中…" : "加载更多提交"}

@@ -112,7 +112,7 @@ export function FileChangeSwitcher({
     >
       <VStack
         spacing={0}
-        frame={{ maxWidth: Infinity, maxHeight: Infinity }}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         tag={0}
         ignoresSafeArea={{ regions: "all", edges: "bottom" }}
         toolbarBackgroundVisibility={{ visibility: "hidden", bars: ["tabBar"] }}
@@ -127,7 +127,7 @@ export function FileChangeSwitcher({
       </VStack>
       <VStack
         spacing={0}
-        frame={{ maxWidth: Infinity, maxHeight: Infinity }}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         tag={1}
         ignoresSafeArea={{ regions: "all", edges: "bottom" }}
         toolbarBackgroundVisibility={{ visibility: "hidden", bars: ["tabBar"] }}

@@ -464,7 +464,7 @@ export function GitHubFilesPage({
             return (
               <Button
                 key={entry.path}
-                frame={{ maxWidth: Infinity, alignment: "leading" }}
+                frame={{ maxWidth: "infinity", alignment: "leading" }}
                 action={() => void handleTapFile(entry)}
                 trailingSwipeActions={{
                   allowsFullSwipe: false,
@@ -498,7 +498,7 @@ export function GitHubFilesPage({
                   alignment="center"
                   spacing={11}
                   padding={{ vertical: 3 }}
-                  frame={{ maxWidth: Infinity, alignment: "leading" }}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
                   contentShape={{ kind: "interaction", shape: "rect" }}
                 >
                   <FileTypeIcon name={entry.name} isDir={false} />

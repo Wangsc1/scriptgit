@@ -247,7 +247,7 @@ function GistFileEditorView({
     <VStack
       navigationBarBackButtonHidden={true}
       spacing={0}
-      frame={{ maxWidth: Infinity, maxHeight: Infinity }}
+      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       background={{ light: "white", dark: "#242424" }}
       foregroundStyle="label"
       ignoresSafeArea={{ regions: "all", edges: "bottom" }}
@@ -278,7 +278,7 @@ function GistFileEditorView({
           changes={
             viewKind === 1 ? (
               <ScrollView
-                frame={{ maxWidth: Infinity, maxHeight: Infinity }}
+                frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
                 background={{ light: "white", dark: "#242424" }}
                 ignoresSafeArea={{ regions: "all", edges: "bottom" }}
                 simultaneousGesture={DragGesture({
@@ -822,7 +822,7 @@ export function GistDetailPage({
             return (
               <Button
                 key={file.filename}
-                frame={{ maxWidth: Infinity, alignment: "leading" }}
+                frame={{ maxWidth: "infinity", alignment: "leading" }}
                 action={() => {
                   if (file.truncated) {
                     showToast("文件过大已被 GitHub 截断，请复制 Raw 链接查看", "warning")
@@ -866,7 +866,7 @@ export function GistDetailPage({
                   alignment="center"
                   spacing={10}
                   padding={{ vertical: 2 }}
-                  frame={{ maxWidth: Infinity, alignment: "leading" }}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
                   contentShape={{ kind: "interaction", shape: "rect" }}
                 >
                   <ZStack
@@ -907,7 +907,7 @@ export function GistDetailPage({
         >
           <VStack
             alignment="leading"
-            frame={{ maxWidth: Infinity, alignment: "leading" }}
+            frame={{ maxWidth: "infinity", alignment: "leading" }}
             listRowInsets={{ top: 14, bottom: 18, leading: 16, trailing: 16 }}
           >
             <GitHubMarkdown

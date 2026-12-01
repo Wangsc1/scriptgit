@@ -84,7 +84,7 @@ function Metric({
 
 function WidgetRepoRow({ repo, pinned }: { repo: GitHubRepo; pinned: boolean }) {
   return (
-    <HStack alignment="center" spacing={6} frame={{ maxWidth: Infinity }}>
+    <HStack alignment="center" spacing={6} frame={{ maxWidth: "infinity" }}>
       <Image
         systemName={pinned ? "pin.fill" : repo.private ? "lock.fill" : "globe"}
         font={10}
@@ -140,7 +140,7 @@ async function run() {
     )
   } else if (family === "accessoryRectangular") {
     view = (
-      <VStack alignment="leading" spacing={2} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+      <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         <HStack spacing={4}>
           <BrandIcon size={12} tinted />
           <Text font={12} fontWeight="semibold">scriptgit</Text>
@@ -155,7 +155,7 @@ async function run() {
         alignment="leading"
         spacing={8}
         padding={14}
-        frame={{ maxWidth: Infinity, maxHeight: Infinity, alignment: "topLeading" }}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}
         widgetBackground={COLOR_SECONDARY_BG}
       >
         <HStack alignment="center" spacing={6}>
@@ -179,7 +179,7 @@ async function run() {
         alignment="leading"
         spacing={8}
         padding={14}
-        frame={{ maxWidth: Infinity, maxHeight: Infinity, alignment: "topLeading" }}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}
         widgetBackground={COLOR_SECONDARY_BG}
       >
         <HStack alignment="center" spacing={6}>

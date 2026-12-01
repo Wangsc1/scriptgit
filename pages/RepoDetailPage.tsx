@@ -80,7 +80,7 @@ import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
-import { GitHubReadmeWebView } from "../components/GitHubReadmeWebView"
+import { GitHubReadmeWebView, parseRawGitHubRepoUrl } from "../components/GitHubReadmeWebView"
 import { ImageViewer } from "../components/ImageViewer"
 import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
@@ -342,6 +342,7 @@ export function RepoDetailPage({
 
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
+  const branchSeqRef = useRef(0)
   const inFlightRef = useRef(false)
   const branchRef = useRef(branch)
   branchRef.current = branch
@@ -387,12 +388,14 @@ export function RepoDetailPage({
     return () => {
       aliveRef.current = false
       loadSeqRef.current++
+      branchSeqRef.current++
     }
   }, [fullName])
 
   async function loadAll(preferredBranch?: string, silent = false, forceReadme = false) {
     if (inFlightRef.current && silent) return
     const seq = ++loadSeqRef.current
+    branchSeqRef.current++
     inFlightRef.current = true
     const initialRef = (preferredBranch || branchRef.current || repo?.defaultBranch || "").trim() || undefined
     if (!silent) {
@@ -624,12 +627,22 @@ export function RepoDetailPage({
 
   async function handleBranchChange(nextBranch: string) {
     if (!nextBranch || nextBranch === branch) return
+    const seq = ++branchSeqRef.current
     patchView({ branch: nextBranch, readmeLoading: true, readmeError: null })
-    const [commitRes, readmeRes] = await Promise.allSettled([
+    const shouldCompareFork = Boolean(repo?.fork && repo.parent?.fullName)
+    const [commitRes, readmeRes, forkRes] = await Promise.allSettled([
       getBranchCommitStats(fullName, nextBranch),
       getOrFetchRepoReadmeHtml(fullName, nextBranch, true),
+      shouldCompareFork
+        ? compareForkWithUpstream(
+            fullName,
+            nextBranch,
+            repo!.parent!.fullName,
+            repo!.parent!.defaultBranch || "main"
+          )
+        : Promise.resolve(null),
     ])
-    if (!aliveRef.current) return
+    if (!aliveRef.current || seq !== branchSeqRef.current) return
     let nextSummary = summary
     if (commitRes.status === "fulfilled" && summary) {
       nextSummary = {
@@ -648,11 +661,14 @@ export function RepoDetailPage({
     } else {
       nextReadmeError = String(readmeRes.reason?.message || readmeRes.reason || "README 读取失败")
     }
+    const nextForkStatus =
+      shouldCompareFork && forkRes.status === "fulfilled" ? forkRes.value : forkStatus
     patchView({
       summary: nextSummary,
       readmeHtml: nextReadmeHtml,
       readmeLoaded: nextReadmeLoaded,
       readmeError: nextReadmeError,
+      forkStatus: nextForkStatus,
       readmeLoading: false,
     })
     persistSnapshot({
@@ -660,6 +676,7 @@ export function RepoDetailPage({
       summary: nextSummary,
       readmeHtml: nextReadmeHtml,
       readmeLoaded: nextReadmeLoaded,
+      forkStatus: nextForkStatus,
     })
   }
 
@@ -1021,17 +1038,13 @@ export function RepoDetailPage({
   async function handleTapReadmeImage(url: string) {
     const clean = String(url || "").trim()
     if (!clean) return
-    // 私有仓库中的 raw.githubusercontent.com 仓内图片在 WebView 无鉴权会 404，自动改走 API 读取 data URL
-    const rawPrefix = `https://raw.githubusercontent.com/${fullName}/`
-    if (repo?.private && clean.toLowerCase().startsWith(rawPrefix.toLowerCase())) {
-      const rest = clean.slice(rawPrefix.length).split(/[?#]/)[0]
-      const slashIdx = rest.indexOf("/")
-      if (slashIdx > 0) {
-        const refPart = decodeURIComponent(rest.slice(0, slashIdx))
-        const pathPart = rest.slice(slashIdx + 1)
+    // 私有仓库中的 raw.githubusercontent.com 仓内图片在 WebView 无鉴权会 404，自动改走 API 读取 data URL（兼容含斜杠分支名）
+    if (repo?.private) {
+      const parsedRaw = parseRawGitHubRepoUrl(clean, fullName, readmeBranch)
+      if (parsedRaw) {
         setBusyMessage("正在加载图片…")
         try {
-          const dataUrl = await loadRepoImageDataUrl(fullName, refPart || readmeBranch, pathPart)
+          const dataUrl = await loadRepoImageDataUrl(fullName, parsedRaw.ref || readmeBranch, parsedRaw.path)
           if (aliveRef.current) {
             setBusyMessage(null)
             setPreviewImage({ id: ++previewSeqRef.current, url: dataUrl })
@@ -1048,6 +1061,9 @@ export function RepoDetailPage({
     togglePinnedRepo(fullName)
     const nowPinned = isRepoPinned(fullName)
     setPinned(nowPinned)
+    if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+      try { Widget.reloadAll() } catch { /* 忽略小组件刷新异常 */ }
+    }
     showToast(nowPinned ? "已置顶到首页" : "已取消置顶", "success")
   }
 
@@ -1226,7 +1242,26 @@ export function RepoDetailPage({
           <BranchesTagsPage
             key={`${navTarget.fullName}-bt-${navTarget.tab ?? "branches"}`}
             fullName={navTarget.fullName}
+            defaultBranch={
+              navTarget.fullName.toLowerCase() === fullName.toLowerCase()
+                ? repo?.defaultBranch || branch || undefined
+                : undefined
+            }
             initialTab={navTarget.tab}
+            canWrite={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canWrite : undefined}
+            canAdmin={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canAdmin : undefined}
+            onDefaultBranchChanged={
+              navTarget.fullName.toLowerCase() === fullName.toLowerCase()
+                ? (nextDef) => {
+                    if (repo) {
+                      const updated = { ...repo, defaultBranch: nextDef }
+                      patchView({ repo: updated, branch: nextDef })
+                      persistSnapshot({ repo: updated, branch: nextDef })
+                      onRepoUpdated?.(updated)
+                    }
+                  }
+                : undefined
+            }
           />
         ) : navTarget?.kind === "gist" ? (
           <GistDetailPage key={navTarget.gistId} gistId={navTarget.gistId} />
@@ -1952,7 +1987,7 @@ export function RepoDetailPage({
               ))}
             </Picker>
           ) : (
-            <HStack alignment="center" frame={{ maxWidth: Infinity }}>
+            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
               <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL}>当前分支</Text>
               <Spacer />
               <Text font={14} foregroundStyle={COLOR_SECONDARY_LABEL}>
@@ -2040,6 +2075,7 @@ export function RepoDetailPage({
             html={readmeHtml.html}
             fullName={fullName}
             branch={readmeBranch}
+            readmePath={readmeHtml.path}
             isPrivate={Boolean(repo?.private)}
             onImageTap={(url) => void handleTapReadmeImage(url)}
             onLinkTap={handleTapReadmeLink}

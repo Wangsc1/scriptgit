@@ -1536,7 +1536,7 @@ export function TopicSearchReposPage({
             const row = (
               <HStack alignment="top" spacing={11} padding={{ vertical: 4 }}>
                 <AvatarView url={repo.ownerAvatarUrl} size={34} />
-                <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+                <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                   <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
                     {repo.fullName}
                   </Text>

@@ -62,7 +62,7 @@ import {
   subscribeCacheReset,
   subscribePreload,
 } from "../services/preloader"
-import { prefetchRepoReadmeHtml } from "../services/detailCache"
+import { deleteRepoSnapshot, prefetchRepoReadmeHtml } from "../services/detailCache"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
@@ -181,7 +181,7 @@ function OverviewCard({
     { key: "private", icon: "lock.fill", value: privateCount, title: "私有", accent: COLOR_PURPLE, activeBg: SOFT_BG.purple, activeBorder: ACTIVE_BORDER.purple },
   ]
   return (
-    <HStack alignment="center" spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: Infinity }}>
+    <HStack alignment="center" spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity" }}>
       {tiles.map((item) => {
         const selected = activeFilter === item.key
         const hasValue = item.value > 0
@@ -192,12 +192,12 @@ function OverviewCard({
           <Button
             key={item.key}
             buttonStyle="plain"
-            frame={{ maxWidth: Infinity }}
+            frame={{ maxWidth: "infinity" }}
             action={() => onSelectFilter(item.key)}
           >
             <ZStack
               alignment="center"
-              frame={{ maxWidth: Infinity }}
+              frame={{ maxWidth: "infinity" }}
               background={<RoundedRectangle cornerRadius={14} fill={bg} />}
               overlay={
                 <RoundedRectangle
@@ -209,7 +209,7 @@ function OverviewCard({
                 />
               }
             >
-              <VStack alignment="center" spacing={4} padding={{ vertical: 11, horizontal: 4 }} frame={{ maxWidth: Infinity }}>
+              <VStack alignment="center" spacing={4} padding={{ vertical: 11, horizontal: 4 }} frame={{ maxWidth: "infinity" }}>
                 <HStack alignment="center" spacing={4}>
                   <Image systemName={item.icon} font={11} fontWeight="semibold" foregroundStyle={iconColor} />
                   <Text font={19} fontWeight="bold" foregroundStyle={fg} lineLimit={1}>
@@ -289,7 +289,7 @@ function RepoRow({
         </ZStack>
       )}
 
-      <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+      <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         <HStack alignment="center" spacing={6}>
           <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
             {showOwner ? repo.fullName : repo.name}
@@ -562,6 +562,9 @@ export function RepoListPage() {
       const next = [created, ...myRepos.filter((r) => !sameFullName(r.fullName, created.fullName))]
       setMyRepos(next)
       writeCachedRepos(next)
+      if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+        try { Widget.reloadAll() } catch { /* 忽略 */ }
+      }
       setShowCreate(false)
       setCreateName("")
       setCreateDesc("")
@@ -576,6 +579,9 @@ export function RepoListPage() {
   function handleTogglePin(repo: GitHubRepo) {
     const next = togglePinnedRepo(repo.fullName)
     setPinned(next)
+    if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+      try { Widget.reloadAll() } catch { /* 忽略 */ }
+    }
     const nowPinned = next.some((s) => sameFullName(s, repo.fullName))
     showToast(nowPinned ? `已置顶 ${repo.name}` : `已取消置顶 ${repo.name}`, "success")
   }
@@ -585,6 +591,7 @@ export function RepoListPage() {
     try {
       await unstarRepo(repo.fullName)
       if (!aliveRef.current) return
+      deleteRepoSnapshot(repo.fullName)
       const next = starredRepos.filter((r) => !sameFullName(r.fullName, repo.fullName))
       setStarredRepos(next)
       writeCachedStarredRepos(next)
@@ -602,9 +609,13 @@ export function RepoListPage() {
     try {
       const updated = await updateRepoSettings(repo.fullName, { private: targetPrivate })
       if (!aliveRef.current) return
+      deleteRepoSnapshot(repo.fullName)
       const next = myRepos.map((r) => (sameFullName(r.fullName, repo.fullName) ? updated : r))
       setMyRepos(next)
       writeCachedRepos(next)
+      if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+        try { Widget.reloadAll() } catch { /* 忽略 */ }
+      }
       showToast(`已设为${updated.private ? "私有" : "公开"}`, "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("修改可见性失败：" + String(e?.message || e), "error")
@@ -621,6 +632,9 @@ export function RepoListPage() {
     if (isExternalOnly) {
       setBookmarked(removeBookmarkedRepo(target.fullName))
       setPinned(removePinnedRepo(target.fullName))
+      if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+        try { Widget.reloadAll() } catch { /* 忽略 */ }
+      }
       showToast(`已从关注列表移除 ${target.fullName}`, "success")
       return
     }
@@ -628,12 +642,16 @@ export function RepoListPage() {
     try {
       await deleteRepo(target.fullName)
       if (!aliveRef.current) return
+      deleteRepoSnapshot(target.fullName)
       const next = myRepos.filter((r) => !sameFullName(r.fullName, target.fullName))
       setMyRepos(next)
       setStarredRepos((prev) => prev.filter((r) => !sameFullName(r.fullName, target.fullName)))
       setBookmarked(removeBookmarkedRepo(target.fullName))
       setPinned(removePinnedRepo(target.fullName))
       writeCachedRepos(next)
+      if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+        try { Widget.reloadAll() } catch { /* 忽略 */ }
+      }
       showToast(`已删除 ${target.fullName}`, "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("删除失败：" + String(e?.message || e), "error")
@@ -836,7 +854,7 @@ export function RepoListPage() {
 
       {!configured && !hasAnyRepos ? (
         <Section>
-          <VStack alignment="center" spacing={12} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: Infinity }}>
+          <VStack alignment="center" spacing={12} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: "infinity" }}>
             <ZStack
               alignment="center"
               frame={{ width: 56, height: 56 }}
@@ -945,7 +963,7 @@ export function RepoListPage() {
                   >
                     <Button
                       buttonStyle="plain"
-                      frame={{ maxWidth: Infinity, alignment: "leading" }}
+                      frame={{ maxWidth: "infinity", alignment: "leading" }}
                       action={() => {
                         prefetchRepoReadmeHtml(repo.fullName, repo.defaultBranch)
                         setActiveRoute({ kind: "repo", repo, starred: isStarred })
@@ -954,7 +972,7 @@ export function RepoListPage() {
                       <HStack
                         alignment="center"
                         spacing={6}
-                        frame={{ maxWidth: Infinity, alignment: "leading" }}
+                        frame={{ maxWidth: "infinity", alignment: "leading" }}
                         contentShape={{ kind: "interaction", shape: "rect" }}
                       >
                         <RepoRow

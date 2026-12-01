@@ -73,7 +73,7 @@ function SearchRepoRow({ repo }: { repo: GitHubRepo }) {
   return (
     <HStack alignment="top" spacing={11} padding={{ vertical: 5 }}>
       <AvatarView url={repo.ownerAvatarUrl} size={34} />
-      <VStack alignment="leading" spacing={4} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+      <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
           {repo.fullName}
         </Text>
@@ -208,7 +208,7 @@ function SearchReposResultPage({ query }: { query: string }) {
         }
         footer={
           hasMore ? (
-            <HStack frame={{ maxWidth: Infinity }}>
+            <HStack frame={{ maxWidth: "infinity" }}>
               <Spacer />
               <Button
                 title={loadingMore ? "加载中…" : "加载更多"}
@@ -345,7 +345,7 @@ function SearchAccountsResultPage({
         }
         footer={
           hasMore ? (
-            <HStack frame={{ maxWidth: Infinity }}>
+            <HStack frame={{ maxWidth: "infinity" }}>
               <Spacer />
               <Button
                 title={loadingMore ? "加载中…" : "加载更多"}
@@ -503,13 +503,13 @@ export function GitHubSearchPage({ onClose }: { onClose?: () => void } = {}) {
             <Button
               key={term}
               action={() => setQuery(term)}
-              frame={{ maxWidth: Infinity, alignment: "leading" }}
+              frame={{ maxWidth: "infinity", alignment: "leading" }}
             >
               <HStack
                 alignment="center"
                 spacing={10}
                 padding={{ vertical: 2 }}
-                frame={{ maxWidth: Infinity, alignment: "leading" }}
+                frame={{ maxWidth: "infinity", alignment: "leading" }}
                 contentShape={{ kind: "interaction", shape: "rect" }}
               >
                 <Image systemName="clock" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
@@ -523,7 +523,7 @@ export function GitHubSearchPage({ onClose }: { onClose?: () => void } = {}) {
         </Section>
       ) : (
         <Section>
-          <VStack alignment="center" spacing={10} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: Infinity }}>
+          <VStack alignment="center" spacing={10} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: "infinity" }}>
             <ZStack
               alignment="center"
               frame={{ width: 52, height: 52 }}

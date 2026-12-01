@@ -27,11 +27,13 @@ import type { GitHubBranch, GitHubTag } from "../types/github"
 import {
   createRepoBranch,
   deleteRepoBranch,
+  getRepo,
   listRepoBranchDetails,
   listRepoTags,
   updateRepoSettings,
 } from "../api/githubApi"
-import { hasToken } from "../services/authStore"
+import { getVerifiedUser, hasToken } from "../services/authStore"
+import { canAdminRepo, canWriteRepo } from "../utils/github"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
 import { FormRow } from "../components/FormRow"
@@ -55,10 +57,10 @@ type TabMode = "branches" | "tags"
 
 export function BranchesTagsPage({
   fullName,
-  defaultBranch: initialDefaultBranch = "main",
+  defaultBranch: initialDefaultBranch,
   initialTab = "branches",
-  canWrite = false,
-  canAdmin = false,
+  canWrite: initialCanWrite,
+  canAdmin: initialCanAdmin,
   onDefaultBranchChanged,
   onClose,
 }: {
@@ -72,7 +74,9 @@ export function BranchesTagsPage({
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [tab, setTab] = useState<TabMode>(initialTab)
-  const [defaultBranch, setDefaultBranch] = useState(initialDefaultBranch)
+  const [defaultBranch, setDefaultBranch] = useState(initialDefaultBranch || "")
+  const [canWrite, setCanWrite] = useState(() => Boolean(initialCanWrite))
+  const [canAdmin, setCanAdmin] = useState(() => Boolean(initialCanAdmin))
   const [branches, setBranches] = useState<GitHubBranch[]>([])
   const [tags, setTags] = useState<GitHubTag[]>([])
   const [tagsPage, setTagsPage] = useState(1)
@@ -84,7 +88,7 @@ export function BranchesTagsPage({
 
   const [showCreateBranch, setShowCreateBranch] = useState(false)
   const [newBranchName, setNewBranchName] = useState("")
-  const [sourceBranch, setSourceBranch] = useState(initialDefaultBranch)
+  const [sourceBranch, setSourceBranch] = useState(initialDefaultBranch || "")
   const [createSaving, setCreateSaving] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
@@ -100,15 +104,34 @@ export function BranchesTagsPage({
     setLoading(true)
     setError(null)
     try {
-      const [branchList, tagPage] = await Promise.all([
+      const needRepoMeta = !initialDefaultBranch || initialCanWrite === undefined || initialCanAdmin === undefined
+      const [branchList, tagPage, repoMeta] = await Promise.all([
         listRepoBranchDetails(fullName),
         listRepoTags(fullName, 1, 50).catch(() => ({ tags: [] as GitHubTag[], hasMore: false })),
+        needRepoMeta ? getRepo(fullName).catch(() => null) : Promise.resolve(null),
       ])
       if (!aliveRef.current) return
+      let resolvedDef = defaultBranch || initialDefaultBranch || ""
+      if (repoMeta) {
+        if (repoMeta.defaultBranch) {
+          resolvedDef = repoMeta.defaultBranch
+          setDefaultBranch(repoMeta.defaultBranch)
+        }
+        const currentLogin = getVerifiedUser()?.login || ""
+        if (initialCanWrite === undefined) {
+          setCanWrite(canWriteRepo(repoMeta, fullName, currentLogin))
+        }
+        if (initialCanAdmin === undefined) {
+          setCanAdmin(canAdminRepo(repoMeta, fullName, currentLogin))
+        }
+      } else if (!resolvedDef && branchList[0]?.name) {
+        resolvedDef = branchList[0].name
+        setDefaultBranch(resolvedDef)
+      }
       setBranches(branchList)
       if (!sourceBranch && branchList[0]?.name) {
         setSourceBranch(
-          branchList.some((b) => b.name === defaultBranch) ? defaultBranch : branchList[0].name
+          resolvedDef && branchList.some((b) => b.name === resolvedDef) ? resolvedDef : branchList[0].name
         )
       }
       setTags(tagPage.tags)
