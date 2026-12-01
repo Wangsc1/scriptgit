@@ -329,8 +329,8 @@ export function RepoDetailPage({
   const [pinned, setPinned] = useState(() => isRepoPinned(fullName))
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
-  const [editingDoc, setEditingDoc] = useState<{ fullName: string; branch: string; file: RemoteTextFile; readOnly: boolean; isReadme: boolean } | null>(null)
   const previewSeqRef = useRef(0)
+  const issuePushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
   const [showEditDesc, setShowEditDesc] = useState(false)
   const [descDraft, setDescDraft] = useState("")
@@ -357,6 +357,7 @@ export function RepoDetailPage({
     | { kind: "branches_tags"; fullName: string; tab?: "branches" | "tags" }
     | { kind: "gist"; gistId: string }
     | { kind: "markdown_doc"; navId: number; fullName: string; branch: string; path: string; preloadedHtml?: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
+    | { kind: "editor"; navId: number; fullName: string; branch: string; file: RemoteTextFile; readOnly: boolean; isReadme: boolean }
     | { kind: "tree_dir"; fullName: string; branch: string; dirPath: string; canWrite: boolean }
     | { kind: "work_list"; fullName: string; initialKind: 0 | 1 }
     | null
@@ -421,6 +422,7 @@ export function RepoDetailPage({
       aliveRef.current = false
       loadSeqRef.current++
       branchSeqRef.current++
+      if (issuePushTimerRef.current) clearTimeout(issuePushTimerRef.current)
     }
   }, [fullName])
 
@@ -1153,7 +1155,9 @@ export function RepoDetailPage({
     try {
       const loaded = await loadRepoTextFile(fullName, targetBranch, targetPath)
       if (!aliveRef.current) return
-      setEditingDoc({
+      setNavTarget({
+        kind: "editor",
+        navId: ++navSeqRef.current,
         fullName,
         branch: targetBranch,
         file: loaded,
@@ -1214,7 +1218,12 @@ export function RepoDetailPage({
       const repoName = issueDraft.fullName
       setIssueDraft(null)
       showToast(`已创建 Issue #${created.number}`, "success")
-      setNavTarget({ kind: "issue_or_pr", fullName: repoName, number: created.number })
+      if (issuePushTimerRef.current) clearTimeout(issuePushTimerRef.current)
+      issuePushTimerRef.current = setTimeout(() => {
+        if (aliveRef.current) {
+          setNavTarget({ kind: "issue_or_pr", fullName: repoName, number: created.number })
+        }
+      }, 320)
     } catch (e: any) {
       if (aliveRef.current) setIssueError(String(e?.message || e))
     } finally {
@@ -1314,7 +1323,9 @@ export function RepoDetailPage({
       try {
         const loaded = await loadRepoTextFile(blobOrTree.fullName, blobOrTree.ref, blobOrTree.path)
         if (!aliveRef.current) return
-        setEditingDoc({
+        setNavTarget({
+          kind: "editor",
+          navId: ++navSeqRef.current,
           fullName: blobOrTree.fullName,
           branch: blobOrTree.ref,
           file: loaded,
@@ -1437,6 +1448,7 @@ export function RepoDetailPage({
             key={`${navTarget.fullName}-${navTarget.number}`}
             fullName={navTarget.fullName}
             number={navTarget.number}
+            canWrite={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canWrite : undefined}
           />
         ) : navTarget?.kind === "commit" ? (
           <CommitDetailPage
@@ -1445,9 +1457,17 @@ export function RepoDetailPage({
             sha={navTarget.sha}
           />
         ) : navTarget?.kind === "releases" ? (
-          <ReleasesPage key={`${navTarget.fullName}-rel`} fullName={navTarget.fullName} />
+          <ReleasesPage
+            key={`${navTarget.fullName}-rel`}
+            fullName={navTarget.fullName}
+            canWrite={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canWrite : undefined}
+          />
         ) : navTarget?.kind === "actions" ? (
-          <ActionsPage key={`${navTarget.fullName}-act`} fullName={navTarget.fullName} />
+          <ActionsPage
+            key={`${navTarget.fullName}-act`}
+            fullName={navTarget.fullName}
+            canWrite={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canWrite : undefined}
+          />
         ) : navTarget?.kind === "discussions" ? (
           <DiscussionsPage
             key={`${navTarget.fullName}-disc-${navTarget.number ?? 0}`}
@@ -1528,6 +1548,22 @@ export function RepoDetailPage({
               }
             }}
           />
+        ) : navTarget?.kind === "editor" ? (
+          <GitHubFileEditor
+            key={`editor-${navTarget.navId}-${navTarget.fullName}-${navTarget.file.path}-${navTarget.file.sha}`}
+            fullName={navTarget.fullName}
+            branch={navTarget.branch}
+            file={navTarget.file}
+            readOnly={navTarget.readOnly}
+            onClose={() => setNavTarget(null)}
+            onSaved={() => {
+              const shouldRefreshReadme = navTarget.isReadme
+              if (shouldRefreshReadme) {
+                void handleRetryReadme()
+              }
+              showToast("文件已更新", "success")
+            }}
+          />
         ) : navTarget?.kind === "tree_dir" ? (
           <GitHubFilesPage
             key={`${navTarget.fullName}-${navTarget.branch}-${navTarget.dirPath}`}
@@ -1546,30 +1582,13 @@ export function RepoDetailPage({
         ) : <Text />,
       }}
       fullScreenCover={{
-        isPresented: previewImage !== null || editingDoc !== null,
+        isPresented: previewImage !== null,
         onChanged: (presented: boolean) => {
           if (!presented) {
             setPreviewImage(null)
-            setEditingDoc(null)
           }
         },
-        content: editingDoc ? (
-          <GitHubFileEditor
-            fullName={editingDoc.fullName}
-            branch={editingDoc.branch}
-            file={editingDoc.file}
-            readOnly={editingDoc.readOnly}
-            onClose={() => setEditingDoc(null)}
-            onSaved={() => {
-              const shouldRefreshReadme = editingDoc.isReadme
-              setEditingDoc(null)
-              if (shouldRefreshReadme) {
-                void handleRetryReadme()
-              }
-              showToast("文件已更新", "success")
-            }}
-          />
-        ) : previewImage ? (
+        content: previewImage ? (
           <ImageViewer
             key={previewImage.id}
             sessionId={previewImage.id}
@@ -1594,6 +1613,7 @@ export function RepoDetailPage({
         },
         content: issueDraft ? (
           <CreateIssueSheet
+            key={`${issueDraft.fullName}-${issueDraft.navTitle}-${issueDraft.title}`}
             navigationTitle={issueDraft.navTitle}
             initialTitle={issueDraft.title}
             initialBody={issueDraft.body}
@@ -1608,6 +1628,7 @@ export function RepoDetailPage({
             navigationTitle="修改仓库简介"
             confirmTitle={descSaving ? "保存中…" : "保存"}
             confirmDisabled={descSaving}
+            interactiveDismissDisabled={descSaving}
             error={descError}
             onCancel={() => { setShowEditDesc(false); setDescError(null) }}
             onConfirm={() => void handleSaveDescription()}
@@ -1666,36 +1687,40 @@ export function RepoDetailPage({
             />
             {canAdmin ? (
               <>
-                <Button
-                  title="修改仓库简介"
-                  systemImage="pencil"
-                  action={() => handleEditDescription()}
-                  disabled={!repo}
-                />
-                <Button
-                  title="编辑官网链接"
-                  systemImage="safari"
-                  action={() => void handleEditHomepage()}
-                  disabled={!repo}
-                />
-                <Button
-                  title="编辑 Topics 标签"
-                  systemImage="number"
-                  action={() => void handleEditTopics()}
-                  disabled={!repo}
-                />
-                <Button
-                  title="重命名仓库"
-                  systemImage="character.cursor.ibeam"
-                  action={() => void handleRenameRepo()}
-                  disabled={!repo}
-                />
-                <Button
-                  title={repo?.private ? "设为公开仓库" : "设为私有仓库"}
-                  systemImage={repo?.private ? "globe" : "lock"}
-                  action={() => void handleToggleVisibility()}
-                  disabled={!repo}
-                />
+                {!repo?.archived ? (
+                  <>
+                    <Button
+                      title="修改仓库简介"
+                      systemImage="pencil"
+                      action={() => handleEditDescription()}
+                      disabled={!repo}
+                    />
+                    <Button
+                      title="编辑官网链接"
+                      systemImage="safari"
+                      action={() => void handleEditHomepage()}
+                      disabled={!repo}
+                    />
+                    <Button
+                      title="编辑 Topics 标签"
+                      systemImage="number"
+                      action={() => void handleEditTopics()}
+                      disabled={!repo}
+                    />
+                    <Button
+                      title="重命名仓库"
+                      systemImage="character.cursor.ibeam"
+                      action={() => void handleRenameRepo()}
+                      disabled={!repo}
+                    />
+                    <Button
+                      title={repo?.private ? "设为公开仓库" : "设为私有仓库"}
+                      systemImage={repo?.private ? "globe" : "lock"}
+                      action={() => void handleToggleVisibility()}
+                      disabled={!repo}
+                    />
+                  </>
+                ) : null}
                 <Button
                   title={repo?.archived ? "取消归档仓库" : "归档仓库（只读）"}
                   systemImage={repo?.archived ? "archivebox.fill" : "archivebox"}

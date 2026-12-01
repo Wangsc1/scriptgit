@@ -94,13 +94,7 @@ export function languageColor(language?: string | null): string {
   return LANGUAGE_COLORS[language.trim().toLowerCase()] || "#8e8e93"
 }
 
-/** 紧凑计数格式化（例如 1864 -> 1.9k，1200000 -> 1.2M） */
-export function formatCompactCount(n: number): string {
-  if (!Number.isFinite(n) || n < 0) return "0"
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`
-  return String(Math.floor(n))
-}
+export { formatCompactCount } from "../utils/format"
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255

@@ -40,6 +40,9 @@ const MAX_PATCH_LINES = 2500
 const MAX_LCS_CELLS = 1_000_000
 const MAX_CONTEXT_LINES = 3
 
+const BINARY_FILE_EXT_RE =
+  /\.(?:png|jpe?g|gif|webp|bmp|ico|heic|heif|tiff?|avif|jp2|pdf|zip|tar|gz|xz|bz2|7z|rar|apk|aab|ipa|dmg|pkg|exe|msi|deb|rpm|so|dylib|dll|wasm|bin|dat|mp3|m4a|flac|wav|mp4|mov|mkv|woff2?|ttf|otf)$/i
+
 /**
  * 解析单个 GitHub 文件的 unified diff patch 为带行号与行内词级高亮的 FileDiff。
  * 若文件无 patch（如二进制文件或 GitHub 省略的超大变更），返回对应标记而不抛错。
@@ -53,7 +56,9 @@ export function parseUnifiedPatchToFileDiff(input: {
   const isNewFile = input.status === "added"
   const isDeletedFile = input.status === "removed" || input.status === "deleted"
   if (!input.patch) {
-    const likelyBinary = (input.changes ?? 0) === 0 && !isNewFile && !isDeletedFile
+    const isBinaryExt = BINARY_FILE_EXT_RE.test(input.filename || "")
+    const likelyBinary =
+      isBinaryExt || ((input.changes ?? 0) === 0 && !isNewFile && !isDeletedFile)
     return {
       filepath: input.filename,
       lines: [],
@@ -66,7 +71,8 @@ export function parseUnifiedPatchToFileDiff(input: {
     }
   }
 
-  const rawLines = input.patch.split("\n")
+  const normalizedPatch = input.patch.endsWith("\n") ? input.patch.slice(0, -1) : input.patch
+  const rawLines = normalizedPatch.split("\n")
   const lines: DiffLine[] = []
   let oldLine = 0
   let newLine = 0

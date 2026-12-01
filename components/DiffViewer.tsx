@@ -203,15 +203,51 @@ function DiffLineView({
   compact?: boolean
 }) {
   if (line.type === "skip") {
-    if (compact) return <Button buttonStyle="plain" action={onExpandSkip ?? (() => {})}>
-      <Text font="caption" foregroundStyle={colors.lineNoFg}
-        frame={{ maxWidth: "infinity", alignment: "leading" }} padding={{ leading: 18, vertical: 6 }}>⋮</Text>
-    </Button>
+    const canExpand = Boolean(onExpandSkip && line.hiddenLines && line.hiddenLines.length > 0)
+    if (compact) {
+      if (!canExpand) {
+        return (
+          <Text
+            font="caption"
+            foregroundStyle={colors.lineNoFg}
+            frame={{ maxWidth: "infinity", alignment: "leading" }}
+            padding={{ leading: 18, vertical: 6 }}
+          >
+            ⋮
+          </Text>
+        )
+      }
+      return (
+        <Button buttonStyle="plain" action={onExpandSkip!}>
+          <Text
+            font="caption"
+            foregroundStyle={colors.lineNoFg}
+            frame={{ maxWidth: "infinity", alignment: "leading" }}
+            padding={{ leading: 18, vertical: 6 }}
+          >
+            ⋮
+          </Text>
+        </Button>
+      )
+    }
+    if (!canExpand) {
+      return (
+        <Text
+          font="caption"
+          foregroundStyle={colors.skipFg}
+          frame={{ maxWidth: "infinity", alignment: "leading" }}
+          padding={{ horizontal: 10, vertical: 5 }}
+          background={colors.skipBg}
+        >
+          {line.content}
+        </Text>
+      )
+    }
     return (
       <DiffSkipLineView
         line={line}
         colors={colors}
-        onExpand={onExpandSkip ?? (() => {})}
+        onExpand={onExpandSkip!}
       />
     )
   }
@@ -331,7 +367,7 @@ export function DiffViewer({
   function handleExpand(skipIndex: number) {
     setLines((prev) => {
       const target = prev[skipIndex]
-      if (target.type !== "skip" || !target.hiddenLines?.length) return prev
+      if (!target || target.type !== "skip" || !target.hiddenLines?.length) return prev
       const next = [...prev]
       next.splice(skipIndex, 1, ...target.hiddenLines)
       return next

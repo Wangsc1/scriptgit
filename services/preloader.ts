@@ -311,7 +311,7 @@ export async function startAppPreload(force = false, stagger = true): Promise<vo
         try { return writeCachedNotifications(res.notifications) } catch { return true }
       })()
       channelStates.notifications.completedAt = Date.now()
-      const acts = await fetchNotificationActivities(res.notifications)
+      const acts = await fetchNotificationActivities(res.notifications, 50)
       if (seq !== runSeq) return
       let actsChanged = false
       if (Object.keys(acts).length > 0) {
@@ -334,4 +334,13 @@ export async function startAppPreload(force = false, stagger = true): Promise<vo
   }
 
   await Promise.allSettled([preloadRepos(), preloadGists(), preloadNotifications()])
+  // 若启动时因断网导致全部通道均未成功完成，释放 startedToken 允许恢复网络后重试预热
+  if (
+    seq === runSeq &&
+    channelStates.repos.completedAt === 0 &&
+    channelStates.gists.completedAt === 0 &&
+    channelStates.notifications.completedAt === 0
+  ) {
+    startedToken = null
+  }
 }

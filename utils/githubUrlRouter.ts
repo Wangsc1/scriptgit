@@ -61,8 +61,16 @@ const RESERVED_TOP_PATHS = new Set([
 function extractCandidateUrl(raw: string): string {
   const text = String(raw || "").trim()
   if (!text) return ""
-  const urlMatch = text.match(/https?:\/\/(?:www\.)?(?:gist\.)?github\.com\/[^\s<>)"']+/i)
-  if (urlMatch) return urlMatch[0].replace(/[.,;!?]+$/, "")
+  const urlMatch = text.match(
+    /https?:\/\/(?:www\.)?(?:gist\.)?github\.com\/[^\s<>)"'，。、；！？（）【】「」『』《》]+/i
+  )
+  if (urlMatch) {
+    let cleaned = urlMatch[0].replace(/[,;!?，。、；！？）》】」』]+$/, "")
+    if (!/\/\.\.?$/.test(cleaned)) {
+      cleaned = cleaned.replace(/\.$/, "")
+    }
+    return cleaned
+  }
   return text
 }
 
@@ -96,10 +104,21 @@ export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
 
   // 1. Gist URL: https://gist.github.com/[user/]<gistId>
   const gistMatch = candidate.match(
-    /^https?:\/\/gist\.github\.com\/(?:[^/?#]+\/)?([a-f0-9]{8,64}|[a-zA-Z0-9_-]{12,64})(?:[/?#]|$)/i
+    /^https?:\/\/gist\.github\.com\/(?:([^/?#]+)\/)?([A-Za-z0-9_-]+)(?:[/?#]|$)/i
   )
   if (gistMatch) {
-    return { kind: "gist", gistId: gistMatch[1] }
+    const ownerSeg = gistMatch[1]
+    const idSeg = gistMatch[2]
+    const isLikelyGistId = /^[0-9a-f]{20,64}$/i.test(idSeg) || /^\d{5,20}$/.test(idSeg)
+    if (ownerSeg) {
+      if (idSeg && idSeg !== "." && idSeg !== ".." && idSeg.length >= 6) {
+        return { kind: "gist", gistId: idSeg }
+      }
+    } else if (isLikelyGistId) {
+      return { kind: "gist", gistId: idSeg }
+    } else if (idSeg && idSeg !== "." && idSeg !== ".." && !RESERVED_TOP_PATHS.has(idSeg.toLowerCase())) {
+      return { kind: "profile", login: idSeg }
+    }
   }
 
   // 2. GitHub 主站 URL
@@ -112,6 +131,7 @@ export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
       .filter(Boolean)
     if (segs.length === 0) return null
 
+    if (segs.some((s) => s === "." || s === "..")) return null
     if (segs[0].toLowerCase() === "topics" && segs[1]) {
       return { kind: "topic", topic: segs[1].toLowerCase() }
     }
@@ -174,10 +194,13 @@ export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
     return { kind: "repo", fullName }
   }
 
-  // 3. 裸 owner/repo 文本
+  // 3. 裸 owner/repo 文本（严格拒绝 . 与 .. 路径穿越段）
   const bareRepo = candidate.replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "")
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(bareRepo)) {
-    return { kind: "repo", fullName: bareRepo }
+    const [bOwner, bName] = bareRepo.split("/")
+    if (bOwner !== "." && bOwner !== ".." && bName !== "." && bName !== "..") {
+      return { kind: "repo", fullName: bareRepo }
+    }
   }
 
   return null

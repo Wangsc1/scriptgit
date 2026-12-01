@@ -70,14 +70,14 @@ export function formatISODate(iso?: string): string {
   return `${date.getMonth() + 1}/${date.getDate()}/${String(date.getFullYear()).slice(-2)}`
 }
 
-/** GitHub 风格紧凑数字缩写（如 999 → "999", 1000 → "1k", 60794 → "60.8k", 267312 → "267.3k"） */
+/** GitHub 风格紧凑数字缩写（如 999 → "999", 1000 → "1k", 60794 → "60.8k", 1250000 → "1.3M"） */
 export function formatCompactCount(count?: number): string {
   if (count == null || !Number.isFinite(count) || count < 0) return "0"
   if (count < 1000) return String(Math.floor(count))
   if (count < 999_950) {
     return `${(count / 1000).toFixed(1).replace(/\.0$/, "")}k`
   }
-  return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`
+  return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
 }
 
 /** 估算 SF Pro 11pt Medium 单字符宽度（pt），用于精确紧凑折行 */

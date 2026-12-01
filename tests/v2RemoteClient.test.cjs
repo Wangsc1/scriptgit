@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.54')
+    assert.equal(pkg.version, '2.55')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1494,7 +1494,8 @@ async function main() {
     assert.equal(fmt.formatCompactCount(1000), '1k')
     assert.equal(fmt.formatCompactCount(60794), '60.8k')
     assert.equal(fmt.formatCompactCount(267312), '267.3k')
-    assert.equal(fmt.formatCompactCount(1250000), '1.3m')
+    assert.equal(fmt.formatCompactCount(1250000), '1.3M')
+    assert.equal(fmt.formatCompactCount(999960), '1M')
     assert.ok(detailPageSrc.includes('minimumScaleFactor={0.78}') && detailPageSrc.includes('frame={{ maxWidth: "infinity", height: 36, alignment: "center" }}'), 'Star/Fork/Watch buttons share exact 36pt height, full-width infinity fill, and auto-scale to avoid ellipsis truncation')
 
     // (20) v2.48 代码审查全部 8 项回归断言
@@ -1602,6 +1603,105 @@ async function main() {
     assert.equal(dlMod.isDirectDownloadUrl('https://github.com/pengchujin/aerial-tv/blob/main/docs/LITE.md'), false)
     assert.equal(dlMod.isDirectDownloadUrl('https://aerial.qust.me'), false)
     assert.equal(dlMod.extractDownloadFilename('https://aerial.qust.me/download/aerial-standard.apk?v=2'), 'aerial-standard.apk')
+    assert.equal(dlMod.sanitizeDownloadFilename('app#2.apk'), 'app_2.apk', 'sanitizeDownloadFilename preserves extension when filename contains #')
+
+    // (24) v2.55 全量代码审查 16 项问题核心回归断言
+    {
+      // a. 路径段穿越拦截（. 与 ..）与中文分享文案粘连截断
+      assert.equal(urlRouterMod.parseGitHubShareInput('https://github.com/foo/..'), null)
+      assert.equal(urlRouterMod.parseGitHubShareInput('foo/..'), null)
+      assert.equal(urlRouterMod.parseGitHubShareInput('../bar'), null)
+      assert.deepEqual(
+        urlRouterMod.parseGitHubShareInput('推荐这个项目 https://github.com/pengchujin/aerial-tv，非常好用！'),
+        { kind: 'repo', fullName: 'pengchujin/aerial-tv' }
+      )
+      // b. 归档仓库 canWriteRepo 只读拦截
+      const ghUtilMod255 = load('utils/github.ts')
+      assert.equal(
+        ghUtilMod255.canWriteRepo({ archived: true, permissions: { admin: true, push: true, pull: true } }, 'me/repo', 'me'),
+        false,
+        'archived repo must deny canWriteRepo even when permissions.admin/push are true'
+      )
+      assert.equal(
+        ghUtilMod255.canWriteRepo({ archived: false, permissions: { admin: false, push: true, pull: true } }, 'me/repo', 'me'),
+        true
+      )
+      // c. WebView 净化：<style>/<foreignObject> 过滤、无引号与 HTML 实体危险协议拦截、属性双引号转义
+      const auditDirtyHtml =
+        '<style>body{display:none}</style>' +
+        '<svg><foreignObject><iframe src="https://evil.test"></iframe></foreignObject></svg>' +
+        '<a href=javascript:alert(1)>bad1</a>' +
+        '<a href="&#106;avascript:alert(2)">bad2</a>' +
+        '<a href="docs/a&quot; onclick=alert(3).md">doc</a>' +
+        '<img src=assets/pic.png onerror=alert(1)>'
+      const auditCleanedHtml = webReadmeMod.sanitizeAndRewriteReadmeHtml(auditDirtyHtml, 'owner/repo', 'feat/v2')
+      assert.ok(!/<style\b/i.test(auditCleanedHtml), '<style> stripped')
+      assert.ok(!/<foreignobject\b/i.test(auditCleanedHtml), '<foreignObject> stripped')
+      assert.ok(!/javascript:/i.test(auditCleanedHtml), 'unquoted and HTML-entity javascript: blocked')
+      assert.ok(!/\bonerror\b/i.test(auditCleanedHtml), 'unquoted onerror handler stripped')
+      assert.ok(auditCleanedHtml.includes('https://raw.githubusercontent.com/owner/repo/feat/v2/assets/pic.png'), 'unquoted img src rewritten with slash-preserved branch')
+      // d. Issue 模板：4 空格缩进 + 非首行 type + Markdown 多行 labels 列表
+      const yaml4Space = [
+        'name: 四空格模板',
+        'body:',
+        '    - attributes:',
+        '          label: 复现步骤',
+        '          placeholder: 第一步',
+        '      type: textarea',
+      ].join('\n')
+      const parsed4 = issueTplMod.parseYamlIssueTemplate(yaml4Space)
+      assert.equal(parsed4.name, '四空格模板')
+      assert.ok(parsed4.body.includes('### 复现步骤') && parsed4.body.includes('第一步'))
+      const mdMultiLabels = [
+        '---',
+        'name: Bug 报告',
+        'labels:',
+        '  - bug',
+        '  - triage',
+        '---',
+        '正文内容',
+      ].join('\n')
+      const parsedMdTpl = issueTplMod.parseMarkdownIssueTemplate(mdMultiLabels)
+      assert.deepEqual(parsedMdTpl.labels, ['bug', 'triage'])
+      // e. CreateIssueSheet 在初始标题为空时，通过 Observable 输入标题后「创建」按钮实时解禁；FormRow 清空按钮同步响应
+      const issueSheetMod = load('components/CreateIssueSheet.tsx')
+      let confirmedArgs = null
+      const sheetProps = {
+        initialTitle: '',
+        initialBody: '',
+        busy: false,
+        onCancel: () => {},
+        onConfirm: (t, b) => { confirmedArgs = [t, b] },
+      }
+      const sheetHost = mount(issueSheetMod.CreateIssueSheet, sheetProps)
+      assert.equal(sheetHost.tree.props.confirmDisabled, true, 'Initially disabled when title is empty')
+      const titleRowNode = all(sheetHost.tree).find((n) => n && n.props && n.props.label === '标题')
+      assert.ok(titleRowNode && titleRowNode.props.observable && typeof titleRowNode.props.observable.setValue === 'function')
+      titleRowNode.props.observable.setValue('发现一个新问题')
+      sheetHost.render(sheetProps)
+      assert.equal(sheetHost.tree.props.confirmDisabled, false, 'Confirm button enables immediately when observable title becomes non-empty')
+      sheetHost.tree.props.onConfirm()
+      assert.deepEqual(confirmedArgs, ['发现一个新问题', ''])
+      sheetHost.unmount()
+      // f. patchDiff 新增二进制文件标记 binary: true，且末尾换行不多出空行
+      const { parseUnifiedPatchToFileDiff } = load('utils/patchDiff.ts')
+      const addedApkDiff = parseUnifiedPatchToFileDiff({ filename: 'release/app.apk', status: 'added', changes: 0 })
+      assert.equal(addedApkDiff.binary, true, 'Added binary file without patch marked as binary')
+      const trailingNlDiff = parseUnifiedPatchToFileDiff({
+        filename: 'a.ts',
+        status: 'modified',
+        patch: '@@ -1,1 +1,1 @@\n-old\n+new\n',
+        changes: 2,
+      })
+      assert.equal(trailingNlDiff.lines.filter((l) => l.type === 'context').length, 0, 'Trailing newline in patch does not produce phantom context line')
+      // g. RepoDetailPage / RepoMarkdownDocPage 使用 navigationDestination 承载 GitHubFileEditor，intent.tsx 为 GitHubWorkPage 传 onClose
+      const repoDetailSrc = fs.readFileSync(path.join(root, 'pages/RepoDetailPage.tsx'), 'utf8')
+      const mdDocSrc = fs.readFileSync(path.join(root, 'pages/RepoMarkdownDocPage.tsx'), 'utf8')
+      const intentSrc = fs.readFileSync(path.join(root, 'intent.tsx'), 'utf8')
+      assert.ok(repoDetailSrc.includes('navTarget?.kind === "editor"') && !repoDetailSrc.includes('editingDoc ?'), 'RepoDetailPage pushes GitHubFileEditor in navigationDestination')
+      assert.ok(mdDocSrc.includes('navTarget?.kind === "editor"') && !mdDocSrc.includes('editing ?'), 'RepoMarkdownDocPage pushes GitHubFileEditor in navigationDestination')
+      assert.ok(intentSrc.includes('<GitHubWorkPage fullName={target.fullName} initialKind={0} onClose={dismiss} />'), 'intent.tsx passes onClose to GitHubWorkPage')
+    }
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

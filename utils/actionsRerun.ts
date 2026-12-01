@@ -25,7 +25,7 @@ export interface RerunAvailability {
 }
 
 /** 存在失败 Job 的结论：这些结论下「仅重跑失败」才有意义 */
-const FAILED_CONCLUSIONS: ActionRunConclusion[] = ["failure", "timed_out"]
+const FAILED_CONCLUSIONS: ActionRunConclusion[] = ["failure", "timed_out", "startup_failure"]
 
 /**
  * 判断某个运行支持哪些重跑方式。

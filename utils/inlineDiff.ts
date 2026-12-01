@@ -325,11 +325,6 @@ export function wrapSegments(
         }
         flush()
       }
-      if (used === 0 && bufW === 0 && w > limit) {
-        row.push({ text: ch, type: seg.type })
-        flush()
-        continue
-      }
       buf += ch
       bufW += w
     }

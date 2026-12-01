@@ -2,11 +2,10 @@
  * components/FormRow.tsx - 表单输入行
  *
  * 左侧固定宽标签 + 右侧 TextField/SecureField + 有内容时显示清空按钮。
- * 用于 List Section 内的文本输入，替代 TextField title 内置表单行。
  *
  * 两种互斥用法：
  * - List 表单：value + onChanged（受控，父组件持有状态）
- * - 弹窗内部：observable（草稿由弹窗自身持有，避免父页逐字符重渲染）
+ * - 弹窗内部：observable（草稿由弹窗自身持有，仅在非空布尔状态翻转时更新清空按钮显隐，零逐字符重渲染）
  */
 
 import {
@@ -16,6 +15,8 @@ import {
   SecureField,
   Button,
   Image,
+  useEffect,
+  useState,
 } from "scripting"
 
 type FormRowBaseProps = {
@@ -54,18 +55,44 @@ export function FormRow(props: FormRowProps) {
     labelWidth = 72,
   } = props
 
-  const text = props.observable !== undefined ? props.observable.value : props.value
+  const obs = props.observable
+  const [obsHasText, setObsHasText] = useState<boolean>(() =>
+    obs !== undefined ? String(obs.value || "").length > 0 : false
+  )
+
+  useEffect(() => {
+    if (obs === undefined) return
+    setObsHasText(String(obs.value || "").length > 0)
+    if (typeof obs.subscribe !== "function") return
+    const listener = (val: string) => {
+      const nextHas = String(val || "").length > 0
+      setObsHasText((prev) => (prev !== nextHas ? nextHas : prev))
+    }
+    obs.subscribe(listener)
+    return () => {
+      if (typeof obs.unsubscribe === "function") {
+        obs.unsubscribe(listener)
+      }
+    }
+  }, [obs])
+
+  const hasText = obs !== undefined ? obsHasText : props.value.length > 0
+
   const clear = () => {
-    if (props.observable !== undefined) props.observable.setValue("")
-    else props.onChanged("")
+    if (obs !== undefined) {
+      obs.setValue("")
+      setObsHasText(false)
+    } else {
+      props.onChanged("")
+    }
   }
 
   // observable 模式下把 Observable 直接交给输入框，不传 onChanged
   const field = secure ? (
-    props.observable ? (
+    obs ? (
       <SecureField
         label={<Text>{label}</Text>}
-        value={props.observable}
+        value={obs}
         prompt={prompt}
       />
     ) : (
@@ -76,10 +103,10 @@ export function FormRow(props: FormRowProps) {
         onChanged={props.onChanged}
       />
     )
-  ) : props.observable ? (
+  ) : obs ? (
     <TextField
       label={<Text>{label}</Text>}
-      value={props.observable}
+      value={obs}
       prompt={prompt}
       axis={multiline ? "vertical" : undefined}
     />
@@ -101,7 +128,7 @@ export function FormRow(props: FormRowProps) {
     >
       <Text frame={{ width: labelWidth, alignment: "leading" }}>{label}</Text>
       {field}
-      {text.length > 0 ? (
+      {hasText ? (
         <Button action={clear} buttonStyle="plain">
           <Image
             systemName="xmark.circle.fill"

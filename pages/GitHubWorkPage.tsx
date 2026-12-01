@@ -27,9 +27,11 @@ import {
   listIssuesOrPulls,
   listRepoBranches,
   listRepoLabels,
+  loadRepoIssueTemplate,
 } from "../api/githubApi"
-import { hasToken } from "../services/authStore"
+import { getVerifiedUser, hasToken } from "../services/authStore"
 import { getRepoSnapshot } from "../services/detailCache"
+import { canWriteRepo } from "../utils/github"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
@@ -124,12 +126,21 @@ function GitHubItemRow({
 export function GitHubWorkPage({
   fullName,
   initialKind = 0,
-  canWrite = true,
+  canWrite,
+  initialCreateIssue = null,
+  onClose,
 }: {
   fullName: string
   initialKind?: number
   canWrite?: boolean
+  initialCreateIssue?: { template?: string; title?: string; body?: string } | null
+  onClose?: () => void
 }) {
+  const snapRepo = getRepoSnapshot(fullName)?.repo
+  const effectiveCanWrite =
+    canWrite !== undefined
+      ? canWrite
+      : canWriteRepo(snapRepo, fullName, getVerifiedUser()?.login || "")
   const [kind] = useState<ItemKind>(initialKind as ItemKind)
   const [filter, setFilter] = useState<FilterTab>(0)
   const [selectedLabel, setSelectedLabel] = useState<string>("")
@@ -141,6 +152,12 @@ export function GitHubWorkPage({
   const [loadingMore, setLoadingMore] = useState(false)
   const [creating, setCreating] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
+  const [issuePreset, setIssuePreset] = useState<{
+    navTitle: string
+    title: string
+    body: string
+    guideText?: string
+  }>({ navTitle: "新建 Issue", title: "", body: "" })
   const [createError, setCreateError] = useState<string | null>(null)
   const [selectedNumber, setSelectedNumber] = useState<number | null>(null)
 
@@ -160,6 +177,52 @@ export function GitHubWorkPage({
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const requestRef = useRef(0)
   const pendingCreatedRef = useRef<GitHubIssueItem[]>([])
+  const pushDetailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const handledInitCreateRef = useRef(false)
+  const aliveRef = useRef(true)
+
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+      if (pushDetailTimerRef.current) clearTimeout(pushDetailTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!initialCreateIssue || handledInitCreateRef.current) return
+    handledInitCreateRef.current = true
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token 后新建 Issue", "warning")
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      let navTitle = "新建 Issue"
+      let title = initialCreateIssue.title || ""
+      let body = initialCreateIssue.body || ""
+      let guideText: string | undefined
+      if (initialCreateIssue.template) {
+        try {
+          const parsedTpl = await loadRepoIssueTemplate(fullName, initialCreateIssue.template)
+          if (cancelled) return
+          if (parsedTpl) {
+            navTitle = parsedTpl.name || navTitle
+            if (!title && parsedTpl.title) title = parsedTpl.title
+            if (!body && parsedTpl.body) body = parsedTpl.body
+            guideText = parsedTpl.guideText
+          }
+        } catch {
+          // 模板不存在时回退空白新建 Issue
+        }
+      }
+      if (cancelled || !aliveRef.current) return
+      setCreateError(null)
+      setIssuePreset({ navTitle, title, body, guideText })
+      setShowCreate(true)
+    })()
+    return () => { cancelled = true }
+  }, [fullName, initialCreateIssue])
 
   function mergePending(list: GitHubIssueItem[], targetKind: ItemKind, targetFilter: FilterTab): GitHubIssueItem[] {
     if (pendingCreatedRef.current.length === 0 || targetFilter === 1 || selectedLabel) {
@@ -296,7 +359,10 @@ export function GitHubWorkPage({
         await load(true, 0, 0, "")
       }
       showToast("Issue 已创建：#" + created.number, "success")
-      setSelectedNumber(created.number)
+      if (pushDetailTimerRef.current) clearTimeout(pushDetailTimerRef.current)
+      pushDetailTimerRef.current = setTimeout(() => {
+        if (aliveRef.current) setSelectedNumber(created.number)
+      }, 320)
     } catch (e: any) {
       setCreateError("创建 Issue 失败：" + String(e?.message || e))
     } finally {
@@ -332,7 +398,10 @@ export function GitHubWorkPage({
         await load(true, 0, 1, "")
       }
       showToast("Pull Request 已创建：#" + created.number, "success")
-      setSelectedNumber(created.number)
+      if (pushDetailTimerRef.current) clearTimeout(pushDetailTimerRef.current)
+      pushDetailTimerRef.current = setTimeout(() => {
+        if (aliveRef.current) setSelectedNumber(created.number)
+      }, 320)
     } catch (e: any) {
       setPrCreateError("创建 PR 失败：" + String(e?.message || e))
     } finally {
@@ -351,18 +420,24 @@ export function GitHubWorkPage({
       tabBarVisibility="hidden"
       refreshable={() => load(true)}
       toolbar={{
-        topBarTrailing: hasToken() ? (
+        topBarLeading: onClose ? (
+          <Button action={onClose}>
+            <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
+          </Button>
+        ) : undefined,
+        topBarTrailing: hasToken() && !snapRepo?.archived ? (
           kind === 0 ? (
             <Button
               title="新建 Issue"
               systemImage="plus"
               action={() => {
                 setCreateError(null)
+                setIssuePreset({ navTitle: "新建 Issue", title: "", body: "" })
                 setShowCreate(true)
               }}
               disabled={creating}
             />
-          ) : kind === 1 && canWrite ? (
+          ) : kind === 1 && effectiveCanWrite ? (
             <Button
               title="新建 PR"
               systemImage="plus"
@@ -382,7 +457,7 @@ export function GitHubWorkPage({
             key={`${fullName}-${selectedNumber}`}
             fullName={fullName}
             number={selectedNumber}
-            canWrite={canWrite}
+            canWrite={effectiveCanWrite}
           />
         ) : <Text>加载中…</Text>,
       }}
@@ -398,6 +473,11 @@ export function GitHubWorkPage({
         },
         content: activeSheet === "issue" ? (
           <CreateIssueSheet
+            key={`${fullName}-${issuePreset.navTitle}-${issuePreset.title}`}
+            navigationTitle={issuePreset.navTitle}
+            initialTitle={issuePreset.title}
+            initialBody={issuePreset.body}
+            guideText={issuePreset.guideText}
             busy={creating}
             error={createError}
             onCancel={() => setShowCreate(false)}
@@ -408,6 +488,7 @@ export function GitHubWorkPage({
             navigationTitle="新建 Pull Request"
             confirmTitle={creating ? "创建中…" : "创建 PR"}
             confirmDisabled={creating || prBranchesLoading || !prTitle.trim() || !prBase || !prHead || prBase === prHead}
+            interactiveDismissDisabled={creating}
             error={prCreateError}
             onCancel={() => setShowCreatePr(false)}
             onConfirm={() => void handleCreatePr()}

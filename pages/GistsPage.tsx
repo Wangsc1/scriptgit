@@ -14,7 +14,6 @@ import {
   List,
   Menu,
   Navigation,
-  NavigationLink,
   ProgressView,
   RoundedRectangle,
   Section,
@@ -343,6 +342,7 @@ export function GistsPage() {
 
   const aliveRef = useRef(true)
   const reqRef = useRef(0)
+  const loadMoreReqRef = useRef(0)
   const inFlightRef = useRef(false)
   const lastRefreshAtRef = useRef(0)
   const lastTokenPresentRef = useRef(hasToken())
@@ -374,6 +374,7 @@ export function GistsPage() {
     return () => {
       aliveRef.current = false
       reqRef.current++
+      loadMoreReqRef.current++
       unsub()
       unsubReset()
     }
@@ -382,6 +383,8 @@ export function GistsPage() {
   async function refreshGists(silent = false) {
     if (inFlightRef.current && silent) return
     const seq = ++reqRef.current
+    loadMoreReqRef.current++
+    setLoadingMore(false)
     const tokenNow = hasToken()
     lastTokenPresentRef.current = tokenNow
     if (!tokenNow) {
@@ -427,19 +430,23 @@ export function GistsPage() {
 
   async function loadMoreGists() {
     if (loadingMore || !hasMore || !hasToken()) return
-    const seq = ++reqRef.current
+    const seq = ++loadMoreReqRef.current
     setLoadingMore(true)
     try {
       const nextPage = page + 1
       const res = await listMyGists(nextPage, 50)
-      if (!aliveRef.current || seq !== reqRef.current) return
+      if (!aliveRef.current || seq !== loadMoreReqRef.current) return
       setPage(nextPage)
       setHasMore(res.hasMore)
-      setMyGists((prev) => prev.concat(res.gists.filter((g) => !prev.some((p) => p.id === g.id))))
+      setMyGists((prev) => {
+        const next = prev.concat(res.gists.filter((g) => !prev.some((p) => p.id === g.id)))
+        try { writeCachedGists(next) } catch { /* 忽略 */ }
+        return next
+      })
     } catch (e: any) {
-      if (aliveRef.current && seq === reqRef.current) showToast("加载更多失败：" + String(e?.message || e), "error")
+      if (aliveRef.current && seq === loadMoreReqRef.current) showToast("加载更多失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current && seq === reqRef.current) setLoadingMore(false)
+      if (aliveRef.current && seq === loadMoreReqRef.current) setLoadingMore(false)
     }
   }
 
@@ -620,10 +627,14 @@ export function GistsPage() {
       if (!aliveRef.current) return
       const next = myGists.filter((g) => g.id !== target.id)
       setMyGists(next)
-      setStarredGists((prev) => prev.filter((g) => g.id !== target.id))
+      setStarredGists((prev) => {
+        const nextStarred = prev.filter((g) => g.id !== target.id)
+        try { writeCachedStarredGists(nextStarred) } catch { /* 忽略 */ }
+        return nextStarred
+      })
       setBookmarked(removeBookmarkedGist(target.id))
       setPinned(removePinnedGist(target.id))
-      writeCachedGists(next)
+      try { writeCachedGists(next) } catch { /* 忽略 */ }
       showToast("已删除 Gist", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("删除失败：" + String(e?.message || e), "error")
@@ -655,12 +666,14 @@ export function GistsPage() {
               const hasDiff = (g: GitHubGist) =>
                 g.description !== updated.description ||
                 g.updatedAt !== updated.updatedAt ||
-                g.files.length !== updated.files.length
+                g.files.length !== updated.files.length ||
+                g.files.some((f, idx) => g.files[idx]?.filename !== f.filename)
               setMyGists((prev) => {
                 const idx = prev.findIndex((g) => g.id === updated.id)
                 if (idx < 0 || !hasDiff(prev[idx])) return prev
                 const next = prev.slice()
                 next[idx] = updated
+                try { writeCachedGists(next) } catch { /* 忽略 */ }
                 return next
               })
               setStarredGists((prev) => {
@@ -668,12 +681,21 @@ export function GistsPage() {
                 if (idx < 0 || !hasDiff(prev[idx])) return prev
                 const next = prev.slice()
                 next[idx] = updated
+                try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
                 return next
               })
             }}
             onDeleted={(deletedId) => {
-              setMyGists((prev) => prev.filter((g) => g.id !== deletedId))
-              setStarredGists((prev) => prev.filter((g) => g.id !== deletedId))
+              setMyGists((prev) => {
+                const next = prev.filter((g) => g.id !== deletedId)
+                try { writeCachedGists(next) } catch { /* 忽略 */ }
+                return next
+              })
+              setStarredGists((prev) => {
+                const next = prev.filter((g) => g.id !== deletedId)
+                try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
+                return next
+              })
               setBookmarked(removeBookmarkedGist(deletedId))
               setPinned(removePinnedGist(deletedId))
             }}
@@ -707,6 +729,7 @@ export function GistsPage() {
             navigationTitle="新建 Gist"
             confirmTitle={createBusy ? "创建中…" : "创建"}
             confirmDisabled={createBusy || !newFilename.trim() || !newContent}
+            interactiveDismissDisabled={createBusy}
             error={createError}
             onCancel={() => setShowCreate(false)}
             onConfirm={handleCreateGist}

@@ -34,10 +34,26 @@ function encodeSlashPreserved(value: string): string {
     .join("/")
 }
 
-export interface ReadmeHeading {
-  level: number
-  id: string
-  text: string
+function escapeHtmlAttr(value: string): string {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+}
+
+function stripControlAndDecode(raw: string): string {
+  return decodeHtmlEntities(String(raw || "")).replace(/[\u0000-\u001f\u007f]+/g, "").trim()
+}
+
+function fnv1aHash(str: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return (h >>> 0).toString(36)
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -50,6 +66,12 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&nbsp;/g, " ")
     .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+}
+
+export interface ReadmeHeading {
+  level: number
+  id: string
+  text: string
 }
 
 /** 从 GitHub 官方渲染的 README HTML 提取章节大纲（h1–h3），同时兼容新版同级兄弟 a.anchor 与旧版嵌套 a.anchor */
@@ -203,8 +225,11 @@ export function parseRawGitHubRepoUrl(
 }
 
 function resolveRawUrl(rawVal: string, fullName: string, branch: string, readmePath = "README.md"): string {
-  const val = rawVal.trim()
-  if (!val || val.startsWith("#") || /^data:image\//i.test(val)) return val
+  const val = stripControlAndDecode(rawVal)
+  if (!val || val.startsWith("#")) return val
+  if (/^data:image\/(?:png|jpe?g|gif|webp|bmp|svg\+xml|x-icon|vnd\.microsoft\.icon|avif|hei[cf]|tiff?);base64,[a-z0-9+/=_-]+$/i.test(val)) {
+    return val
+  }
   if (val.startsWith("//")) return `https:${val}`
   if (/^https?:\/\//i.test(val)) {
     const blobMatch = val.match(/^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/blob\/([^?#]+)/i)
@@ -213,7 +238,8 @@ function resolveRawUrl(rawVal: string, fullName: string, branch: string, readmeP
     }
     return val
   }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(val)) return ""
+  const compactScheme = val.replace(/\s+/g, "")
+  if (/^[a-z][a-z0-9+.-]*:/i.test(compactScheme)) return ""
   if (val.startsWith("/") && /^\/(?:user-attachments|assets|images\/modules)\//i.test(val)) {
     return `https://github.com${val}`
   }
@@ -223,12 +249,13 @@ function resolveRawUrl(rawVal: string, fullName: string, branch: string, readmeP
 }
 
 function resolveLinkUrl(rawVal: string, fullName: string, branch: string, readmePath = "README.md"): string {
-  const val = rawVal.trim()
+  const val = stripControlAndDecode(rawVal)
   if (!val || val.startsWith("#")) return val
   if (/^(?:https?:|mailto:)/i.test(val)) return val
   if (val.startsWith("//")) return `https:${val}`
-  // 拦截 javascript: / data: / vbscript: 等危险协议
-  if (/^[a-z][a-z0-9+.-]*:/i.test(val)) return "#"
+  // 拦截 javascript: / data: / vbscript: 等危险协议（含空白与实体混淆变体）
+  const compactScheme = val.replace(/\s+/g, "")
+  if (/^[a-z][a-z0-9+.-]*:/i.test(compactScheme)) return "#"
   // 以 /owner/repo/... 开头的站内根路径直接补齐 https://github.com
   if (val.startsWith("/")) {
     const lowerPrefix = `/${fullName.toLowerCase()}/`
@@ -248,7 +275,7 @@ function resolveLinkUrl(rawVal: string, fullName: string, branch: string, readme
     : `https://github.com/${fullName}/blob/${safeRef}/${path}${suffix}`
 }
 
-/** 净化并重写 GitHub HTML API 返回片段（剥离危险标签/事件属性，重写相对图片与链接） */
+/** 净化并重写 GitHub HTML API 返回片段（剥离危险标签/样式覆盖/事件属性，重写有引号与无引号相对图片与链接并转义属性） */
 export function sanitizeAndRewriteReadmeHtml(
   rawHtml: string,
   fullName: string,
@@ -256,21 +283,25 @@ export function sanitizeAndRewriteReadmeHtml(
   readmePath = "README.md"
 ): string {
   const ref = (branch || "HEAD").trim()
-  // 1. 双重防御：剥离任何 <script> / <iframe> / <object> / <embed> / <form> / <base> / <meta> 标签及内联 on*= 事件处理器
+  // 1. 双重防御：剥离 <script>/<style>/<iframe>/<object>/<embed>/<form>/<base>/<meta>/<link>/<foreignObject> 及内联 on*= 事件属性
   let out = String(rawHtml || "")
-    .replace(/<(script|iframe|object|embed|applet|form|base|meta|link)\b[\s\S]*?<\/\1>/gi, "")
-    .replace(/<\/?(?:script|iframe|object|embed|applet|form|base|meta|link)\b[^>]*>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/<(script|style|iframe|object|embed|applet|form|base|meta|link|foreignobject)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/<\/?(?:script|style|iframe|object|embed|applet|form|base|meta|link|foreignobject)\b[^>]*>/gi, "")
+    .replace(/\son[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
 
-  // 2. 重写 <img> / <source> / <video> 的 src 与 srcset
+  // 2. 重写 <img> / <source> / <video> 的 src 与 srcset（同时覆盖双引号、单引号与无引号写法）
   out = out.replace(/<(img|source|video)\b([^>]*)>/gi, (_tag, tagName: string, attrs: string) => {
     let nextAttrs = attrs.replace(
-      /\bsrc=(["'])([^"']+)\1/gi,
-      (_m, q: string, u: string) => `src=${q}${resolveRawUrl(u, fullName, ref, readmePath)}${q}`
+      /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi,
+      (_m, dq?: string, sq?: string, uq?: string) => {
+        const raw = dq ?? sq ?? uq ?? ""
+        return `src="${escapeHtmlAttr(resolveRawUrl(raw, fullName, ref, readmePath))}"`
+      }
     )
     nextAttrs = nextAttrs.replace(
-      /\bsrcset=(["'])([^"']+)\1/gi,
-      (_m, q: string, list: string) => {
+      /\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi,
+      (_m, dq?: string, sq?: string, uq?: string) => {
+        const list = dq ?? sq ?? uq ?? ""
         const rewritten = list
           .split(",")
           .map((entry) => {
@@ -280,17 +311,20 @@ export function sanitizeAndRewriteReadmeHtml(
             return parts.join(" ")
           })
           .join(", ")
-        return `srcset=${q}${rewritten}${q}`
+        return `srcset="${escapeHtmlAttr(rewritten)}"`
       }
     )
     return `<${tagName}${nextAttrs}>`
   })
 
-  // 3. 重写 <a href="..."> 的相对链接并拦截危险协议
+  // 3. 重写 <a href="..."> 的相对链接并拦截危险协议（同时覆盖有引号与无引号属性）
   out = out.replace(/<a\b([^>]*)>/gi, (_tag, attrs: string) => {
     const nextAttrs = attrs.replace(
-      /\bhref=(["'])([^"']+)\1/gi,
-      (_m, q: string, u: string) => `href=${q}${resolveLinkUrl(u, fullName, ref, readmePath)}${q}`
+      /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi,
+      (_m, dq?: string, sq?: string, uq?: string) => {
+        const raw = dq ?? sq ?? uq ?? ""
+        return `href="${escapeHtmlAttr(resolveLinkUrl(raw, fullName, ref, readmePath))}"`
+      }
     )
     return `<a${nextAttrs}>`
   })
@@ -300,9 +334,32 @@ export function sanitizeAndRewriteReadmeHtml(
 export { sanitizeAndRewriteReadmeHtml as rewriteGitHubReadmeHtml }
 
 function generateCspNonce(): string {
+  try {
+    const gCrypto = (globalThis as any).crypto
+    if (gCrypto && typeof gCrypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(18)
+      gCrypto.getRandomValues(bytes)
+      let hex = ""
+      for (let i = 0; i < bytes.length; i++) {
+        hex += bytes[i].toString(16).padStart(2, "0")
+      }
+      if (hex.length >= 24) return hex
+    }
+  } catch {
+    // 继续尝试宿主 UUID
+  }
+  try {
+    const u = (globalThis as any).UUID
+    if (u && typeof u.string === "function") {
+      const combined = `${u.string()}${u.string()}`.replace(/[^A-Za-z0-9]/g, "")
+      if (combined.length >= 24) return combined.slice(0, 32)
+    }
+  } catch {
+    // 回退随机串
+  }
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
   let out = ""
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 32; i++) {
     out += chars.charAt(Math.floor(Math.random() * chars.length))
   }
   return out
@@ -884,40 +941,42 @@ export function buildGitHubReadmeDocument(
     holder.appendChild(dock);
   }
 
-  var lastH = 0;
-  var timer = null;
-  function postHeightNow() {
-    // 使用 offsetHeight 测量内容自然高度，不受 WebView 当前视口 frame 高度反向拉伸，确保折叠收起时能精准缩回
-    var h = Math.ceil(root.offsetHeight || root.getBoundingClientRect().height || 0);
-    if (h < 40) h = 40;
-    if (Math.abs(h - lastH) >= 2) {
-      lastH = h;
-      try { window.webkit.messageHandlers.readmeHeight.postMessage(h); } catch (e) {}
+  if (!isScrollable) {
+    var lastH = 0;
+    var timer = null;
+    function postHeightNow() {
+      // 使用 offsetHeight 测量内容自然高度，不受 WebView 当前视口 frame 高度反向拉伸，确保折叠收起时能精准缩回
+      var h = Math.ceil(root.offsetHeight || root.getBoundingClientRect().height || 0);
+      if (h < 40) h = 40;
+      if (Math.abs(h - lastH) >= 2) {
+        lastH = h;
+        try { window.webkit.messageHandlers.readmeHeight.postMessage(h); } catch (e) {}
+      }
     }
-  }
-  function scheduleHeight() {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(postHeightNow, 40);
-  }
+    function scheduleHeight() {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(postHeightNow, 40);
+    }
 
-  if (typeof ResizeObserver === "function") {
-    var ro = new ResizeObserver(scheduleHeight);
-    ro.observe(root);
-  }
-  window.addEventListener("load", scheduleHeight);
-  document.addEventListener("toggle", function () {
+    if (typeof ResizeObserver === "function") {
+      var ro = new ResizeObserver(scheduleHeight);
+      ro.observe(root);
+    }
+    window.addEventListener("load", scheduleHeight);
+    document.addEventListener("toggle", function () {
+      postHeightNow();
+      scheduleHeight();
+    }, true);
+
+    var imgs = root.querySelectorAll("img");
+    for (var j = 0; j < imgs.length; j++) {
+      imgs[j].addEventListener("load", scheduleHeight);
+      imgs[j].addEventListener("error", scheduleHeight);
+    }
     postHeightNow();
-    scheduleHeight();
-  }, true);
-
-  var imgs = root.querySelectorAll("img");
-  for (var j = 0; j < imgs.length; j++) {
-    imgs[j].addEventListener("load", scheduleHeight);
-    imgs[j].addEventListener("error", scheduleHeight);
+    setTimeout(postHeightNow, 150);
+    setTimeout(postHeightNow, 500);
   }
-  postHeightNow();
-  setTimeout(postHeightNow, 150);
-  setTimeout(postHeightNow, 500);
 
   var imgExtRe = /\\.(?:png|jpe?g|gif|webp|bmp|svg|avif|hei[cf])(?:[?#]|$)/i;
   var badgeUrlRe = /shields\\.io|badgen\\.net|badge\\.fury\\.io|codecov\\.io|coveralls\\.io|trendshift\\.io|\\bworkflows\\/[^/]+\\/badge\\.svg/i;
@@ -1058,9 +1117,13 @@ export function GitHubReadmeWebView({
   )
 
   const [height, setHeight] = useState(220)
+  const contentHash = useMemo(() => fnv1aHash(rewrittenHtml), [rewrittenHtml])
   const instanceIdRef = useRef(`${Date.now()}-${Math.floor(Math.random() * 100000)}`)
-  const disposedRef = useRef(false)
-  const loadedCtrlRef = useRef<WebViewController | null>(null)
+  const activeCtrlRef = useRef<WebViewController>(controller)
+  activeCtrlRef.current = controller
+  const disposedSetRef = useRef(new WeakSet<object>())
+  const loadingSetRef = useRef(new WeakSet<object>())
+  const loadedSetRef = useRef(new WeakSet<object>())
   const onImageTapRef = useRef(onImageTap)
   onImageTapRef.current = onImageTap
   const onLinkTapRef = useRef(onLinkTap)
@@ -1072,32 +1135,41 @@ export function GitHubReadmeWebView({
   const onAnchorTapRef = useRef(onAnchorTap)
   onAnchorTapRef.current = onAnchorTap
 
-  async function startLoad() {
-    if (disposedRef.current || loadedCtrlRef.current === controller) return
-    loadedCtrlRef.current = controller
+  async function startLoad(targetCtrl: WebViewController = controller) {
+    const isStale = () =>
+      disposedSetRef.current.has(targetCtrl as unknown as object) ||
+      activeCtrlRef.current !== targetCtrl
+    if (
+      isStale() ||
+      loadedSetRef.current.has(targetCtrl as unknown as object) ||
+      loadingSetRef.current.has(targetCtrl as unknown as object)
+    ) {
+      return
+    }
+    loadingSetRef.current.add(targetCtrl as unknown as object)
     try {
-      ;(controller as any).shouldAllowRequest = async (req: { url?: string; navigationType?: string }) => {
+      ;(targetCtrl as any).shouldAllowRequest = async (req: { url?: string; navigationType?: string }) => {
         const target = String(req?.url || "").trim()
         if (!target) return true
         if (req?.navigationType === "linkActivated") {
-          onLinkTapRef.current?.(target)
+          if (!isStale()) onLinkTapRef.current?.(target)
           return false
         }
         return /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:|https?:|data:image\/)/i.test(target)
       }
       const handlers: Promise<unknown>[] = [
-        controller.addScriptMessageHandler("openImage", (val: unknown) => {
-          if (disposedRef.current) return
+        targetCtrl.addScriptMessageHandler("openImage", (val: unknown) => {
+          if (isStale()) return
           const url = String(val || "").trim()
           if (url) onImageTapRef.current?.(url)
         }),
-        controller.addScriptMessageHandler("openLink", (val: unknown) => {
-          if (disposedRef.current) return
+        targetCtrl.addScriptMessageHandler("openLink", (val: unknown) => {
+          if (isStale()) return
           const url = String(val || "").trim()
           if (url) onLinkTapRef.current?.(url)
         }),
-        controller.addScriptMessageHandler("copyCode", (val: unknown) => {
-          if (disposedRef.current) return
+        targetCtrl.addScriptMessageHandler("copyCode", (val: unknown) => {
+          if (isStale()) return
           const code = typeof val === "string" ? val : String(val ?? "")
           if (!code) return
           if (typeof Pasteboard !== "undefined" && typeof Pasteboard.setString === "function") {
@@ -1105,8 +1177,8 @@ export function GitHubReadmeWebView({
           }
           onCodeCopyRef.current?.(code)
         }),
-        controller.addScriptMessageHandler("copyAnchor", (val: unknown) => {
-          if (disposedRef.current) return
+        targetCtrl.addScriptMessageHandler("copyAnchor", (val: unknown) => {
+          if (isStale()) return
           const anchor = String(val || "").trim()
           if (!anchor) return
           const isDefaultReadme = /^readme(?:\.[^/]+)?$/i.test(readmePath)
@@ -1121,15 +1193,15 @@ export function GitHubReadmeWebView({
       ]
       if (!scrollable) {
         handlers.push(
-          controller.addScriptMessageHandler("readmeHeight", (val: unknown) => {
-            if (disposedRef.current) return
+          targetCtrl.addScriptMessageHandler("readmeHeight", (val: unknown) => {
+            if (isStale()) return
             const next = Math.ceil(Number(val || 0))
             if (Number.isFinite(next) && next >= 40) {
               setHeight((prev) => (Math.abs(prev - next) >= 2 ? next : prev))
             }
           }),
-          controller.addScriptMessageHandler("openAnchor", (val: unknown) => {
-            if (disposedRef.current) return
+          targetCtrl.addScriptMessageHandler("openAnchor", (val: unknown) => {
+            if (isStale()) return
             const anchor = String(val || "").trim()
             if (anchor) onAnchorTapRef.current?.(anchor)
           })
@@ -1138,12 +1210,15 @@ export function GitHubReadmeWebView({
       await Promise.all(handlers)
       let bodyHtml = rewrittenHtml
       if (isPrivate) {
-        bodyHtml = await inlinePrivateRepoImages(bodyHtml, fullName, branch, () => disposedRef.current)
+        bodyHtml = await inlinePrivateRepoImages(bodyHtml, fullName, branch, isStale)
       }
-      if (disposedRef.current) return
-      await controller.loadHTML(buildGitHubReadmeDocument(bodyHtml, undefined, initialAnchor, scrollable), "about:blank")
+      if (isStale()) return
+      await targetCtrl.loadHTML(buildGitHubReadmeDocument(bodyHtml, undefined, initialAnchor, scrollable), "about:blank")
+      loadedSetRef.current.add(targetCtrl as unknown as object)
     } catch {
-      // 忽略页面关闭时的加载中断
+      // 首帧未挂载或页面关闭中断：不写入 loadedSetRef，使后续 WebView.onAppear 可安全重试
+    } finally {
+      loadingSetRef.current.delete(targetCtrl as unknown as object)
     }
   }
 
@@ -1154,21 +1229,20 @@ export function GitHubReadmeWebView({
   }, [controller, scrollable, scrollRequest?.seq])
 
   useEffect(() => {
-    disposedRef.current = false
-    loadedCtrlRef.current = null
+    const currentCtrl = controller
     setHeight(220)
-    // 立即发起加载，避免等待 100ms 延迟造成推入动画期间闪白
-    void startLoad()
+    // 立即发起加载，避免等待延迟造成推入动画期间闪白；若首帧尚未 attach 则由 onAppear 无缝重试
+    void startLoad(currentCtrl)
     return () => {
-      disposedRef.current = true
-      controller.dispose()
+      disposedSetRef.current.add(currentCtrl as unknown as object)
+      currentCtrl.dispose()
     }
   }, [controller])
 
   if (scrollable) {
     return (
       <WebView
-        key={`readme-scroll-${instanceIdRef.current}-${fullName}-${branch}-${initialAnchor || ""}-${isPrivate ? "priv" : "pub"}-${rewrittenHtml.length}`}
+        key={`readme-scroll-${instanceIdRef.current}-${fullName}-${branch}-${readmePath}-${initialAnchor || ""}-${isPrivate ? "priv" : "pub"}-${contentHash}`}
         controller={controller}
         onAppear={() => void startLoad()}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
@@ -1183,7 +1257,7 @@ export function GitHubReadmeWebView({
       listRowInsets={{ top: 0, bottom: 0, leading: 0, trailing: 0 }}
     >
       <WebView
-        key={`readme-web-${fullName}-${branch}-${isPrivate ? "priv" : "pub"}-${rewrittenHtml.length}`}
+        key={`readme-web-${fullName}-${branch}-${readmePath}-${isPrivate ? "priv" : "pub"}-${contentHash}`}
         controller={controller}
         onAppear={() => void startLoad()}
         frame={{ maxWidth: "infinity", height }}

@@ -242,6 +242,7 @@ function stepStatusIcon(step: ActionStep): { icon: string; color: string } {
     case "success":
       return { icon: "checkmark.circle.fill", color: "systemGreen" }
     case "failure":
+    case "startup_failure":
       return { icon: "xmark.circle.fill", color: "systemRed" }
     case "cancelled":
       return { icon: "minus.circle.fill", color: "secondaryLabel" }
@@ -304,19 +305,23 @@ export function parseStepSegments(
   const sortedSteps = [...steps].sort((a, b) => a.number - b.number)
 
   // 扫描锚点：用户步骤起始（##[group]Run ...）与后置阶段起始
+  // 若后续又出现新的 ##[group]Run，说明先前的后置锚点只是用户步骤内的普通文本输出，自动复位不误截断
   const runStarts: number[] = []
   let postStart = -1
   for (let i = 0; i < lines.length; i++) {
-    if (postStart >= 0) break
     const content = stripAnsi(stripTimestamp(lines[i])).trim()
     const isGroup = content.startsWith(GROUP_START)
     const body = isGroup ? content.slice(GROUP_START.length).trim() : content
     if (isGroup && RUN_GROUP_RE.test(body) && !PARAM_BLOCK_RE.test(body)) {
       runStarts.push(i)
+      postStart = -1
       continue
     }
-    // 后置阶段只在出现过用户步骤后才判定
-    if (runStarts.length > 0 && POST_ANCHOR_RE.test(body)) postStart = i
+    if (runStarts.length > 0 && postStart < 0 && POST_ANCHOR_RE.test(body)) {
+      if (isGroup || /^(?:post job cleanup\.?|cleaning up orphan processes|complete job)$/i.test(body)) {
+        postStart = i
+      }
+    }
   }
 
   const preLines = runStarts.length > 0 ? lines.slice(0, runStarts[0]) : []
@@ -488,7 +493,7 @@ export function buildStepOptions(
     label: "全部日志",
     icon: "list.bullet",
     color: "systemBlue",
-    lineCount: logText.split("\n").length,
+    lineCount: logText ? logText.split("\n").length : 0,
     errors: allCounts.errors,
     warnings: allCounts.warnings,
   })
@@ -510,10 +515,17 @@ export function buildStepOptions(
     })
   }
 
-  // 用户步骤（按编号排序）
+  // 后置段落是否已合并为 -1
+  const postSegs = segments.filter((s) => s.stepNumber === -1)
+  const hasMergedPost = postSegs.length > 0
+
+  // 用户步骤（按编号排序；若后置步骤已合并进 -1 且该系统后置步骤无独立日志，跳过重复空项）
   const sortedSteps = [...steps].sort((a, b) => a.number - b.number)
   for (const step of sortedSteps) {
     const segs = segments.filter((s) => s.stepNumber === step.number)
+    if (hasMergedPost && segs.length === 0 && (isPostSystemStep(step.name) || isPostActionStep(step.name))) {
+      continue
+    }
     const rawStepText = segs.flatMap((s) => s.lines).join("\n")
     const counts = countSegmentLevels(rawStepText)
     const lineCount = segs.reduce((sum, s) => sum + s.lines.length, 0)
@@ -532,7 +544,6 @@ export function buildStepOptions(
   }
 
   // 后置段落
-  const postSegs = segments.filter((s) => s.stepNumber === -1)
   if (postSegs.length > 0) {
     const postRaw = postSegs.flatMap((s) => s.lines).join("\n")
     const postCounts = countSegmentLevels(postRaw)

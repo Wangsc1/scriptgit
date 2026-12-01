@@ -189,10 +189,40 @@ function mapRepo(data: any): GitHubRepo {
 
 function encodeRepo(fullName: string): string {
   const normalized = String(fullName || "").trim()
-  if (!/^[^/\s]+\/[^/\s]+$/.test(normalized)) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(normalized)) {
     throw new Error("GitHub 仓库名称无效")
   }
-  return normalized.split("/").map(encodeURIComponent).join("/")
+  const parts = normalized.split("/")
+  if (parts.length !== 2 || parts.some((p) => !p || p === "." || p === "..")) {
+    throw new Error("GitHub 仓库名称无效")
+  }
+  return parts.map(encodeURIComponent).join("/")
+}
+
+function encodeSafeLogin(login: string): string {
+  const clean = String(login || "").trim()
+  if (!clean || clean === "." || clean === ".." || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(clean)) {
+    throw new Error("GitHub 用户名格式无效")
+  }
+  return encodeURIComponent(clean)
+}
+
+function encodeSafeThreadId(threadId: string): string {
+  const clean = String(threadId || "").trim()
+  if (!clean || clean === "." || clean === ".." || !/^[A-Za-z0-9_-]{1,64}$/.test(clean)) {
+    throw new Error("通知 ID 格式无效")
+  }
+  return encodeURIComponent(clean)
+}
+
+function encodeGitRefPath(ref: string): string {
+  const clean = String(ref || "").trim()
+  if (!clean) throw new Error("分支或引用名称不能为空")
+  const segs = clean.split("/")
+  if (segs.some((s) => !s || s === "." || s === "..")) {
+    throw new Error("分支或引用名称无效")
+  }
+  return segs.map(encodeURIComponent).join("/")
 }
 
 function mapActor(data: any) {
@@ -258,11 +288,10 @@ function mapComment(data: any): GitHubComment {
   }
 }
 
-/** 默认要求认证；仅明确标记的公开 GET 可匿名，已有 Token 失败绝不降级。 */
-async function githubFetch(
+async function githubFetchCore(
   url: string,
   options?: { method?: string; body?: unknown; requireToken?: boolean; accept?: string }
-): Promise<any> {
+): Promise<{ data: any; link: string | null }> {
   const token = getToken()
   const method = options?.method || "GET"
   if (!token && (options?.requireToken !== false || method !== "GET")) {
@@ -286,22 +315,19 @@ async function githubFetch(
     debugLabel: "scriptgit GitHub API",
   })
   if (!res.ok) {
-    // 解析 GitHub 返回的错误信息
     let msg = `HTTP ${res.status}`
     let accessBlocked = false
     let blockReason = ""
     try {
-      const err = await res.json()
-      if (err.message) msg = err.message
-      accessBlocked = res.status === 403 && /^Repository access blocked\b/i.test(String(err.message || ""))
+      const err = typeof res.text === "function" ? JSON.parse((await res.text()) || "{}") : await res.json()
+      if (err?.message) msg = err.message
+      accessBlocked = res.status === 403 && /^Repository access blocked\b/i.test(String(err?.message || ""))
       if (accessBlocked) {
-        // 只映射已知原因，不拼接服务端任意字段/链接，也不把封禁误报成限流。
         const reasons: Record<string, string> = { tos: "服务条款限制", dmca: "版权投诉限制", legal: "法律限制" }
-        const reason = typeof err.block?.reason === "string" ? err.block.reason.toLowerCase() : ""
+        const reason = typeof err?.block?.reason === "string" ? err.block.reason.toLowerCase() : ""
         blockReason = Object.prototype.hasOwnProperty.call(reasons, reason) ? reasons[reason] : "原因未明确"
       }
-      // 字段级错误更可读
-      if (err.errors && Array.isArray(err.errors) && err.errors.length > 0) {
+      if (err?.errors && Array.isArray(err.errors) && err.errors.length > 0) {
         const details = err.errors
           .map((e: any) => e.message || `${e.resource}: ${e.code}`)
           .join("; ")
@@ -320,14 +346,23 @@ async function githubFetch(
     error.status = res.status
     throw error
   }
-  // 204 No Content / 205 Reset Content（如标记通知已读）及空响应体（202）不强行 JSON.parse
-  if (res.status === 204 || res.status === 205) return null
+  const link = readResponseHeader(res, "link")
+  if (res.status === 204 || res.status === 205) return { data: null, link }
   if (typeof res.text === "function") {
     const text = await res.text()
-    if (!text || !text.trim()) return null
-    return JSON.parse(text)
+    if (!text || !text.trim()) return { data: null, link }
+    return { data: JSON.parse(text), link }
   }
-  return await res.json()
+  return { data: await res.json(), link }
+}
+
+/** 默认要求认证；仅明确标记的公开 GET 可匿名，已有 Token 失败绝不降级。 */
+async function githubFetch(
+  url: string,
+  options?: { method?: string; body?: unknown; requireToken?: boolean; accept?: string }
+): Promise<any> {
+  const { data } = await githubFetchCore(url, options)
+  return data
 }
 
 async function ghFetch(
@@ -341,36 +376,14 @@ async function ghFetchWithLink(
   path: string,
   options?: { requireToken?: boolean }
 ): Promise<{ data: any; link: string | null }> {
-  const token = getToken()
-  if (!token && options?.requireToken !== false) {
-    throw new Error("未配置 GitHub Token")
+  return await githubFetchCore(API_BASE + path, options)
+}
+
+function hasMoreFromLink(link: string | null, count: number, perPage: number): boolean {
+  if (link !== null && link.trim().length > 0) {
+    return /rel=["']?next["']?/i.test(link)
   }
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  }
-  if (token) headers.Authorization = `Bearer ${token}`
-  const res = await fetch(API_BASE + path, {
-    method: "GET",
-    headers,
-    timeout: 20,
-    debugLabel: "scriptgit GitHub API",
-  })
-  if (!res.ok) {
-    const error = new Error(`GitHub API 请求失败（HTTP ${res.status}）`) as Error & { status: number }
-    error.status = res.status
-    throw error
-  }
-  let data: any = null
-  if (res.status !== 204 && res.status !== 205) {
-    if (typeof res.text === "function") {
-      const text = await res.text()
-      data = text && text.trim() ? JSON.parse(text) : null
-    } else {
-      data = await res.json()
-    }
-  }
-  return { data, link: readResponseHeader(res, "link") }
+  return count >= perPage
 }
 
 const COMMIT_CHECK_CACHE_LIMIT = 500
@@ -566,13 +579,17 @@ export async function listIssuesOrPulls(
   perPage = 30,
   label?: string
 ): Promise<GitHubIssuePage> {
-  const safePage = Math.max(1, Math.floor(page))
   const safePerPage = Math.min(100, Math.max(1, Math.floor(perPage)))
+  const maxPage = Math.max(1, Math.floor(1000 / safePerPage))
+  const safePage = Math.min(maxPage, Math.max(1, Math.floor(page)))
+  if (Math.floor(page) > maxPage) {
+    return { items: [], hasMore: false }
+  }
   encodeRepo(fullName)
   const qualifiers = [`repo:${fullName.trim()}`, `is:${kind}`]
   if (state !== "all") qualifiers.push(`state:${state}`)
   if (label && label.trim()) {
-    const cleanLabel = label.trim().replace(/"/g, '\\"')
+    const cleanLabel = label.trim().replace(/\\/g, "\\\\").replace(/"/g, '\\"')
     qualifiers.push(`label:"${cleanLabel}"`)
   }
   const query = encodeURIComponent(qualifiers.join(" "))
@@ -581,8 +598,8 @@ export async function listIssuesOrPulls(
     { requireToken: false }
   )
   const items = Array.isArray(data.items) ? data.items.map(mapIssue) : []
-  const total = Number(data.total_count || 0)
-  return { items, hasMore: safePage * safePerPage < total }
+  const total = Math.min(1000, Math.max(0, Number(data.total_count || 0)))
+  return { items, hasMore: safePage * safePerPage < total && items.length >= safePerPage }
 }
 
 export async function getIssueOrPull(
@@ -648,7 +665,7 @@ function mapRunStatus(value: unknown): ActionRun["status"] {
 function mapRunConclusion(value: unknown): ActionRun["conclusion"] {
   if (!value) return null
   const v = String(value)
-  const valid = ["success", "failure", "cancelled", "neutral", "skipped", "timed_out", "action_required", "stale"]
+  const valid = ["success", "failure", "startup_failure", "cancelled", "neutral", "skipped", "timed_out", "action_required", "stale"]
   return (valid.includes(v) ? v : null) as ActionRun["conclusion"]
 }
 
@@ -897,8 +914,7 @@ export async function countRunArtifacts(
   return Math.max(0, Number(data?.total_count || 0))
 }
 
-/** 获取工件下载 URL 和请求头（兼容接口） */
-export function getArtifactDownloadInfo(
+function buildArtifactDownloadInfo(
   fullName: string,
   artifactId: number
 ): { url: string; headers: Record<string, string> } {
@@ -919,7 +935,7 @@ export async function resolveArtifactDownload(
   fullName: string,
   artifactId: number
 ): Promise<{ url: string; headers: Record<string, string> }> {
-  const info = getArtifactDownloadInfo(fullName, artifactId)
+  const info = buildArtifactDownloadInfo(fullName, artifactId)
   const res = await fetch(info.url, {
     redirect: "manual",
     headers: info.headers,
@@ -939,10 +955,45 @@ export async function resolveArtifactDownload(
   if (!res.ok) {
     throw new Error(`获取工件下载链接失败：HTTP ${res.status}`)
   }
-  // 若运行时已自动完成同源或测试模拟响应，检查最终 URL；跨域不继续转发 Authorization
-  const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : info.url
-  const sameApiOrigin = /^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl)
-  return { url: finalUrl, headers: sameApiOrigin ? info.headers : {} }
+  // 仅当响应明确暴露了与 api.github.com 同源的 res.url 时才允许保留头，否则一律不透传 Authorization
+  const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : ""
+  const verifiedSameOrigin = Boolean(finalUrl && /^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl))
+  return { url: finalUrl || info.url, headers: verifiedSameOrigin ? info.headers : {} }
+}
+
+/** 解析 Release 资产下载链接（兼容私有仓库：有 Token 时通过 API 资产端点换取免鉴权 302 签名直链） */
+export async function resolveReleaseAssetDownload(
+  fullName: string,
+  assetId: number,
+  fallbackBrowserUrl: string
+): Promise<{ url: string; headers: Record<string, string> }> {
+  const token = getToken()
+  if (!token || !assetId || assetId <= 0) {
+    return { url: fallbackBrowserUrl, headers: {} }
+  }
+  const apiUrl = `${API_BASE}/repos/${encodeRepo(fullName)}/releases/assets/${Math.floor(assetId)}`
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/octet-stream",
+    "X-GitHub-Api-Version": "2022-11-28",
+  }
+  const res = await fetch(apiUrl, {
+    redirect: "manual",
+    headers,
+    timeout: 20,
+    debugLabel: "scriptgit release asset redirect",
+  })
+  if (res.status >= 300 && res.status < 400) {
+    const location = readRedirectLocation(res)
+    if (location && /^https:\/\//i.test(location)) {
+      return { url: location, headers: {} }
+    }
+  }
+  if (!res.ok) {
+    throw new Error(`获取 Release 附件下载链接失败：HTTP ${res.status}`)
+  }
+  const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : ""
+  return { url: finalUrl || fallbackBrowserUrl, headers: {} }
 }
 
 /** 删除工作流运行 */
@@ -1000,7 +1051,9 @@ export interface GitHubContentEntry {
 
 /** 批量补充每个文件的最后提交日期；目录/子模块跳过，失败不阻断列表。 */
 async function enrichLastModified(fullName: string, branch: string, entries: GitHubContentEntry[]) {
-  const files = entries.filter((e) => e.type === "file")
+  // GraphQL API 强制需要 Token，匿名浏览直接跳过避免无谓抛错
+  if (!getToken() || !branch) return
+  const files = entries.filter((e) => e.type === "file").slice(0, 100)
   if (files.length === 0) return
   const [owner, name] = fullName.split("/")
   if (!owner || !name) return
@@ -1010,13 +1063,11 @@ async function enrichLastModified(fullName: string, branch: string, entries: Git
     const fields = batch
       .map((entry, idx) => `  f${idx}: history(path: ${JSON.stringify(entry.path)}, first: 1) { nodes { committedDate } }`)
       .join("\n")
-    const query = `query($owner: String!, $name: String!, $qualifiedRef: String!) {
+    const query = `query($owner: String!, $name: String!, $expr: String!) {
   repository(owner: $owner, name: $name) {
-    ref(qualifiedName: $qualifiedRef) {
-      target {
-        ... on Commit {
+    object(expression: $expr) {
+      ... on Commit {
 ${fields}
-        }
       }
     }
   }
@@ -1024,12 +1075,12 @@ ${fields}
     try {
       const data = await githubFetch(GRAPHQL_URL, {
         method: "POST",
-        body: { query, variables: { owner, name, qualifiedRef: `refs/heads/${branch}` } },
+        body: { query, variables: { owner, name, expr: branch } },
       })
       if (Array.isArray(data?.errors) && data.errors.length > 0 && !data?.data?.repository) {
         continue
       }
-      const target = data?.data?.repository?.ref?.target
+      const target = data?.data?.repository?.object
       batch.forEach((entry, idx) => {
         const nodes = target?.[`f${idx}`]?.nodes
         if (Array.isArray(nodes) && nodes.length > 0 && nodes[0]?.committedDate) {
@@ -1063,9 +1114,10 @@ export async function listRepoBranches(fullName: string): Promise<string[]> {
 }
 
 async function readContents(fullName: string, branch: string, path: string): Promise<any> {
-  if (!branch) throw new Error("请选择分支")
+  const cleanRef = String(branch || "").trim()
+  const qs = cleanRef ? `?ref=${encodeURIComponent(cleanRef)}` : ""
   return await ghFetch(
-    `/repos/${encodeRepo(fullName)}/contents/${contentPath(path)}?ref=${encodeURIComponent(branch)}`,
+    `/repos/${encodeRepo(fullName)}/contents/${contentPath(path)}${qs}`,
     { requireToken: false }
   )
 }
@@ -1218,7 +1270,7 @@ export async function searchAccounts(
 export async function getGitHubProfile(login: string): Promise<GitHubProfile> {
   const clean = login.trim()
   if (!clean) throw new Error("用户名不能为空")
-  const data = await ghFetch(`/users/${encodeURIComponent(clean)}`, { requireToken: false })
+  const data = await ghFetch(`/users/${encodeSafeLogin(clean)}`, { requireToken: false })
   return {
     login: String(data?.login || clean),
     name: data?.name ? String(data.name) : null,
@@ -1246,7 +1298,8 @@ export async function listAccountRepos(
   if (!clean) return { repos: [], hasMore: false }
   const safePage = Math.max(1, Math.floor(page))
   const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
-  const base = kind === "org" ? `/orgs/${encodeURIComponent(clean)}/repos` : `/users/${encodeURIComponent(clean)}/repos`
+  const safeLogin = encodeSafeLogin(clean)
+  const base = kind === "org" ? `/orgs/${safeLogin}/repos` : `/users/${safeLogin}/repos`
   const data = await ghFetch(
     `${base}?sort=updated&direction=desc&per_page=${safePerPage}&page=${safePage}`,
     { requireToken: false }
@@ -1269,7 +1322,7 @@ export async function listUserFollowers(
   const safePage = Math.max(1, Math.floor(page))
   const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
   const { data, link } = await ghFetchWithLink(
-    `/users/${encodeURIComponent(clean)}/followers?per_page=${safePerPage}&page=${safePage}`,
+    `/users/${encodeSafeLogin(clean)}/followers?per_page=${safePerPage}&page=${safePage}`,
     { requireToken: false }
   )
   if (!Array.isArray(data)) return { items: [], hasMore: false }
@@ -1281,7 +1334,7 @@ export async function listUserFollowers(
       htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
     }))
     .filter((a: GitHubAccountSummary) => a.login)
-  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  const hasMore = hasMoreFromLink(link, data.length, safePerPage)
   return { items, hasMore }
 }
 
@@ -1296,7 +1349,7 @@ export async function listUserFollowing(
   const safePage = Math.max(1, Math.floor(page))
   const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
   const { data, link } = await ghFetchWithLink(
-    `/users/${encodeURIComponent(clean)}/following?per_page=${safePerPage}&page=${safePage}`,
+    `/users/${encodeSafeLogin(clean)}/following?per_page=${safePerPage}&page=${safePage}`,
     { requireToken: false }
   )
   if (!Array.isArray(data)) return { items: [], hasMore: false }
@@ -1308,7 +1361,7 @@ export async function listUserFollowing(
       htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
     }))
     .filter((a: GitHubAccountSummary) => a.login)
-  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  const hasMore = hasMoreFromLink(link, data.length, safePerPage)
   return { items, hasMore }
 }
 
@@ -1428,7 +1481,7 @@ export async function listRepoContributors(
       htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
     }))
     .filter((c: GitHubContributor) => c.login)
-  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  const hasMore = hasMoreFromLink(link, data.length, safePerPage)
   return { items, hasMore }
 }
 
@@ -1453,7 +1506,7 @@ export async function listRepoWatchers(
       htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
     }))
     .filter((a: GitHubAccountSummary) => a.login)
-  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  const hasMore = hasMoreFromLink(link, data.length, safePerPage)
   return { items, hasMore }
 }
 
@@ -1780,7 +1833,7 @@ export async function renameRepoFile(
   await deleteRepoFile(fullName, {
     path: input.oldPath,
     branch: input.branch,
-    sha: input.oldSha || String(source.sha || ""),
+    sha: String(source.sha || input.oldSha || ""),
     message: input.message.trim(),
   })
 }
@@ -1819,6 +1872,14 @@ export async function loadRepoImageDataUrl(
                         ? "image/avif"
                         : "image/png"
 
+  const imageSize = Number(data.size || 0)
+  const MAX_INLINE_IMAGE_BYTES = 15 * 1024 * 1024
+  if (imageSize > MAX_INLINE_IMAGE_BYTES) {
+    if (typeof data.download_url === "string" && /^https?:\/\//i.test(data.download_url)) {
+      return data.download_url
+    }
+    throw new Error("图片体积超过 15 MB，无法在内存中内联预览")
+  }
   let base64 = typeof data.content === "string" ? data.content.replace(/\s/g, "") : ""
   // GitHub Contents API 对超过 1MB 的文件返回空 content，改走 Git Blobs API（支持私有仓且上限 100MB）
   if (!base64 && typeof data.sha === "string" && data.sha) {
@@ -1927,7 +1988,7 @@ export async function getRepoCommit(
   sha: string
 ): Promise<GitHubCommitDetail> {
   const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(sha)}`,
+    `/repos/${encodeRepo(fullName)}/commits/${encodeGitRefPath(sha)}`,
     { requireToken: false }
   )
   const base = mapCommitSummary(data)
@@ -2378,14 +2439,14 @@ export async function listNotifications(options?: {
 
 /** 标记单条通知为已读 */
 export async function markNotificationRead(threadId: string): Promise<void> {
-  await ghFetch(`/notifications/threads/${encodeURIComponent(threadId)}`, {
+  await ghFetch(`/notifications/threads/${encodeSafeThreadId(threadId)}`, {
     method: "PATCH",
   })
 }
 
 /** 将单条通知标为完成（从收件箱移除） */
 export async function markNotificationDone(threadId: string): Promise<void> {
-  await ghFetch(`/notifications/threads/${encodeURIComponent(threadId)}`, {
+  await ghFetch(`/notifications/threads/${encodeSafeThreadId(threadId)}`, {
     method: "DELETE",
   })
 }
@@ -2606,8 +2667,8 @@ export async function compareForkWithUpstream(
   if (!parentOwner || !branch || !parentBranch) {
     return { aheadBy: 0, behindBy: 0, status: "identical" }
   }
-  const base = `${encodeURIComponent(parentOwner)}:${encodeURIComponent(parentBranch)}`
-  const head = encodeURIComponent(branch)
+  const base = `${encodeSafeLogin(parentOwner)}:${encodeGitRefPath(parentBranch)}`
+  const head = encodeGitRefPath(branch)
   const data = await ghFetch(
     `/repos/${encodeRepo(fullName)}/compare/${base}...${head}`,
     { requireToken: false }
@@ -2643,7 +2704,7 @@ export async function listRepoTree(
 ): Promise<{ items: GitHubTreeItem[]; truncated: boolean }> {
   if (!branch) return { items: [], truncated: false }
   const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+    `/repos/${encodeRepo(fullName)}/git/trees/${encodeGitRefPath(branch)}?recursive=1`,
     { requireToken: false }
   )
   const raw = Array.isArray(data?.tree) ? data.tree : []
@@ -2701,7 +2762,7 @@ export async function isFollowingUser(login: string): Promise<boolean> {
   const clean = login.trim()
   if (!clean || !getToken()) return false
   try {
-    await ghFetch(`/user/following/${encodeURIComponent(clean)}`)
+    await ghFetch(`/user/following/${encodeSafeLogin(clean)}`)
     return true
   } catch (e: any) {
     if (e?.status === 404) return false
@@ -2713,14 +2774,14 @@ export async function isFollowingUser(login: string): Promise<boolean> {
 export async function followUser(login: string): Promise<void> {
   const clean = login.trim()
   if (!clean) throw new Error("用户名不能为空")
-  await ghFetch(`/user/following/${encodeURIComponent(clean)}`, { method: "PUT" })
+  await ghFetch(`/user/following/${encodeSafeLogin(clean)}`, { method: "PUT" })
 }
 
 /** 取消关注指定 GitHub 用户 */
 export async function unfollowUser(login: string): Promise<void> {
   const clean = login.trim()
   if (!clean) throw new Error("用户名不能为空")
-  await ghFetch(`/user/following/${encodeURIComponent(clean)}`, { method: "DELETE" })
+  await ghFetch(`/user/following/${encodeSafeLogin(clean)}`, { method: "DELETE" })
 }
 
 /** 读取当前用户对仓库的通知订阅状态（Watch 铃铛） */
@@ -2948,7 +3009,7 @@ export async function listRepoStargazers(
       htmlUrl: String(item.html_url || (item.login ? `https://github.com/${item.login}` : "")),
     }))
     .filter((a: GitHubAccountSummary) => a.login)
-  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  const hasMore = hasMoreFromLink(link, data.length, safePerPage)
   return { items, hasMore }
 }
 
@@ -2964,7 +3025,7 @@ export async function compareRepoBranches(
   const safeHead = head.trim()
   if (!safeBase || !safeHead) throw new Error("对比分支不能为空")
   const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/compare/${encodeURIComponent(safeBase)}...${encodeURIComponent(safeHead)}`,
+    `/repos/${encodeRepo(fullName)}/compare/${encodeGitRefPath(safeBase)}...${encodeGitRefPath(safeHead)}`,
     { requireToken: false }
   )
   return {
@@ -3070,7 +3131,7 @@ export async function listCommitCheckRuns(
   if (!cleanRef) return []
   try {
     const data = await ghFetch(
-      `/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(cleanRef)}/check-runs?per_page=50`,
+      `/repos/${encodeRepo(fullName)}/commits/${encodeGitRefPath(cleanRef)}/check-runs?per_page=50`,
       { requireToken: false }
     )
     const runs = Array.isArray(data?.check_runs) ? data.check_runs : []
@@ -3110,7 +3171,7 @@ export async function createRepoBranch(
 export async function deleteRepoBranch(fullName: string, branchName: string): Promise<void> {
   const cleanName = branchName.trim().replace(/^refs\/heads\//, "")
   if (!cleanName) throw new Error("分支名称不能为空")
-  const encodedBranch = cleanName.split("/").map(encodeURIComponent).join("/")
+  const encodedBranch = encodeGitRefPath(cleanName)
   await ghFetch(`/repos/${encodeRepo(fullName)}/git/refs/heads/${encodedBranch}`, {
     method: "DELETE",
   })
@@ -3136,7 +3197,7 @@ export async function listRepoTags(
       zipballUrl: item?.zipball_url ? String(item.zipball_url) : undefined,
     }))
     .filter((t: GitHubTag) => t.name)
-  const hasMore = Boolean(link && /rel="next"/i.test(link)) || data.length >= safePerPage
+  const hasMore = hasMoreFromLink(link, data.length, safePerPage)
   return { tags, hasMore }
 }
 
@@ -3352,7 +3413,7 @@ export async function listUserEvents(
   const safePage = Math.max(1, Math.floor(page))
   const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
   const data = await ghFetch(
-    `/users/${encodeURIComponent(clean)}/events/public?per_page=${safePerPage}&page=${safePage}`,
+    `/users/${encodeSafeLogin(clean)}/events/public?per_page=${safePerPage}&page=${safePage}`,
     { requireToken: false }
   )
   if (!Array.isArray(data)) return { events: [], hasMore: false }
@@ -3462,7 +3523,7 @@ export async function createRepoLabel(
 /** 删除仓库标签 */
 export async function deleteRepoLabel(fullName: string, labelName: string): Promise<void> {
   const clean = labelName.trim()
-  if (!clean) throw new Error("标签名称不能为空")
+  if (!clean || clean === "." || clean === "..") throw new Error("标签名称无效")
   await ghFetch(`/repos/${encodeRepo(fullName)}/labels/${encodeURIComponent(clean)}`, {
     method: "DELETE",
   })

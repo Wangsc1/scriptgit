@@ -117,11 +117,13 @@ export function ActionRunDetailPage({
     initialStepNumber?: number
   } | null>(null)
   const aliveRef = useRef(true)
+  const loadReqRef = useRef(0)
   const logRequestRef = useRef(0)
   const rerunTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => () => {
     aliveRef.current = false
+    loadReqRef.current++
     logRequestRef.current++
     if (rerunTimerRef.current !== null) clearTimeout(rerunTimerRef.current)
   }, [])
@@ -142,6 +144,7 @@ export function ActionRunDetailPage({
   const [rerunning, setRerunning] = useState(false)
 
   async function load() {
+    const req = ++loadReqRef.current
     setError(null)
     try {
       const [runData, jobsData, artifactsData] = await Promise.all([
@@ -149,36 +152,51 @@ export function ActionRunDetailPage({
         listWorkflowJobs(fullName, runId),
         listArtifacts(fullName, runId),
       ])
+      if (!aliveRef.current || req !== loadReqRef.current) return
       setRun(runData)
       setJobs(jobsData)
       setArtifacts(artifactsData)
       // 后台获取注解（不阻塞首屏渲染）
-      loadAnnotations(jobsData)
+      void loadAnnotations(jobsData, req)
     } catch (e: any) {
-      setError(String(e?.message || e))
+      if (aliveRef.current && req === loadReqRef.current) {
+        setError(String(e?.message || e))
+      }
     }
   }
 
   /** 获取所有 Job 的注解并合并 */
-  async function loadAnnotations(jobsData: ActionJob[]) {
+  async function loadAnnotations(jobsData: ActionJob[], expectedReq: number) {
     const checkRunIds = jobsData
       .map((j) => j.checkRunId)
       .filter((id): id is number => id != null)
-    if (checkRunIds.length === 0) return
+    if (checkRunIds.length === 0) {
+      if (aliveRef.current && expectedReq === loadReqRef.current) {
+        setAnnotations([])
+      }
+      return
+    }
     try {
       const results = await Promise.all(
         checkRunIds.map((id) => getJobAnnotations(fullName, id))
       )
+      if (!aliveRef.current || expectedReq !== loadReqRef.current) return
       const merged = results.flat()
       setAnnotations(merged)
     } catch {
       // 注解加载失败不阻塞页面
-      setAnnotations([])
+      if (aliveRef.current && expectedReq === loadReqRef.current) {
+        setAnnotations([])
+      }
     }
   }
 
   useEffect(() => {
-    load()
+    aliveRef.current = true
+    void load()
+    return () => {
+      loadReqRef.current++
+    }
   }, [fullName, runId])
 
   /**
@@ -299,6 +317,7 @@ export function ActionRunDetailPage({
         headers,
       })
       task.onProgress = (details: { totalBytesExpectedToWrite: number; totalBytesWritten: number; progress: number }) => {
+        if (!aliveRef.current) return
         if (details.totalBytesExpectedToWrite > 0) {
           setDownloadProgress(details.totalBytesWritten / details.totalBytesExpectedToWrite)
         } else {
@@ -306,21 +325,34 @@ export function ActionRunDetailPage({
         }
       }
       await new Promise<void>((resolve, reject) => {
-        task.onFinishDownload = (error: unknown, _details: unknown) => {
-          if (error) reject(error)
-          else resolve()
+        task.onFinishDownload = (error: unknown, details?: any) => {
+          if (error) {
+            reject(error)
+            return
+          }
+          const statusCode = Number(details?.response?.statusCode ?? details?.statusCode ?? 0)
+          if (statusCode >= 400) {
+            reject(new Error(`HTTP ${statusCode}`))
+            return
+          }
+          resolve()
         }
         task.resume()
       })
+      if (!aliveRef.current) return
       // 弹出分享面板供用户保存
       await ShareSheet.present([filepath])
-      setDownloadResult({ id: artifact.id, message: "已下载", ok: true })
+      if (aliveRef.current) {
+        setDownloadResult({ id: artifact.id, message: "已下载", ok: true })
+      }
     } catch (e: any) {
-      setDownloadResult({
-        id: artifact.id,
-        message: "下载失败：" + String(e?.message || e),
-        ok: false,
-      })
+      if (aliveRef.current) {
+        setDownloadResult({
+          id: artifact.id,
+          message: "下载失败：" + String(e?.message || e),
+          ok: false,
+        })
+      }
     } finally {
       // 无论成功、失败或取消，都清理临时文件
       try {
@@ -330,8 +362,10 @@ export function ActionRunDetailPage({
       } catch (_e) {
         // 清理失败不影响主流程
       }
-      setDownloadingId(null)
-      setDownloadProgress(0)
+      if (aliveRef.current) {
+        setDownloadingId(null)
+        setDownloadProgress(0)
+      }
     }
   }
 

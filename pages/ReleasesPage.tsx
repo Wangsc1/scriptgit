@@ -26,6 +26,7 @@ import {
   generateReleaseNotes,
   getRepo,
   listRepoReleases,
+  resolveReleaseAssetDownload,
   updateRepoRelease,
 } from "../api/githubApi"
 import type { GitHubRelease } from "../types/github"
@@ -289,6 +290,7 @@ export function ReleasesPage({
             navigationTitle={editingReleaseId !== null ? "编辑 Release" : "发布新 Release"}
             confirmTitle={creating ? "保存中…" : editingReleaseId !== null ? "保存" : isDraft ? "保存草稿" : "发布"}
             confirmDisabled={creating || !tagName.trim()}
+            interactiveDismissDisabled={creating}
             error={createError}
             onCancel={() => { setShowCreate(false); setEditingReleaseId(null); setCreateError(null) }}
             onConfirm={() => void handleSaveRelease()}
@@ -418,8 +420,14 @@ export function ReleasesPage({
                   if (busyMessage) return
                   setBusyMessage(`正在下载 ${asset.name}…`)
                   try {
-                    await downloadAndPresentFile(asset.browserDownloadUrl, {
+                    const resolved = await resolveReleaseAssetDownload(
+                      fullName,
+                      asset.id,
+                      asset.browserDownloadUrl
+                    )
+                    await downloadAndPresentFile(resolved.url, {
                       filename: asset.name,
+                      headers: resolved.headers,
                       onProgress: (p) => {
                         if (!aliveRef.current) return
                         const pct = Math.round(p * 100)

@@ -87,13 +87,6 @@ export function RepoMarkdownDocPage({
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
-  const [editing, setEditing] = useState<{
-    fullName: string
-    branch: string
-    file: RemoteTextFile
-    readOnly: boolean
-    isCurrentDoc: boolean
-  } | null>(null)
   const [issueDraft, setIssueDraft] = useState<{
     fullName: string
     navTitle: string
@@ -106,6 +99,7 @@ export function RepoMarkdownDocPage({
   const [scrollRequest, setScrollRequest] = useState<{ anchor: string; seq: number } | null>(null)
   const [navTarget, setNavTarget] = useState<
     | { kind: "md"; navId: number; fullName: string; branch: string; path: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
+    | { kind: "editor"; navId: number; fullName: string; branch: string; file: RemoteTextFile; readOnly: boolean; isCurrentDoc: boolean }
     | { kind: "tree"; fullName: string; branch: string; dirPath: string; canWrite: boolean }
     | { kind: "issue_or_pr"; fullName: string; number: number }
     | { kind: "work_list"; fullName: string; initialKind: 0 | 1 }
@@ -116,6 +110,7 @@ export function RepoMarkdownDocPage({
   const previewSeqRef = useRef(0)
   const navSeqRef = useRef(0)
   const scrollSeqRef = useRef(0)
+  const issuePushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const aliveRef = useRef(true)
   const seqRef = useRef(0)
 
@@ -155,6 +150,7 @@ export function RepoMarkdownDocPage({
     return () => {
       aliveRef.current = false
       seqRef.current++
+      if (issuePushTimerRef.current) clearTimeout(issuePushTimerRef.current)
     }
   }, [fullName, branch, filePath, preloadedHtml])
 
@@ -165,7 +161,9 @@ export function RepoMarkdownDocPage({
     try {
       const loaded = await loadRepoTextFile(fullName, branch, filePath)
       if (!aliveRef.current) return
-      setEditing({
+      setNavTarget({
+        kind: "editor",
+        navId: ++navSeqRef.current,
         fullName,
         branch,
         file: loaded,
@@ -196,7 +194,8 @@ export function RepoMarkdownDocPage({
     if (target.template) {
       setBusyMessage("正在加载 Issue 模板…")
       try {
-        const parsedTpl = await loadRepoIssueTemplate(target.fullName, target.template)
+        const ref = target.fullName.toLowerCase() === fullName.toLowerCase() ? (branch || undefined) : undefined
+        const parsedTpl = await loadRepoIssueTemplate(target.fullName, target.template, ref)
         if (!aliveRef.current) return
         if (parsedTpl) {
           navTitle = parsedTpl.name || navTitle
@@ -225,7 +224,12 @@ export function RepoMarkdownDocPage({
       const repoName = issueDraft.fullName
       setIssueDraft(null)
       showToast(`已创建 Issue #${created.number}`, "success")
-      setNavTarget({ kind: "issue_or_pr", fullName: repoName, number: created.number })
+      if (issuePushTimerRef.current) clearTimeout(issuePushTimerRef.current)
+      issuePushTimerRef.current = setTimeout(() => {
+        if (aliveRef.current) {
+          setNavTarget({ kind: "issue_or_pr", fullName: repoName, number: created.number })
+        }
+      }, 320)
     } catch (e: any) {
       if (aliveRef.current) setIssueError(String(e?.message || e))
     } finally {
@@ -326,7 +330,9 @@ export function RepoMarkdownDocPage({
       try {
         const loaded = await loadRepoTextFile(blobOrTree.fullName, blobOrTree.ref, blobOrTree.path)
         if (!aliveRef.current) return
-        setEditing({
+        setNavTarget({
+          kind: "editor",
+          navId: ++navSeqRef.current,
           fullName: blobOrTree.fullName,
           branch: blobOrTree.ref,
           file: loaded,
@@ -414,6 +420,7 @@ export function RepoMarkdownDocPage({
         },
         content: issueDraft ? (
           <CreateIssueSheet
+            key={`${issueDraft.fullName}-${issueDraft.navTitle}-${issueDraft.title}`}
             navigationTitle={issueDraft.navTitle}
             initialTitle={issueDraft.title}
             initialBody={issueDraft.body}
@@ -439,6 +446,20 @@ export function RepoMarkdownDocPage({
             canWrite={navTarget.canWrite}
             renderGitHubRoute={renderGitHubRoute}
           />
+        ) : navTarget?.kind === "editor" ? (
+          <GitHubFileEditor
+            key={`editor-${navTarget.navId}-${navTarget.fullName}-${navTarget.file.path}-${navTarget.file.sha}`}
+            fullName={navTarget.fullName}
+            branch={navTarget.branch}
+            file={navTarget.file}
+            readOnly={navTarget.readOnly}
+            onClose={() => setNavTarget(null)}
+            onSaved={() => {
+              const shouldReload = navTarget.isCurrentDoc
+              if (shouldReload) void loadDoc()
+              showToast("文件已更新", "success")
+            }}
+          />
         ) : navTarget?.kind === "tree" ? (
           <GitHubFilesPage
             key={`${navTarget.fullName}-${navTarget.branch}-${navTarget.dirPath}`}
@@ -452,6 +473,7 @@ export function RepoMarkdownDocPage({
             key={`${navTarget.fullName}-${navTarget.number}`}
             fullName={navTarget.fullName}
             number={navTarget.number}
+            canWrite={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canWrite : undefined}
           />
         ) : navTarget?.kind === "work_list" ? (
           <GitHubWorkPage
@@ -465,28 +487,13 @@ export function RepoMarkdownDocPage({
         ) : <Text />,
       }}
       fullScreenCover={{
-        isPresented: previewImage !== null || editing !== null,
+        isPresented: previewImage !== null,
         onChanged: (presented: boolean) => {
           if (!presented) {
             setPreviewImage(null)
-            setEditing(null)
           }
         },
-        content: editing ? (
-          <GitHubFileEditor
-            fullName={editing.fullName}
-            branch={editing.branch}
-            file={editing.file}
-            readOnly={editing.readOnly}
-            onClose={() => setEditing(null)}
-            onSaved={() => {
-              const shouldReload = editing.isCurrentDoc
-              setEditing(null)
-              if (shouldReload) void loadDoc()
-              showToast("文件已更新", "success")
-            }}
-          />
-        ) : previewImage ? (
+        content: previewImage ? (
           <ImageViewer
             key={previewImage.id}
             sessionId={previewImage.id}

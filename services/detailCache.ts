@@ -14,6 +14,7 @@ import type {
 } from "../types/github"
 import type { RepoHomeSummary } from "../api/githubApi"
 import { getRepoReadmeHtml } from "../api/githubApi"
+import { setLruEntry } from "../utils/lru"
 
 export interface RepoDetailSnapshot {
   repo: GitHubRepo
@@ -36,6 +37,7 @@ export interface GistDetailSnapshot {
 
 type ReadmeHtmlValue = { path: string; html: string } | null
 
+let cacheEpoch = 0
 const repoDetailCache = new Map<string, RepoDetailSnapshot>()
 const gistDetailCache = new Map<string, GistDetailSnapshot>()
 const readmeHtmlInFlight = new Map<string, Promise<ReadmeHtmlValue>>()
@@ -48,7 +50,8 @@ function readmeCacheKey(fullName: string, ref?: string): string {
 /**
  * 在途去重拉取 GitHub 官方渲染的 README HTML：
  * - 点击仓库行时可先调 prefetchRepoReadmeHtml 利用转场动画提前发起请求；
- * - RepoDetailPage 进入时直接复用同一在途 Promise 或 15 秒内已就绪的结果，零重复请求。
+ * - RepoDetailPage 进入时直接复用同一在途 Promise 或 15 秒内已就绪的结果，零重复请求；
+ * - 携带代数 cacheEpoch 与在途一致性守卫，防止旧请求覆盖新请求或切账号后跨账号缓存污染。
  */
 export function getOrFetchRepoReadmeHtml(
   fullName: string,
@@ -64,13 +67,11 @@ export function getOrFetchRepoReadmeHtml(
     const pending = readmeHtmlInFlight.get(key)
     if (pending) return pending
   }
+  const reqEpoch = cacheEpoch
   const promise = getRepoReadmeHtml(fullName, ref)
     .then((res) => {
-      readmeHtmlFreshCache.set(key, { value: res, at: Date.now() })
-      while (readmeHtmlFreshCache.size > 30) {
-        const oldest = readmeHtmlFreshCache.keys().next().value
-        if (oldest === undefined) break
-        readmeHtmlFreshCache.delete(oldest)
+      if (reqEpoch === cacheEpoch && readmeHtmlInFlight.get(key) === promise) {
+        setLruEntry(readmeHtmlFreshCache, key, { value: res, at: Date.now() }, 30)
       }
       return res
     })
@@ -99,17 +100,19 @@ export function saveRepoSnapshot(
   snap: Omit<RepoDetailSnapshot, "updatedAt"> & { updatedAt?: number }
 ): void {
   const key = fullName.toLowerCase()
-  if (repoDetailCache.has(key)) repoDetailCache.delete(key)
-  repoDetailCache.set(key, { ...snap, updatedAt: snap.updatedAt ?? Date.now() })
-  while (repoDetailCache.size > 20) {
-    const oldest = repoDetailCache.keys().next().value
-    if (oldest === undefined) break
-    repoDetailCache.delete(oldest)
-  }
+  setLruEntry(repoDetailCache, key, { ...snap, updatedAt: snap.updatedAt ?? Date.now() }, 20)
 }
 
 export function deleteRepoSnapshot(fullName: string): void {
-  repoDetailCache.delete(fullName.toLowerCase())
+  const lower = fullName.toLowerCase()
+  repoDetailCache.delete(lower)
+  const prefix = `${lower}::`
+  for (const k of Array.from(readmeHtmlFreshCache.keys())) {
+    if (k.startsWith(prefix)) readmeHtmlFreshCache.delete(k)
+  }
+  for (const k of Array.from(readmeHtmlInFlight.keys())) {
+    if (k.startsWith(prefix)) readmeHtmlInFlight.delete(k)
+  }
 }
 
 export function getGistSnapshot(gistId: string): GistDetailSnapshot | undefined {
@@ -120,13 +123,7 @@ export function saveGistSnapshot(
   gistId: string,
   snap: Omit<GistDetailSnapshot, "updatedAt"> & { updatedAt?: number }
 ): void {
-  if (gistDetailCache.has(gistId)) gistDetailCache.delete(gistId)
-  gistDetailCache.set(gistId, { ...snap, updatedAt: snap.updatedAt ?? Date.now() })
-  while (gistDetailCache.size > 20) {
-    const oldest = gistDetailCache.keys().next().value
-    if (oldest === undefined) break
-    gistDetailCache.delete(oldest)
-  }
+  setLruEntry(gistDetailCache, gistId, { ...snap, updatedAt: snap.updatedAt ?? Date.now() }, 20)
 }
 
 export function deleteGistSnapshot(gistId: string): void {
@@ -134,6 +131,7 @@ export function deleteGistSnapshot(gistId: string): void {
 }
 
 export function clearDetailCaches(): void {
+  cacheEpoch++
   repoDetailCache.clear()
   gistDetailCache.clear()
   readmeHtmlInFlight.clear()

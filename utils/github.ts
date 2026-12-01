@@ -1,3 +1,5 @@
+import { setLruEntry } from "./lru"
+
 const avatarUrlCache = new Map<string, string>()
 
 /**
@@ -26,11 +28,7 @@ export function avatarUrlForGitAuthor(email: string): string {
     )
     result = `https://www.gravatar.com/avatar/${hash}?s=64&d=${fallback}`
   }
-  if (avatarUrlCache.size >= 500) {
-    const oldest = avatarUrlCache.keys().next().value
-    if (oldest !== undefined) avatarUrlCache.delete(oldest)
-  }
-  avatarUrlCache.set(normalized, result)
+  setLruEntry(avatarUrlCache, normalized, result, 500)
   return result
 }
 
@@ -107,17 +105,45 @@ export function resolveGitHubContentUrl(
     }
     return "#"
   }
-  const safeRef = encodeURIComponent(ref || "HEAD")
+  const safeRef = (ref || "HEAD")
+    .split("/")
+    .filter((seg) => seg.length > 0 && seg !== "." && seg !== "..")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/") || "HEAD"
+  const encodeRelPath = (rel: string): string => {
+    const m = rel.match(/^([^?#]*)([?#][\s\S]*)?$/)
+    const p = m ? m[1] : rel
+    const suffix = m?.[2] || ""
+    const normalizedSegs: string[] = []
+    for (const s of p.split("/")) {
+      if (!s || s === ".") continue
+      if (s === "..") {
+        normalizedSegs.pop()
+        continue
+      }
+      normalizedSegs.push(s)
+    }
+    const encoded = normalizedSegs
+      .map((s) => {
+        try {
+          return encodeURIComponent(decodeURIComponent(s))
+        } catch {
+          return encodeURIComponent(s)
+        }
+      })
+      .join("/")
+    return encoded + suffix
+  }
   if (value.startsWith("/")) {
     // 仓库 README 中的 /docs/demo.png 代表仓库根路径图片，映射到 raw；/user-attachments/ 等保留 github.com
     if (image && !/^\/(?:user-attachments|assets|images\/modules)\//i.test(value)) {
       return sanitizeDisplayUrl(
-        `https://raw.githubusercontent.com/${fullName}/${safeRef}/${value.replace(/^\/+/, "")}`
+        `https://raw.githubusercontent.com/${fullName}/${safeRef}/${encodeRelPath(value.replace(/^\/+/, ""))}`
       )
     }
     return sanitizeDisplayUrl(`https://github.com${value}`)
   }
-  const path = value.replace(/^\.\//, "")
+  const path = encodeRelPath(value.replace(/^\.\//, ""))
   const base = image
     ? `https://raw.githubusercontent.com/${fullName}/${safeRef}/`
     : `https://github.com/${fullName}/blob/${safeRef}/`
@@ -356,6 +382,7 @@ function dedentHtmlLines(markdown: string): string {
 }
 
 function convertGitHubHtml(markdown: string): string {
+  const hasHtmlWrapper = /<(?:div|p|center|section|article|header|footer|figure|details|summary|ul|ol|li)\b/i.test(markdown)
   const converted = markdown
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<picture\b[^>]*>[\s\S]*?<\/picture>/gi, (block) => convertPictureTag(block))
@@ -381,7 +408,8 @@ function convertGitHubHtml(markdown: string): string {
     .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_match, body: string) => `\n\n${body.trim()}\n\n`)
     .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_match, body: string) => `\n- ${body.trim()}`)
     .replace(/<\/?(?:ul|ol|div|span)[^>]*>/gi, "\n")
-  return dedentHtmlLines(decodeHtmlEntities(converted))
+  const decoded = decodeHtmlEntities(converted)
+  return hasHtmlWrapper ? dedentHtmlLines(decoded) : decoded
 }
 
 function normalizeGitHubAlerts(markdown: string): string {
@@ -427,6 +455,14 @@ export function githubMarkdownForDisplay(
         return `${image}[${label}](${resolvedUrl}${resolvedTitle})`
       }
     )
+    // 处理嵌套带链接图片 [![alt](img)](href)，确保外层 href 同样走相对路径重写与危险协议拦截
+    .replace(
+      /\[(!\[[^\[\]]*\]\([^)]*\))\]\(([^)\s]+)(\s+["'][^"']*["'])?\)/g,
+      (_match, innerImg: string, outerHref: string, outerTitle = "") => {
+        const resolvedHref = resolveGitHubContentUrl(outerHref, fullName, false, ref)
+        return `[${innerImg}](${resolvedHref}${outerTitle})`
+      }
+    )
   result = convertHtmlTables(result)
   // 在替换 #123 与 @user 前保护已有 Markdown 图片/链接与画廊标记，防止 alt 中的 "#1" 等被误拆
   const protectedLinks: string[] = []
@@ -462,12 +498,13 @@ export function canAdminRepo(
   return Boolean(owner && me && owner === me)
 }
 
-/** 判断当前登录用户对目标仓库是否拥有写入权限（可编辑/提交文件、增删分支、合并 PR、触发 Actions） */
+/** 判断当前登录用户对目标仓库是否拥有写入权限（已归档仓库只读，返回 false） */
 export function canWriteRepo(
-  repo: { ownerLogin?: string; permissions?: { admin: boolean; push: boolean; pull: boolean } } | null | undefined,
+  repo: { ownerLogin?: string; archived?: boolean; permissions?: { admin: boolean; push: boolean; pull: boolean } } | null | undefined,
   fullName: string,
   currentLogin: string
 ): boolean {
+  if (repo?.archived) return false
   if (repo?.permissions) return Boolean(repo.permissions.push || repo.permissions.admin)
   return canAdminRepo(repo, fullName, currentLogin)
 }

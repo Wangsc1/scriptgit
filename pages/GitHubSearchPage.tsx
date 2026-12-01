@@ -397,8 +397,11 @@ function SearchAccountsResultPage({
 }
 
 /** 搜索主页面（参考 GitHub 官方 App：输入关键词后呈现 仓库 / 人员 / 组织 三项入口） */
-export function GitHubSearchPage({ onClose }: { onClose?: () => void } = {}) {
-  const [query, setQuery] = useState("")
+export function GitHubSearchPage({
+  initialQuery = "",
+  onClose,
+}: { initialQuery?: string; onClose?: () => void } = {}) {
+  const [query, setQuery] = useState(initialQuery)
   const [history, setHistory] = useState<string[]>(() => readSearchHistory())
 
   const trimmed = query.trim()

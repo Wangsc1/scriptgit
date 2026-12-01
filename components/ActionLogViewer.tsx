@@ -25,6 +25,7 @@ import {
   Spacer,
   Text,
   VStack,
+  useEffect,
   useMemo,
   useState,
   type ShapeStyle,
@@ -143,6 +144,13 @@ export function ActionLogViewer({
     for (const line of allLines) c[line.level]++
     return c
   }, [allLines])
+
+  // 切换步骤后若旧筛选级别在新步骤中已无对应行（菜单项被隐藏），自动重置回 "all" 避免筛选悬空
+  useEffect(() => {
+    if (filter !== "all" && counts[filter] === 0) {
+      setFilter("all")
+    }
+  }, [filter, counts])
 
   const visibleLines = filter === "all" ? allLines : allLines.filter((l) => l.level === filter)
 

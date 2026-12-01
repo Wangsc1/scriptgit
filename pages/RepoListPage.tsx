@@ -14,7 +14,6 @@ import {
   List,
   Menu,
   Navigation,
-  NavigationLink,
   RoundedRectangle,
   Section,
   Spacer,
@@ -612,6 +611,12 @@ export function RepoListPage() {
       deleteRepoSnapshot(repo.fullName)
       const next = myRepos.map((r) => (sameFullName(r.fullName, repo.fullName) ? updated : r))
       setMyRepos(next)
+      setStarredRepos((prev) => {
+        if (!prev.some((r) => sameFullName(r.fullName, repo.fullName))) return prev
+        const nextStarred = prev.map((r) => (sameFullName(r.fullName, repo.fullName) ? updated : r))
+        try { writeCachedStarredRepos(nextStarred) } catch { /* 忽略 */ }
+        return nextStarred
+      })
       writeCachedRepos(next)
       if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
         try { Widget.reloadAll() } catch { /* 忽略 */ }
@@ -645,7 +650,11 @@ export function RepoListPage() {
       deleteRepoSnapshot(target.fullName)
       const next = myRepos.filter((r) => !sameFullName(r.fullName, target.fullName))
       setMyRepos(next)
-      setStarredRepos((prev) => prev.filter((r) => !sameFullName(r.fullName, target.fullName)))
+      setStarredRepos((prev) => {
+        const nextStarred = prev.filter((r) => !sameFullName(r.fullName, target.fullName))
+        try { writeCachedStarredRepos(nextStarred) } catch { /* 忽略 */ }
+        return nextStarred
+      })
       setBookmarked(removeBookmarkedRepo(target.fullName))
       setPinned(removePinnedRepo(target.fullName))
       writeCachedRepos(next)
@@ -761,6 +770,7 @@ export function RepoListPage() {
             navigationTitle="新建 GitHub 仓库"
             confirmTitle={createBusy ? "创建中…" : "创建"}
             confirmDisabled={createBusy || !createName.trim()}
+            interactiveDismissDisabled={createBusy}
             error={createError}
             onCancel={() => { setShowCreate(false); setCreateError(null) }}
             onConfirm={handleCreateRepo}
@@ -944,7 +954,7 @@ export function RepoListPage() {
                               tint="systemOrange"
                               action={() => handleTogglePin(repo)}
                             />,
-                            ...(isOwned
+                            ...(isOwned && !repo.archived
                               ? [
                                   <Button
                                     title={repo.private ? "设为公开" : "设为私有"}

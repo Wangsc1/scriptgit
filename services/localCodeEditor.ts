@@ -117,6 +117,12 @@ export function createLocalCodeEditorController(options: {content: string; ext: 
         if (starting) await starting
         if (!activationVerified) throw new Error("编辑器未确认原文，未写入草稿；请刷新重试")
         const snapshot = await evaluate<Snapshot>(`return window.__localCodeEditor.replace(${encodeLocalEditorValue(value)})`)
+        writeError = undefined
+        if (phase === "error") {
+          phase = "ready"
+          error = ""
+          publish()
+        }
         // Newer setter calls already own draft; do not overwrite them with an earlier response.
         if (writing === 1) accept(snapshot, false)
         else revision = Math.max(revision, snapshot.revision)
@@ -196,7 +202,12 @@ export function createLocalCodeEditorController(options: {content: string; ext: 
           if (!alive()) return
           if (error) throw new Error(error)
           phase = "ready"; error = ""; publish()
-        } catch (cause) { fail(cause) }
+        } catch (cause) {
+          starting = undefined
+          fail(cause)
+        } finally {
+          if (phase !== "ready") starting = undefined
+        }
       })
       return starting
     },

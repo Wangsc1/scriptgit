@@ -76,6 +76,7 @@ export type ActionRunStatus =
 export type ActionRunConclusion =
   | "success"
   | "failure"
+  | "startup_failure"
   | "cancelled"
   | "neutral"
   | "skipped"

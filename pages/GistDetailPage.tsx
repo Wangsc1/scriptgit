@@ -142,6 +142,7 @@ function GistFileEditorView({
   const [diffRevision, setDiffRevision] = useState(0)
   const [diffBusy, setDiffBusy] = useState(false)
   const aliveRef = useRef(true)
+  const closingRef = useRef(false)
   const tabTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const statsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -201,19 +202,24 @@ function GistFileEditorView({
   }, [controller])
 
   async function handleClose() {
-    if (busy) return
-    if (controller) {
-      const live = await controller.getContent()
-      if (live !== baselineRef.current) {
-        const discard = await Dialog.confirm({
-          title: "放弃未保存的修改？",
-          message: "尚未保存到 Gist 的修改将丢失。",
-          confirmLabel: "放弃修改",
-        })
-        if (discard !== true) return
+    if (busy || closingRef.current) return
+    closingRef.current = true
+    try {
+      if (controller) {
+        const live = await controller.getContent()
+        if (live !== baselineRef.current) {
+          const discard = await Dialog.confirm({
+            title: "放弃未保存的修改？",
+            message: "尚未保存到 Gist 的修改将丢失。",
+            confirmLabel: "放弃修改",
+          })
+          if (discard !== true) return
+        }
       }
+      if (aliveRef.current) onClose()
+    } finally {
+      closingRef.current = false
     }
-    if (aliveRef.current) onClose()
   }
 
   async function handleSave() {
@@ -431,6 +437,10 @@ export function GistDetailPage({
   }
 
   async function handleToggleStar() {
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token 后点星标", "warning")
+      return
+    }
     const target = !starred
     setBusyMessage(target ? "正在添加星标…" : "正在取消星标…")
     try {
@@ -563,7 +573,7 @@ export function GistDetailPage({
       if (!aliveRef.current) return
       deleteGistSnapshot(gistId)
       onDeleted?.(gistId)
-      dismiss()
+      ;(onClose ?? dismiss)()
     } catch (e: any) {
       if (aliveRef.current) showToast("删除失败：" + String(e?.message || e), "error")
     } finally {
@@ -626,6 +636,7 @@ export function GistDetailPage({
             navigationTitle="修改 Gist 描述"
             confirmTitle={descSaving ? "保存中…" : "保存"}
             confirmDisabled={descSaving}
+            interactiveDismissDisabled={descSaving}
             error={descError}
             onCancel={() => { setShowEditDesc(false); setDescError(null) }}
             onConfirm={() => void handleSaveDescription()}

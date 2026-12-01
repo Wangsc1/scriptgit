@@ -90,7 +90,7 @@ function IntentTargetView({ target, raw }: { target: GitHubRouteTarget | null; r
   )
 
   if (!target) {
-    return raw ? <GitHubSearchPage onClose={dismiss} /> : <ShareUnsupportedView raw={raw} />
+    return raw ? <GitHubSearchPage initialQuery={raw} onClose={dismiss} /> : <ShareUnsupportedView raw={raw} />
   }
 
   switch (target.kind) {
@@ -99,10 +99,22 @@ function IntentTargetView({ target, raw }: { target: GitHubRouteTarget | null; r
     case "issue_or_pr":
       return <GitHubItemDetailPage fullName={target.fullName} number={target.number} onClose={dismiss} />
     case "issues_new":
+      return (
+        <GitHubWorkPage
+          fullName={target.fullName}
+          initialKind={0}
+          initialCreateIssue={{
+            template: target.template,
+            title: target.title,
+            body: target.body,
+          }}
+          onClose={dismiss}
+        />
+      )
     case "issues_list":
-      return <GitHubWorkPage fullName={target.fullName} initialKind={0} />
+      return <GitHubWorkPage fullName={target.fullName} initialKind={0} onClose={dismiss} />
     case "pulls_list":
-      return <GitHubWorkPage fullName={target.fullName} initialKind={1} />
+      return <GitHubWorkPage fullName={target.fullName} initialKind={1} onClose={dismiss} />
     case "commit":
       return <CommitDetailPage fullName={target.fullName} sha={target.sha} onClose={dismiss} />
     case "releases":

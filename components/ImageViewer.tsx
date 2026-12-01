@@ -233,59 +233,72 @@ export function ImageViewer({
   compactImage?: boolean
   sessionId?: number
 }) {
-  // 控制器随图片地址重建，避免复用已 dispose 的实例
   const controller = useMemo(() => new WebViewController(), [url, compactImage, sessionId])
   const [webViewReady, setWebViewReady] = useState(false)
-  const disposedRef = useRef(false)
-  const loadedControllerRef = useRef<WebViewController | null>(null)
+  const activeCtrlRef = useRef<WebViewController>(controller)
+  activeCtrlRef.current = controller
+  const disposedSetRef = useRef(new WeakSet<object>())
+  const loadingSetRef = useRef(new WeakSet<object>())
+  const loadedSetRef = useRef(new WeakSet<object>())
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
-  async function startLoad() {
-    if (disposedRef.current || loadedControllerRef.current === controller) return
-    loadedControllerRef.current = controller
+  async function startLoad(targetCtrl: WebViewController = controller, allowRevealOnError = false) {
+    const isStale = () =>
+      disposedSetRef.current.has(targetCtrl as unknown as object) ||
+      activeCtrlRef.current !== targetCtrl
+    if (
+      isStale() ||
+      loadedSetRef.current.has(targetCtrl as unknown as object) ||
+      loadingSetRef.current.has(targetCtrl as unknown as object)
+    ) {
+      return
+    }
+    loadingSetRef.current.add(targetCtrl as unknown as object)
     let closing = false
     try {
-      ;(controller as any).shouldAllowRequest = async (req: { url?: string }) => {
+      ;(targetCtrl as any).shouldAllowRequest = async (req: { url?: string }) => {
         const target = String(req?.url || "").trim()
         if (!target) return true
         return /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:|https?:|data:image\/)/i.test(target)
       }
-      await controller.addScriptMessageHandler("closeViewer", () => {
-        if (disposedRef.current || closing) return
+      await targetCtrl.addScriptMessageHandler("closeViewer", () => {
+        if (isStale() || closing) return
         closing = true
-        onClose()
+        onCloseRef.current()
       })
-      if (compactImage && !disposedRef.current) {
-        await controller.addScriptMessageHandler("imageReady", () => {
-          if (!disposedRef.current) setWebViewReady(true)
+      if (compactImage && !isStale()) {
+        await targetCtrl.addScriptMessageHandler("imageReady", () => {
+          if (!isStale()) setWebViewReady(true)
         })
       }
-      if (!disposedRef.current) {
-        await controller.loadHTML(buildHTML(url, compactImage), "about:blank")
+      if (!isStale()) {
+        await targetCtrl.loadHTML(buildHTML(url, compactImage), "about:blank")
+        loadedSetRef.current.add(targetCtrl as unknown as object)
       }
-      if (!disposedRef.current && !compactImage) {
+      if (!isStale() && !compactImage) {
         setWebViewReady(true)
       }
     } catch {
-      if (!disposedRef.current) setWebViewReady(true)
+      if (!isStale() && allowRevealOnError) setWebViewReady(true)
+    } finally {
+      loadingSetRef.current.delete(targetCtrl as unknown as object)
     }
   }
 
   useEffect(() => {
-    disposedRef.current = false
-    loadedControllerRef.current = null
+    const currentCtrl = controller
     setWebViewReady(false)
-    // 主路径由 WebView.onAppear 触发（确保原生 WKWebView 已挂入 fullScreenCover）；
-    // 兜底定时器防止同一 WebView 复用且 url 切换时未再次派发 onAppear。
+    // 主路径由 WebView.onAppear 触发；兜底定时器在仍未成功加载时重试并保证不永久转圈
     const fallbackTimer = setTimeout(() => {
-      void startLoad()
-    }, 120)
+      void startLoad(currentCtrl, true)
+    }, 140)
 
     return () => {
       clearTimeout(fallbackTimer)
-      disposedRef.current = true
-      controller.dispose()
+      disposedSetRef.current.add(currentCtrl as unknown as object)
+      currentCtrl.dispose()
     }
-    // url 变化时必须重新加载，否则多张图片只会显示首次打开的那张
   }, [url, compactImage, sessionId, controller])
 
   return (

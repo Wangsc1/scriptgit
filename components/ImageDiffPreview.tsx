@@ -2,8 +2,7 @@
  * components/ImageDiffPreview.tsx - Diff 页二进制图片预览
  *
  * 修改的图片显示「原版本 / 新版本」两块，新增/删除只显示存在的一侧。
- * 缩略图用 UIImage 解码（失败回退占位）；点击经 onOpen 上抛 data URL，
- * 由页面 fullScreenCover + ImageViewer 全屏查看（缩放交给 WebKit）。
+ * 缩略图用 UIImage 解码（带 try/catch 保护，失败或超限回退占位）；点击经 onOpen 上抛 data URL。
  */
 
 import { Button, HStack, Image, Text, VStack, useMemo } from "scripting"
@@ -33,14 +32,21 @@ function PreviewVersionView({
   version: ImagePreviewVersion
   onOpen: (dataUrl: string) => void
 }) {
-  // base64 解码失败（损坏图片）返回 null，回退占位
-  const image = useMemo(
-    () => UIImage.fromBase64String(version.base64),
-    [version.base64]
-  )
-  const meta = [extLabel(filepath), formatBytes(version.bytes)]
+  // base64 解码失败（损坏或超体积未加载图片）安全返回 null，回退占位
+  const image = useMemo(() => {
+    if (!version.base64) return null
+    try {
+      return UIImage.fromBase64String(version.base64)
+    } catch {
+      return null
+    }
+  }, [version.base64])
+
+  const byteSize = typeof version.size === "number" ? version.size : Number((version as any).bytes || 0)
+  const meta = [extLabel(filepath), byteSize > 0 ? formatBytes(byteSize) : ""]
     .filter(Boolean)
     .join(" · ")
+  const canOpenFull = Boolean(version.base64 && version.mime)
 
   return (
     <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity" }}>
@@ -56,7 +62,12 @@ function PreviewVersionView({
       </HStack>
       <Button
         buttonStyle="plain"
-        action={() => onOpen(buildImageDataUrl(version.mime, version.base64))}
+        disabled={!canOpenFull}
+        action={() => {
+          if (version.mime && version.base64) {
+            onOpen(buildImageDataUrl(version.mime, version.base64))
+          }
+        }}
       >
         {image ? (
           <VStack
@@ -86,7 +97,11 @@ function PreviewVersionView({
               foregroundStyle={COLOR_TERTIARY_LABEL}
             />
             <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL}>
-              无法解码预览，点击尝试全屏查看
+              {version.tooLarge
+                ? "图片体积较大，暂不支持内联预览"
+                : canOpenFull
+                  ? "无法解码预览，点击尝试全屏查看"
+                  : "暂无图片预览数据"}
             </Text>
           </HStack>
         )}
@@ -107,7 +122,6 @@ export function ImageDiffPreview({
   newVersion: ImagePreviewVersion | null
   onOpen: (dataUrl: string) => void
 }) {
-  // 两个版本都在时并排（各占一半），否则单侧铺满
   const sideBySide = oldVersion != null && newVersion != null
   return (
     <VStack alignment="leading" spacing={14} frame={{ maxWidth: "infinity" }}>
