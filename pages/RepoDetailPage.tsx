@@ -1075,12 +1075,19 @@ export function RepoDetailPage({
     <RepoDetailPage key={target.fullName} fullName={target.fullName} initialRepo={target} />
   )
   const readmeBranch = branch || repo?.defaultBranch || "HEAD"
+  const latestRelTag = summary?.latestRelease?.tagName
   const readmeBlocks = useMemo(
     () =>
       readme && readmeRenderReady
-        ? buildGitHubMarkdownListBlocks(readme.content, fullName, readmeBranch)
+        ? buildGitHubMarkdownListBlocks(readme.content, fullName, readmeBranch, {
+            fullName,
+            stars: repo?.stargazersCount,
+            forks: repo?.forksCount,
+            latestRelease: latestRelTag,
+            license: hasLicense ? licenseLabel : undefined,
+          })
         : [],
-    [readme, readmeRenderReady, fullName, readmeBranch]
+    [readme, readmeRenderReady, fullName, readmeBranch, repo?.stargazersCount, repo?.forksCount, latestRelTag, hasLicense, licenseLabel]
   )
 
   return (

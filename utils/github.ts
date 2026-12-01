@@ -366,8 +366,20 @@ export function githubMarkdownForDisplay(
       }
     )
   result = convertHtmlTables(result)
+  // 在替换 #123 与 @user 前保护已有 Markdown 图片/链接与画廊标记，防止 alt 中的 "#1" 等被误拆
+  const protectedLinks: string[] = []
+  const protectLink = (value: string) => {
+    const idx = protectedLinks.push(value) - 1
+    return `\u0000GITHUB_LINK_${idx}\u0000`
+  }
+  result = result
+    .replace(/^:::gh-gallery-row [^\n]*$/gm, protectLink)
+    .replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, protectLink)
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, protectLink)
+    .replace(/\[[^\]]*\]\([^)]*\)/g, protectLink)
     .replace(/(^|[\s(])#(\d+)\b/g, `$1[#$2](https://github.com/${fullName}/issues/$2)`)
     .replace(/(^|[\s(])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![\w/-])/g, "$1[@$2](https://github.com/$2)")
+    .replace(/\u0000GITHUB_LINK_(\d+)\u0000/g, (_m, idx: string) => protectedLinks[Number(idx)] || "")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
 

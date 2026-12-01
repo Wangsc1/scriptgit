@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.38')
+    assert.equal(pkg.version, '2.39')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1395,6 +1395,30 @@ async function main() {
     assert.equal(gRows[0].cells[0].subtitle, '权益与状态')
     assert.equal(gRows[1].cells.length, 1)
     assert.equal(gRows[1].cells[0].colspan, 3)
+
+    // (15) v2.39 StudyOnTV 回归：图片 alt 中的 #1 不被误拆为 Issue 链接、Trendshift 奖牌卡与动态 Stars/Release 徽章还原
+    const studySample = `
+[![Stars](https://img.shields.io/github/stars/chadyi/StudyOnTV?style=for-the-badge&label=Stars)](https://github.com/chadyi/StudyOnTV/stargazers)
+[![Release](https://img.shields.io/github/v/release/chadyi/StudyOnTV?style=for-the-badge&label=Release)](https://github.com/chadyi/StudyOnTV/releases/latest)
+[![Trendshift: #1 Kotlin Repository of the Day](https://trendshift.io/api/badge/trendshift/repositories/338664/daily?language=Kotlin)](https://trendshift.io/repositories/338664)
+`
+    const studyMd = ghUtil.githubMarkdownForDisplay(studySample, 'chadyi/StudyOnTV', 'main')
+    assert.equal(studyMd.includes('/issues/1'), false, '#1 inside image alt is never rewritten into issue link')
+    const studyBlocks = buildGitHubMarkdownListBlocks(studySample, 'chadyi/StudyOnTV', 'main', {
+      fullName: 'chadyi/StudyOnTV',
+      stars: 1920,
+      latestRelease: 'v0.5.19',
+    })
+    const badgeBlock = studyBlocks.find((b) => b.type === 'badges')
+    assert.ok(badgeBlock && badgeBlock.items.length === 3, 'All 3 badges parse cleanly into badge block')
+    assert.equal(badgeBlock.items[0].label, 'Stars')
+    assert.equal(badgeBlock.items[0].message, '1.9k')
+    assert.equal(badgeBlock.items[1].label, 'Release')
+    assert.equal(badgeBlock.items[1].message, 'v0.5.19')
+    assert.equal(badgeBlock.items[2].kind, 'award')
+    assert.equal(badgeBlock.items[2].label, 'TRENDSHIFT · Kotlin')
+    assert.equal(badgeBlock.items[2].message, '#1 Kotlin Repository of the Day')
+    assert.equal(badgeBlock.items[2].linkUrl, 'https://trendshift.io/repositories/338664')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

@@ -8,6 +8,7 @@
  */
 
 import {
+  Button,
   HStack,
   Image,
   Markdown,
@@ -19,8 +20,8 @@ import {
   type VirtualNode,
 } from "scripting"
 import { githubMarkdownForDisplay, type ParsedGalleryCell } from "../utils/github"
-import { CARD_BORDER, SOFT_BG } from "../constants/theme"
-import { COLOR_LABEL, COLOR_SECONDARY_LABEL } from "../constants/colors"
+import { CARD_BORDER, SOFT_BG, formatCompactCount } from "../constants/theme"
+import { COLOR_LABEL, COLOR_ORANGE, COLOR_PURPLE, COLOR_SECONDARY_LABEL } from "../constants/colors"
 
 const IMAGE_TOKEN_RE =
   /\[!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)\]\(([^)\s]+)\)|!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/g
@@ -29,7 +30,7 @@ const STANDALONE_IMAGE_RE =
   /^[ \t]*(?:\[!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)\]\([^)\s]+\)|!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\))[ \t]*$/
 
 const BADGE_URL_RE =
-  /(?:img\.shields\.io|shields\.io\/|badgen\.net|badge\.fury\.io|codecov\.io\/.*badge|coveralls\.io\/repos|actions\/workflows\/[^/]+\/badge\.svg|\/badge(?:\.(?:svg|png))?(?:\?|$))/i
+  /(?:img\.shields\.io|shields\.io\/|badgen\.net|badge\.fury\.io|codecov\.io\/.*badge|coveralls\.io\/repos|trendshift\.io\/api\/badge\/|actions\/workflows\/[^/]+\/badge\.svg|\/badge(?:\.(?:svg|png))?(?:\?|$))/i
 
 const FENCE_RE = /^[ \t]*(```|~~~)/
 
@@ -55,11 +56,21 @@ const NAMED_BADGE_COLORS: Record<string, string> = {
   inactive: "#9f9f9f",
 }
 
+export interface RepoBadgeContext {
+  fullName?: string
+  stars?: number
+  forks?: number
+  latestRelease?: string
+  license?: string
+}
+
 export interface ParsedBadge {
   label: string
   message: string
   color: string
   labelColor: string
+  linkUrl?: string
+  kind?: "pill" | "award"
 }
 
 export type MarkdownBlock =
@@ -97,17 +108,28 @@ function decodeShieldText(raw: string): string {
     .trim()
 }
 
-/** 解析 shields.io 静态徽章 URL 为原生双色胶囊数据 */
-export function parseShieldsBadge(url: string, alt = ""): ParsedBadge | null {
-  const m = url.match(/shields\.io\/badge\/([^?#]+)(?:\?([^#]*))?/i)
-  if (!m) {
-    if (!isBadgeUrl(url)) return null
-    const cleanAlt = alt.trim()
-    if (!cleanAlt) return null
-    return { label: "", message: cleanAlt, color: "#007ec6", labelColor: "#555555" }
+/** 按十六进制背景色亮度自动选择高对比度文字色（避免亮黄绿等浅底配白字发虚） */
+function contrastingBadgeTextColor(hex: string): string {
+  const clean = hex.trim().replace(/^#/, "")
+  let r = 0
+  let g = 0
+  let b = 0
+  if (clean.length === 3) {
+    r = parseInt(clean[0] + clean[0], 16)
+    g = parseInt(clean[1] + clean[1], 16)
+    b = parseInt(clean[2] + clean[2], 16)
+  } else if (clean.length === 6) {
+    r = parseInt(clean.slice(0, 2), 16)
+    g = parseInt(clean.slice(2, 4), 16)
+    b = parseInt(clean.slice(4, 6), 16)
+  } else {
+    return "white"
   }
-  const spec = m[1]
-  const queryStr = m[2] || ""
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+  return luminance > 0.62 ? "#1c1c1e" : "white"
+}
+
+function parseQueryParams(queryStr: string): Record<string, string> {
   const params: Record<string, string> = {}
   for (const part of queryStr.split("&")) {
     const eq = part.indexOf("=")
@@ -121,32 +143,118 @@ export function parseShieldsBadge(url: string, alt = ""): ParsedBadge | null {
       }
     }
   }
+  return params
+}
 
-  // 把转义的 `--` 暂存后再按单 `-` 切分
-  const masked = spec.replace(/--/g, "\u0001")
-  const parts = masked.split("-").map((p) => p.replace(/\u0001/g, "--"))
-
-  let label = ""
-  let message = ""
-  let color = "#007ec6"
-  if (parts.length >= 3) {
-    color = normalizeBadgeColor(parts[parts.length - 1], "#007ec6")
-    label = decodeShieldText(parts[0])
-    message = decodeShieldText(parts.slice(1, -1).join("--"))
-  } else if (parts.length === 2) {
-    color = normalizeBadgeColor(parts[1], "#007ec6")
-    message = decodeShieldText(parts[0])
-  } else if (parts.length === 1) {
-    message = decodeShieldText(parts[0])
+/** 解析 shields.io（含 GitHub 动态星标/版本徽章）与 trendshift.io 奖牌卡为原生组件数据 */
+export function parseShieldsBadge(
+  url: string,
+  alt = "",
+  linkUrl?: string,
+  ctx?: RepoBadgeContext
+): ParsedBadge | null {
+  // 1. Trendshift 榜单奖牌徽章
+  if (/trendshift\.io\/api\/badge\//i.test(url)) {
+    const queryIdx = url.indexOf("?")
+    const params = queryIdx >= 0 ? parseQueryParams(url.slice(queryIdx + 1)) : {}
+    const lang = params.language ? ` · ${params.language}` : ""
+    const cleanAlt = alt.trim().replace(/^Trendshift\s*[:·-]?\s*/i, "")
+    const title = cleanAlt || (/weekly/i.test(url) ? "Trending Repository of the Week" : "Trending Repository of the Day")
+    return {
+      label: `TRENDSHIFT${lang}`,
+      message: title,
+      color: "#6f42c1",
+      labelColor: "#555555",
+      linkUrl,
+      kind: "award",
+    }
   }
 
-  if (params.label) label = params.label
-  if (params.message) message = params.message
-  if (params.color) color = normalizeBadgeColor(params.color, color)
-  const labelColor = normalizeBadgeColor(params.labelcolor, "#555555")
+  // 2. Shields.io 静态徽章
+  const m = url.match(/shields\.io\/badge\/([^?#]+)(?:\?([^#]*))?/i)
+  if (m) {
+    const spec = m[1]
+    const params = parseQueryParams(m[2] || "")
+    const masked = spec.replace(/--/g, "\u0001")
+    const parts = masked.split("-").map((p) => p.replace(/\u0001/g, "--"))
 
-  if (!label && !message) return null
-  return { label, message, color, labelColor }
+    let label = ""
+    let message = ""
+    let color = "#007ec6"
+    if (parts.length >= 3) {
+      color = normalizeBadgeColor(parts[parts.length - 1], "#007ec6")
+      label = decodeShieldText(parts[0])
+      message = decodeShieldText(parts.slice(1, -1).join("--"))
+    } else if (parts.length === 2) {
+      color = normalizeBadgeColor(parts[1], "#007ec6")
+      message = decodeShieldText(parts[0])
+    } else if (parts.length === 1) {
+      message = decodeShieldText(parts[0])
+    }
+
+    if (params.label) label = params.label
+    if (params.message) message = params.message
+    if (params.color) color = normalizeBadgeColor(params.color, color)
+    const labelColor = normalizeBadgeColor(params.labelcolor, "#555555")
+
+    if (!label && !message) return null
+    return { label, message, color, labelColor, linkUrl, kind: "pill" }
+  }
+
+  // 3. Shields.io GitHub 动态徽章（利用当前仓库已加载的星标/版本/Fork/许可数据实时还原双色胶囊）
+  const ghDyn = url.match(/shields\.io\/github\/(stars|forks|v\/release|release|license)\/([^/?#]+\/[^/?#]+)(?:\?([^#]*))?/i)
+  if (ghDyn) {
+    const metric = ghDyn[1].toLowerCase()
+    const targetRepo = ghDyn[2].toLowerCase()
+    const params = parseQueryParams(ghDyn[3] || "")
+    const sameRepo = !ctx?.fullName || ctx.fullName.toLowerCase() === targetRepo
+    const labelColor = normalizeBadgeColor(params.labelcolor, "#555555")
+    if (metric === "stars" && sameRepo && typeof ctx?.stars === "number") {
+      return {
+        label: params.label || "Stars",
+        message: formatCompactCount(ctx.stars),
+        color: normalizeBadgeColor(params.color, "#007ec6"),
+        labelColor,
+        linkUrl,
+        kind: "pill",
+      }
+    }
+    if ((metric === "v/release" || metric === "release") && sameRepo && ctx?.latestRelease) {
+      return {
+        label: params.label || "Release",
+        message: ctx.latestRelease,
+        color: normalizeBadgeColor(params.color, "#fe7d37"),
+        labelColor,
+        linkUrl,
+        kind: "pill",
+      }
+    }
+    if (metric === "forks" && sameRepo && typeof ctx?.forks === "number") {
+      return {
+        label: params.label || "Forks",
+        message: formatCompactCount(ctx.forks),
+        color: normalizeBadgeColor(params.color, "#007ec6"),
+        labelColor,
+        linkUrl,
+        kind: "pill",
+      }
+    }
+    if (metric === "license" && sameRepo && ctx?.license && ctx.license !== "无") {
+      return {
+        label: params.label || "License",
+        message: ctx.license,
+        color: normalizeBadgeColor(params.color, "#fe7d37"),
+        labelColor,
+        linkUrl,
+        kind: "pill",
+      }
+    }
+  }
+
+  if (!isBadgeUrl(url)) return null
+  const cleanAlt = alt.trim()
+  if (!cleanAlt) return null
+  return { label: "", message: cleanAlt, color: "#007ec6", labelColor: "#555555", linkUrl, kind: "pill" }
 }
 
 function parseWidthHint(title?: string): number | undefined {
@@ -165,7 +273,7 @@ function parseDarkUrlHint(title?: string): string | undefined {
 
 const GALLERY_ROW_PREFIX = ":::gh-gallery-row "
 
-function extractBadgesFromLine(line: string): ParsedBadge[] | null {
+function extractBadgesFromLine(line: string, ctx?: RepoBadgeContext): ParsedBadge[] | null {
   const trimmed = line.trim()
   if (!trimmed) return null
   IMAGE_TOKEN_RE.lastIndex = 0
@@ -177,8 +285,9 @@ function extractBadgesFromLine(line: string): ParsedBadge[] | null {
     remainder += trimmed.slice(cursor, match.index)
     const alt = match[1] ?? match[5] ?? ""
     const url = match[2] ?? match[6] ?? ""
+    const linkUrl = match[4]
     if (!isBadgeUrl(url)) return null
-    const parsed = parseShieldsBadge(url, alt)
+    const parsed = parseShieldsBadge(url, alt, linkUrl, ctx)
     if (parsed) items.push(parsed)
     cursor = match.index + match[0].length
   }
@@ -258,7 +367,11 @@ export function splitLongMarkdownText(text: string, targetChars = 1600): string[
 }
 
 /** 按代码块安全的方式，将独立徽章行与非徽章图片行拆分为结构化渲染块，并可选对长文本按章节分块。 */
-export function splitMarkdownBlocks(markdown: string, splitLongText = false): MarkdownBlock[] {
+export function splitMarkdownBlocks(
+  markdown: string,
+  splitLongText = false,
+  badgeContext?: RepoBadgeContext
+): MarkdownBlock[] {
   const lines = markdown.split("\n")
   const blocks: MarkdownBlock[] = []
   let buffer: string[] = []
@@ -313,7 +426,7 @@ export function splitMarkdownBlocks(markdown: string, splitLongText = false): Ma
         }
       }
 
-      const badges = extractBadgesFromLine(line)
+      const badges = extractBadgesFromLine(line, badgeContext)
       if (badges) {
         flushText()
         pendingBadges.push(...badges)
@@ -367,42 +480,90 @@ function packBadgeRows(items: ParsedBadge[]): ParsedBadge[][] {
   return rows
 }
 
+function openBadgeLink(url?: string) {
+  if (!url || !/^https?:\/\//i.test(url)) return
+  if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+    void Safari.openURL(url)
+  }
+}
+
 function BadgePill({ badge }: { badge: ParsedBadge }) {
-  return (
-    <HStack
-      alignment="center"
-      spacing={0}
-      clipShape={{ type: "rect", cornerRadius: 4, style: "continuous" }}
-      fixedSize
-    >
-      {badge.label ? (
+  const inner =
+    badge.kind === "award" ? (
+      <HStack
+        alignment="center"
+        spacing={8}
+        padding={{ horizontal: 12, vertical: 7 }}
+        background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.purple} />}
+        overlay={
+          <RoundedRectangle
+            cornerRadius={10}
+            stroke={{
+              shapeStyle: { light: "rgba(111, 66, 193, 0.45)", dark: "rgba(191, 90, 242, 0.55)" },
+              strokeStyle: { lineWidth: 1 },
+            }}
+          />
+        }
+        fixedSize
+      >
+        <Image systemName="medal.fill" font={16} foregroundStyle={COLOR_ORANGE} />
+        <VStack alignment="leading" spacing={1}>
+          {badge.label ? (
+            <Text font={9} fontWeight="bold" foregroundStyle={COLOR_PURPLE} lineLimit={1}>
+              {badge.label}
+            </Text>
+          ) : null}
+          <Text font={12} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+            {badge.message}
+          </Text>
+        </VStack>
+      </HStack>
+    ) : (
+      <HStack
+        alignment="center"
+        spacing={0}
+        clipShape={{ type: "rect", cornerRadius: 4, style: "continuous" }}
+        fixedSize
+      >
+        {badge.label ? (
+          <Text
+            font={11}
+            fontWeight="medium"
+            foregroundStyle={contrastingBadgeTextColor(badge.labelColor) as any}
+            padding={{ horizontal: 7, vertical: 3.5 }}
+            background={<RoundedRectangle cornerRadius={0} fill={badge.labelColor as any} />}
+            lineLimit={1}
+          >
+            {badge.label}
+          </Text>
+        ) : null}
         <Text
           font={11}
-          fontWeight="medium"
-          foregroundStyle="white"
+          fontWeight="semibold"
+          foregroundStyle={contrastingBadgeTextColor(badge.color) as any}
           padding={{ horizontal: 7, vertical: 3.5 }}
-          background={<RoundedRectangle cornerRadius={0} fill={badge.labelColor as any} />}
+          background={<RoundedRectangle cornerRadius={0} fill={badge.color as any} />}
           lineLimit={1}
         >
-          {badge.label}
+          {badge.message}
         </Text>
-      ) : null}
-      <Text
-        font={11}
-        fontWeight="semibold"
-        foregroundStyle="white"
-        padding={{ horizontal: 7, vertical: 3.5 }}
-        background={<RoundedRectangle cornerRadius={0} fill={badge.color as any} />}
-        lineLimit={1}
-      >
-        {badge.message}
-      </Text>
-    </HStack>
-  )
+      </HStack>
+    )
+
+  if (badge.linkUrl) {
+    return (
+      <Button buttonStyle="plain" action={() => openBadgeLink(badge.linkUrl)}>
+        {inner}
+      </Button>
+    )
+  }
+  return inner
 }
 
 function BadgeGroup({ items }: { items: ParsedBadge[] }) {
-  const rows = packBadgeRows(items)
+  const pills = items.filter((b) => b.kind !== "award")
+  const awards = items.filter((b) => b.kind === "award")
+  const rows = packBadgeRows(pills)
   return (
     <VStack alignment="center" spacing={6} frame={{ maxWidth: "infinity", alignment: "center" }}>
       {rows.map((row, rowIdx) => (
@@ -411,6 +572,9 @@ function BadgeGroup({ items }: { items: ParsedBadge[] }) {
             <BadgePill key={`b-${rowIdx}-${i}`} badge={badge} />
           ))}
         </HStack>
+      ))}
+      {awards.map((badge, i) => (
+        <BadgePill key={`award-${i}`} badge={badge} />
       ))}
     </VStack>
   )
@@ -593,11 +757,12 @@ function renderMarkdownBlock(
 export function buildGitHubMarkdownListBlocks(
   rawContent: string,
   fullName: string,
-  branch?: string
+  branch?: string,
+  badgeContext?: RepoBadgeContext
 ): MarkdownBlock[] {
   const resolvedBranch = branch || "HEAD"
   const markdown = githubMarkdownForDisplay(rawContent, fullName, resolvedBranch)
-  return splitMarkdownBlocks(markdown, true)
+  return splitMarkdownBlocks(markdown, true, badgeContext ? { fullName, ...badgeContext } : { fullName })
 }
 
 export function renderGitHubMarkdownListRows(
