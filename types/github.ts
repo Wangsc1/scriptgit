@@ -42,6 +42,7 @@ export interface GitHubIssueItem {
   merged: boolean
   headRef?: string
   headSha?: string
+  headRepoFullName?: string
   baseRef?: string
   requestedReviewers?: GitHubActor[]
 }
@@ -642,6 +643,8 @@ export interface GitHubDiscussionComment {
   author: GitHubActor
   createdAt: string
   isAnswer: boolean
+  upvoteCount?: number
+  viewerHasUpvoted?: boolean
   replies?: GitHubDiscussionReply[]
 }
 

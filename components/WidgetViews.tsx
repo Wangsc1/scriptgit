@@ -110,16 +110,28 @@ function BrandIcon({ size, tinted = false }: { size: number; tinted?: boolean })
       />
     )
   }
+  if (tinted) {
+    return (
+      <Image
+        filePath={BRAND_ICON_PATH}
+        resizable
+        scaleToFit
+        frame={{ width: size, height: size }}
+        widgetAccentedRenderingMode="accented"
+        renderingMode="template"
+        widgetAccentable
+      />
+    )
+  }
   return (
     <Image
       filePath={BRAND_ICON_PATH}
       resizable
       scaleToFit
       frame={{ width: size, height: size }}
-      widgetAccentedRenderingMode={tinted ? "accented" : "fullColor"}
-      foregroundStyle={tinted ? undefined : COLOR_LABEL}
+      widgetAccentedRenderingMode="fullColor"
+      foregroundStyle={COLOR_LABEL}
       renderingMode="template"
-      widgetAccentable
     />
   )
 }

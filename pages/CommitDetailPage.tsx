@@ -37,6 +37,7 @@ import type {
   GitHubCommitFile,
 } from "../types/github"
 import { hasToken } from "../services/authStore"
+import { getRepoSnapshot } from "../services/detailCache"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
 import { DiffViewer } from "../components/DiffViewer"
 import { AvatarView } from "../components/AvatarView"
@@ -82,27 +83,32 @@ function CommitSnapshotFilePage({
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const aliveRef = useRef(true)
+  const reqSeqRef = useRef(0)
 
   useEffect(() => {
     aliveRef.current = true
+    const seq = ++reqSeqRef.current
     setLoading(true)
     setError(null)
     void loadRepoTextFile(fullName, sha, filePath)
       .then((loaded) => {
-        if (!aliveRef.current) return
-        if (loaded.binary) {
-          setError("该文件为二进制文件，不支持纯文本预览。")
+        if (!aliveRef.current || seq !== reqSeqRef.current) return
+        if (loaded.text === null) {
+          setError(loaded.readOnlyReason || "该文件为二进制或超大文件，不支持纯文本预览。")
         } else {
-          setContent(loaded.text ?? "")
+          setContent(loaded.text)
         }
       })
       .catch((e: any) => {
-        if (aliveRef.current) setError(String(e?.message || e))
+        if (aliveRef.current && seq === reqSeqRef.current) setError(String(e?.message || e))
       })
       .finally(() => {
-        if (aliveRef.current) setLoading(false)
+        if (aliveRef.current && seq === reqSeqRef.current) setLoading(false)
       })
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+      reqSeqRef.current++
+    }
   }, [fullName, sha, filePath])
 
   const filename = filePath.split("/").pop() || filePath
@@ -159,7 +165,7 @@ function CommitSnapshotFilePage({
         ) : error ? (
           <Text foregroundStyle={COLOR_RED}>{error}</Text>
         ) : (
-          <Text font={12} fontDesign="monospaced" foregroundStyle={COLOR_LABEL} textSelection="enabled">
+          <Text font={12} fontDesign="monospaced" foregroundStyle={COLOR_LABEL}>
             {content || "(空文件)"}
           </Text>
         )}
@@ -187,22 +193,27 @@ function CommitSnapshotTreePage({
     | null
   >(null)
   const aliveRef = useRef(true)
+  const reqSeqRef = useRef(0)
 
   useEffect(() => {
     aliveRef.current = true
+    const seq = ++reqSeqRef.current
     setLoading(true)
     setError(null)
     void listRepoContents(fullName, sha, dirPath)
       .then((list) => {
-        if (aliveRef.current) setItems(list)
+        if (aliveRef.current && seq === reqSeqRef.current) setItems(list)
       })
       .catch((e: any) => {
-        if (aliveRef.current) setError(String(e?.message || e))
+        if (aliveRef.current && seq === reqSeqRef.current) setError(String(e?.message || e))
       })
       .finally(() => {
-        if (aliveRef.current) setLoading(false)
+        if (aliveRef.current && seq === reqSeqRef.current) setLoading(false)
       })
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+      reqSeqRef.current++
+    }
   }, [fullName, sha, dirPath])
 
   return (
@@ -214,9 +225,19 @@ function CommitSnapshotTreePage({
         isPresented: navChild !== null,
         onChanged: (presented: boolean) => { if (!presented) setNavChild(null) },
         content: navChild?.kind === "dir" ? (
-          <CommitSnapshotTreePage fullName={fullName} sha={sha} dirPath={navChild.path} />
+          <CommitSnapshotTreePage
+            key={`tree-${sha}-${navChild.path}`}
+            fullName={fullName}
+            sha={sha}
+            dirPath={navChild.path}
+          />
         ) : navChild?.kind === "file" ? (
-          <CommitSnapshotFilePage fullName={fullName} sha={sha} filePath={navChild.path} />
+          <CommitSnapshotFilePage
+            key={`file-${sha}-${navChild.path}`}
+            fullName={fullName}
+            sha={sha}
+            filePath={navChild.path}
+          />
         ) : <Text />,
       }}
       toolbar={{
@@ -331,8 +352,11 @@ export function CommitDetailPage({
     }
   }, [fullName, sha])
 
+  const isArchived = Boolean(getRepoSnapshot(fullName)?.repo?.archived)
+  const canPostCommitComment = hasToken() && !isArchived
+
   async function handleAddComment() {
-    if (!detail || !hasToken()) return
+    if (!detail || !canPostCommitComment) return
     const text = await Dialog.prompt({
       title: `评论提交 ${shortOid(detail.sha)}`,
       message: "输入提交评论（支持 Markdown）",
@@ -383,9 +407,9 @@ export function CommitDetailPage({
         isPresented: snapshotTarget !== null,
         onChanged: (presented: boolean) => { if (!presented) setSnapshotTarget(null) },
         content: snapshotTarget?.kind === "tree" && detail ? (
-          <CommitSnapshotTreePage fullName={fullName} sha={detail.sha} />
+          <CommitSnapshotTreePage key={`root-tree-${detail.sha}`} fullName={fullName} sha={detail.sha} />
         ) : snapshotTarget?.kind === "file" && detail ? (
-          <CommitSnapshotFilePage fullName={fullName} sha={detail.sha} filePath={snapshotTarget.path} />
+          <CommitSnapshotFilePage key={`root-file-${detail.sha}-${snapshotTarget.path}`} fullName={fullName} sha={detail.sha} filePath={snapshotTarget.path} />
         ) : <Text />,
       }}
       toast={
@@ -412,7 +436,7 @@ export function CommitDetailPage({
               systemImage="folder"
               action={() => setSnapshotTarget({ kind: "tree" })}
             />
-            {hasToken() ? (
+            {canPostCommitComment ? (
               <Button
                 title="发表提交评论"
                 systemImage="bubble.left.and.bubble.right"
@@ -603,7 +627,7 @@ export function CommitDetailPage({
                   </VStack>
                 ))
               )}
-              {hasToken() ? (
+              {canPostCommitComment ? (
                 <Button
                   title="发表提交评论"
                   systemImage="plus.bubble"

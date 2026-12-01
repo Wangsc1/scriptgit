@@ -85,6 +85,11 @@ export function RefComparePage({
   }
 
   useEffect(() => {
+    setBaseRef(initialBase || refs[0] || "main")
+    setHeadRef(initialHead || refs[1] || refs[0] || "main")
+  }, [initialBase, initialHead])
+
+  useEffect(() => {
     aliveRef.current = true
     void load(baseRef, headRef)
     return () => {

@@ -89,7 +89,7 @@ export function RemoteCommitsPage({
       aliveRef.current = false
       reqRef.current++
     }
-  }, [fullName])
+  }, [fullName, initialBranch, filePath])
 
   async function initLoad() {
     const seq = ++reqRef.current
@@ -99,6 +99,12 @@ export function RemoteCommitsPage({
       const names = await listRepoBranches(fullName).catch(() => [] as string[])
       if (!aliveRef.current || seq !== reqRef.current) return
       setBranches(names)
+      if (names.length === 0 && !initialBranch) {
+        setCommits([])
+        setHasMore(false)
+        setLoading(false)
+        return
+      }
       const target = initialBranch && (!names.length || names.includes(initialBranch))
         ? initialBranch
         : names[0] || initialBranch
@@ -154,7 +160,15 @@ export function RemoteCommitsPage({
           .catch(() => {})
       }
     } catch (e: any) {
-      if (aliveRef.current && seq === reqRef.current) setError(String(e?.message || e))
+      if (aliveRef.current && seq === reqRef.current) {
+        if (e?.status === 409 || /Git Repository is empty/i.test(String(e?.message || ""))) {
+          setCommits([])
+          setHasMore(false)
+          setError(null)
+        } else {
+          setError(String(e?.message || e))
+        }
+      }
     } finally {
       if (aliveRef.current && seq === reqRef.current) {
         setLoading(false)

@@ -32,6 +32,7 @@ import { BusyOverlay } from "../components/BusyOverlay"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
+import { useObservableField } from "../hooks/useObservableField"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { SOFT_BG } from "../constants/theme"
@@ -43,6 +44,37 @@ import {
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
+
+function CreateMilestoneSheet({
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (title: string, desc: string) => void
+}) {
+  const titleField = useObservableField("")
+  const descField = useObservableField("")
+  return (
+    <FormSheet
+      navigationTitle="新建里程碑"
+      confirmTitle={busy ? "创建中…" : "创建"}
+      confirmDisabled={busy || !titleField.hasValidText}
+      interactiveDismissDisabled={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(titleField.getValue().trim(), descField.getValue().trim())}
+    >
+      <Section header={<Text>里程碑信息</Text>}>
+        <FormRow label="标题" observable={titleField.obs} prompt="如 v3.0 正式版" />
+        <FormRow label="描述" observable={descField.obs} prompt="可选说明" multiline />
+      </Section>
+    </FormSheet>
+  )
+}
 
 export function MilestonesPage({
   fullName,
@@ -59,8 +91,7 @@ export function MilestonesPage({
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
 
   const [showCreate, setShowCreate] = useState(false)
-  const [newTitle, setNewTitle] = useState("")
-  const [newDesc, setNewDesc] = useState("")
+  const [createSessionId, setCreateSessionId] = useState(0)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
@@ -93,19 +124,17 @@ export function MilestonesPage({
     }
   }, [fullName, stateFilter])
 
-  async function handleCreate() {
-    if (creating || !newTitle.trim()) return
+  async function handleCreate(title: string, desc: string) {
+    if (creating || !title) return
     setCreating(true)
     setCreateError(null)
     try {
       const created = await createRepoMilestone(fullName, {
-        title: newTitle.trim(),
-        description: newDesc.trim(),
+        title,
+        description: desc,
       })
       if (!aliveRef.current) return
       setShowCreate(false)
-      setNewTitle("")
-      setNewDesc("")
       if (stateFilter === "open") {
         setItems((prev) => [created, ...prev])
       } else {
@@ -181,23 +210,16 @@ export function MilestonesPage({
           }
         },
         content: (
-          <FormSheet
-            navigationTitle="新建里程碑"
-            confirmTitle={creating ? "创建中…" : "创建"}
-            confirmDisabled={creating || !newTitle.trim()}
-            interactiveDismissDisabled={creating}
+          <CreateMilestoneSheet
+            key={`ms-create-${createSessionId}`}
+            busy={creating}
             error={createError}
             onCancel={() => {
               setShowCreate(false)
               setCreateError(null)
             }}
-            onConfirm={() => void handleCreate()}
-          >
-            <Section header={<Text>里程碑信息</Text>}>
-              <FormRow label="标题" value={newTitle} onChanged={setNewTitle} prompt="如 v3.0 正式版" />
-              <FormRow label="描述" value={newDesc} onChanged={setNewDesc} prompt="可选说明" multiline />
-            </Section>
-          </FormSheet>
+            onConfirm={(title, desc) => void handleCreate(title, desc)}
+          />
         ),
       }}
       toolbar={{
@@ -207,6 +229,7 @@ export function MilestonesPage({
             systemImage="plus"
             action={() => {
               setCreateError(null)
+              setCreateSessionId((s) => s + 1)
               setShowCreate(true)
             }}
           />

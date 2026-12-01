@@ -168,14 +168,13 @@ export function buildWidgetSnapshot(input: {
 function mapRawRepo(raw: any): GitHubRepo | null {
   if (!raw || typeof raw !== "object" || !raw.full_name || raw.disabled) return null
   return {
-    id: Number(raw.id || 0),
     name: String(raw.name || ""),
     fullName: String(raw.full_name),
     ownerLogin: String(raw.owner?.login || ""),
     ownerAvatarUrl: String(raw.owner?.avatar_url || ""),
     description: raw.description ? String(raw.description) : null,
     homepage: raw.homepage ? String(raw.homepage) : null,
-    cloneUrl: String(raw.clone_url || ""),
+    url: String(raw.clone_url || raw.html_url || ""),
     htmlUrl: String(raw.html_url || ""),
     private: Boolean(raw.private),
     fork: Boolean(raw.fork),

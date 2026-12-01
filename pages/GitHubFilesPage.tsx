@@ -48,6 +48,7 @@ import {
 } from "../api/githubApi"
 import type { GitHubBranch, GitHubTag } from "../types/github"
 import type { RemoteTextFile } from "../services/githubFileSession"
+import { getVerifiedUser, hasToken } from "../services/authStore"
 import { getRepoSnapshot } from "../services/detailCache"
 import {
   downloadAndPresentFile,
@@ -67,7 +68,7 @@ import { useToast } from "../hooks/useToast"
 import { GitHubFileEditor } from "./GitHubFileEditor"
 import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { RepoCodeSearchPage } from "./RepoCodeSearchPage"
-import { githubRepoFromRemoteUrl } from "../utils/github"
+import { canWriteRepo, githubRepoFromRemoteUrl } from "../utils/github"
 import { rawFileUrl, repoBlobUrl, repoTreeUrl, resolveSymlinkTarget } from "../utils/rawFileUrl"
 import { formatBytes, formatISODate } from "../utils/format"
 import {
@@ -398,7 +399,7 @@ export function GitHubFilesPage({
   knownBranches,
   knownProtectedBranches,
   isTagRef: initialIsTagRef = false,
-  canWrite = true,
+  canWrite: initialCanWrite,
 }: {
   fullName: string
   initialBranch?: string
@@ -439,8 +440,18 @@ export function GitHubFilesPage({
   const branchRef = useRef(branch)
   branchRef.current = branch
 
-  const effectiveCanWrite = canWrite && !isTagRef
-  const isPrivateRepo = Boolean(getRepoSnapshot(fullName)?.repo?.private)
+  const snapRepo = getRepoSnapshot(fullName)?.repo
+  const resolvedCanWrite = Boolean(
+    hasToken() &&
+      !snapRepo?.archived &&
+      (initialCanWrite !== undefined
+        ? initialCanWrite
+        : snapRepo
+          ? canWriteRepo(snapRepo, fullName, getVerifiedUser()?.login || "")
+          : false)
+  )
+  const effectiveCanWrite = resolvedCanWrite && !isTagRef
+  const isPrivateRepo = Boolean(snapRepo?.private)
   const isProtectedCurrent = !isTagRef && protectedBranches.includes(branch)
   const dirReadmeHeadings = useMemo(
     () => (dirReadme?.html ? extractReadmeHeadings(dirReadme.html) : []),
@@ -500,16 +511,24 @@ export function GitHubFilesPage({
         setBranches(names)
         setProtectedBranches(protectedNames)
         setTags(tagList)
-        if (names.length === 0 && tagList.length === 0) {
+        if (names.length === 0 && tagList.length === 0 && !targetBranch) {
           setBranch("")
           setEntries([])
           setError("仓库暂无分支或尚未初始化文件。")
           return
         }
-        if (initialIsTagRef && targetBranch && tagList.some((t) => t.name === targetBranch)) {
+        if (initialIsTagRef && targetBranch) {
+          if (!tagList.some((t) => t.name === targetBranch)) {
+            setTags([{ name: targetBranch, sha: "" }, ...tagList])
+          }
           setIsTagRef(true)
+        } else if (targetBranch) {
+          if (!names.includes(targetBranch)) {
+            setBranches([targetBranch, ...names])
+          }
+          setIsTagRef(false)
         } else {
-          targetBranch = targetBranch && names.includes(targetBranch) ? targetBranch : names[0] || tagList[0]?.name || ""
+          targetBranch = names[0] || tagList[0]?.name || ""
           const resolvedIsTag = names.length === 0 && tagList.some((t) => t.name === targetBranch)
           setIsTagRef(resolvedIsTag)
         }
@@ -813,6 +832,7 @@ export function GitHubFilesPage({
   }
 
   async function handleRenameEntry(entry: GitHubContentEntry) {
+    if (!effectiveCanWrite) return
     const nextPath = await Dialog.prompt({
       title: "重命名 / 移动远端文件",
       message: "输入完整新路径（基于仓库根目录）",
@@ -822,6 +842,10 @@ export function GitHubFilesPage({
     })
     const clean = (nextPath || "").trim().replace(/^\/+|\/+$/g, "")
     if (!clean || clean === entry.path) return
+    if (entries.some((e) => e.path === clean)) {
+      showToast(`当前目录已存在同名项「${clean.split("/").pop()}」`, "warning")
+      return
+    }
     setBusyMessage(`正在重命名 ${entry.name}…`)
     try {
       await renameRepoFile(fullName, {

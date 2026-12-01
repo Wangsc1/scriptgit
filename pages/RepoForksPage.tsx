@@ -47,14 +47,16 @@ export function RepoForksPage({
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const aliveRef = useRef(true)
+  const reqSeqRef = useRef(0)
 
   async function load(targetPage = 1, append = false) {
+    const seq = ++reqSeqRef.current
     if (append) setLoadingMore(true)
     else setLoading(true)
     setError(null)
     try {
       const res = await listRepoForks(fullName, targetPage, 30)
-      if (!aliveRef.current) return
+      if (!aliveRef.current || seq !== reqSeqRef.current) return
       setForks((prev) =>
         append
           ? prev.concat(res.repos.filter((r) => !prev.some((p) => p.fullName === r.fullName)))
@@ -63,9 +65,9 @@ export function RepoForksPage({
       setPage(targetPage)
       setHasMore(res.hasMore)
     } catch (e: any) {
-      if (aliveRef.current) setError(String(e?.message || e))
+      if (aliveRef.current && seq === reqSeqRef.current) setError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) {
+      if (aliveRef.current && seq === reqSeqRef.current) {
         setLoading(false)
         setLoadingMore(false)
       }
@@ -75,7 +77,10 @@ export function RepoForksPage({
   useEffect(() => {
     aliveRef.current = true
     void load(1, false)
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+      reqSeqRef.current++
+    }
   }, [fullName])
 
   return (

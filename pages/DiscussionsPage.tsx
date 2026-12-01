@@ -1,8 +1,8 @@
 /**
- * pages/DiscussionsPage.tsx - GitHub Discussions 社区讨论完整交互页（v2.61）
+ * pages/DiscussionsPage.tsx - GitHub Discussions 社区讨论完整交互页（v2.63）
  *
- * - 列表页：支持按分类（Category）筛选、发起新讨论（Create Discussion）、分页加载
- * - 详情页：支持给讨论与评论点赞（Upvote）、二级嵌套回复（Threaded Replies）与标记最佳答案（Mark as Answer）
+ * - 列表页：支持按分类筛选、发起新讨论（独立 useObservableField 弹窗）、requestSeq 防竞态、延后导航防 Sheet 动画冲突
+ * - 详情页：支持点赞、二级嵌套回复、标记最佳答案（仅维护者/作者）、归档仓库只读保护
  */
 
 import {
@@ -32,13 +32,16 @@ import type {
 import {
   addDiscussionComment,
   createRepoDiscussion,
+  getRepo,
   getRepoDiscussion,
   listRepoDiscussionCategories,
   listRepoDiscussions,
   markDiscussionCommentAsAnswer,
   toggleDiscussionUpvote,
 } from "../api/githubApi"
-import { hasToken } from "../services/authStore"
+import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getRepoSnapshot } from "../services/detailCache"
+import { canWriteRepo } from "../utils/github"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FormRow } from "../components/FormRow"
@@ -46,6 +49,7 @@ import { FormSheet } from "../components/FormSheet"
 import { GitHubMarkdown } from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
+import { useObservableField } from "../hooks/useObservableField"
 import { useToast } from "../hooks/useToast"
 import { relativeTime } from "../utils/format"
 import { SOFT_BG } from "../constants/theme"
@@ -59,12 +63,75 @@ import {
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
 
+function CreateDiscussionSheet({
+  categories,
+  initialCategoryId,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  categories: GitHubDiscussionCategory[]
+  initialCategoryId: string
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (categoryId: string, title: string, body: string) => void
+}) {
+  const [categoryId, setCategoryId] = useState(initialCategoryId || categories[0]?.id || "")
+  const titleField = useObservableField("")
+  const bodyField = useObservableField("")
+
+  useEffect(() => {
+    if (!categoryId && categories[0]?.id) setCategoryId(categories[0].id)
+  }, [categories])
+
+  return (
+    <FormSheet
+      navigationTitle="发起新讨论"
+      confirmTitle={busy ? "发布中…" : "发布"}
+      confirmDisabled={busy || !categoryId || !titleField.hasValidText || !bodyField.hasValidText}
+      interactiveDismissDisabled={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() =>
+        onConfirm(categoryId, titleField.getValue().trim(), bodyField.getValue().trim())
+      }
+    >
+      <Section header={<Text>分类与标题</Text>}>
+        {categories.length > 0 ? (
+          <Picker title="讨论分类" value={categoryId} onChanged={setCategoryId}>
+            {categories.map((cat) => (
+              <Text key={cat.id} tag={cat.id}>
+                {cat.name}{cat.isAnswerable ? "（问答）" : ""}
+              </Text>
+            ))}
+          </Picker>
+        ) : null}
+        <FormRow label="标题" observable={titleField.obs} prompt="简明描述你的话题" />
+      </Section>
+      <Section header={<Text>正文（支持 Markdown）</Text>}>
+        <FormRow
+          label="内容"
+          observable={bodyField.obs}
+          prompt="详细说明背景、问题或想法…"
+          multiline
+        />
+      </Section>
+    </FormSheet>
+  )
+}
+
 function DiscussionDetailPage({
   fullName,
   number,
+  isArchived,
+  canRepoWrite,
 }: {
   fullName: string
   number: number
+  isArchived: boolean
+  canRepoWrite: boolean
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [detail, setDetail] = useState<GitHubDiscussionDetail | null>(null)
@@ -72,30 +139,45 @@ function DiscussionDetailPage({
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
-  const seqRef = useRef(0)
+  const previewSeqRef = useRef(0)
+  const reqSeqRef = useRef(0)
   const aliveRef = useRef(true)
 
+  const canInteract = hasToken() && !isArchived
+  const currentLogin = (getVerifiedUser()?.login || "").toLowerCase()
+  const canMarkAnswer = Boolean(
+    canInteract &&
+      detail &&
+      !detail.closed &&
+      (canRepoWrite || (currentLogin && detail.author.login.toLowerCase() === currentLogin))
+  )
+
   async function load() {
+    const seq = ++reqSeqRef.current
     setLoading(true)
     setError(null)
     try {
       const res = await getRepoDiscussion(fullName, number)
-      if (aliveRef.current) setDetail(res)
+      if (aliveRef.current && seq === reqSeqRef.current) setDetail(res)
     } catch (e: any) {
-      if (aliveRef.current) setError(String(e?.message || e))
+      if (aliveRef.current && seq === reqSeqRef.current) setError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) setLoading(false)
+      if (aliveRef.current && seq === reqSeqRef.current) setLoading(false)
     }
   }
 
   useEffect(() => {
     aliveRef.current = true
+    setDetail(null)
     void load()
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+      reqSeqRef.current++
+    }
   }, [fullName, number])
 
   async function handleToggleDiscussionUpvote() {
-    if (!detail || !hasToken()) return
+    if (!detail || !canInteract) return
     try {
       const res = await toggleDiscussionUpvote(detail.id, Boolean(detail.viewerHasUpvoted))
       if (!aliveRef.current) return
@@ -110,7 +192,7 @@ function DiscussionDetailPage({
   }
 
   async function handleToggleCommentUpvote(comment: GitHubDiscussionComment) {
-    if (!detail || !hasToken()) return
+    if (!detail || !canInteract) return
     try {
       const res = await toggleDiscussionUpvote(comment.id, Boolean(comment.viewerHasUpvoted))
       if (!aliveRef.current) return
@@ -132,7 +214,7 @@ function DiscussionDetailPage({
   }
 
   async function handleReply(replyToComment?: GitHubDiscussionComment) {
-    if (!detail) return
+    if (!detail || !canInteract) return
     const text = await Dialog.prompt({
       title: replyToComment ? `回复 @${replyToComment.author.login}` : `回复讨论 #${detail.number}`,
       placeholder: "输入 Markdown 回复内容",
@@ -189,7 +271,7 @@ function DiscussionDetailPage({
   }
 
   async function handleMarkAnswer(comment: GitHubDiscussionComment) {
-    if (!detail) return
+    if (!detail || !canMarkAnswer) return
     const ok = await Dialog.confirm({
       title: "标记为最佳回答？",
       message: `将 @${comment.author.login} 的回复标记为本问答的最佳答案。`,
@@ -222,7 +304,7 @@ function DiscussionDetailPage({
       navigationTitle={`讨论 #${number}`}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={load}
+      refreshable={() => load()}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
       toast={
         toastState
@@ -248,7 +330,7 @@ function DiscussionDetailPage({
         ) : <></>,
       }}
       toolbar={{
-        topBarTrailing: detail && hasToken() ? (
+        topBarTrailing: detail && canInteract && !detail.closed ? (
           <Button title="回复" action={() => void handleReply()} />
         ) : undefined,
       }}
@@ -290,7 +372,7 @@ function DiscussionDetailPage({
               <HStack alignment="center" spacing={10}>
                 <Button
                   buttonStyle="plain"
-                  disabled={!hasToken()}
+                  disabled={!canInteract}
                   action={() => void handleToggleDiscussionUpvote()}
                 >
                   <ZStack
@@ -336,7 +418,7 @@ function DiscussionDetailPage({
               <GitHubMarkdown
                 content={detail.body}
                 fullName={fullName}
-                onImageTap={(u) => setPreviewImage({ id: ++seqRef.current, url: u })}
+                onImageTap={(u) => setPreviewImage({ id: ++previewSeqRef.current, url: u })}
               />
             ) : (
               <Text foregroundStyle={COLOR_SECONDARY_LABEL}>无正文说明</Text>
@@ -348,7 +430,9 @@ function DiscussionDetailPage({
               <HStack alignment="center">
                 <Text>回复（{detail.comments.length}）</Text>
                 <Spacer />
-                {hasToken() ? <Button title="回复" action={() => void handleReply()} /> : null}
+                {canInteract && !detail.closed ? (
+                  <Button title="回复" action={() => void handleReply()} />
+                ) : null}
               </HStack>
             }
           >
@@ -371,19 +455,21 @@ function DiscussionDetailPage({
                     <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
                       {relativeTime(c.createdAt)}
                     </Text>
-                    {hasToken() ? (
+                    {canInteract ? (
                       <Menu label={<Image systemName="ellipsis" font={13} foregroundStyle={COLOR_SECONDARY_LABEL} padding={{ horizontal: 4, vertical: 2 }} />}>
                         <Button
                           title={c.viewerHasUpvoted ? "取消点赞" : "点赞回复"}
                           systemImage="arrowtriangle.up"
                           action={() => void handleToggleCommentUpvote(c)}
                         />
-                        <Button
-                          title="二级回复此评论"
-                          systemImage="arrowshape.turn.up.left"
-                          action={() => void handleReply(c)}
-                        />
-                        {detail.isAnswerable && !c.isAnswer ? (
+                        {!detail.closed ? (
+                          <Button
+                            title="二级回复此评论"
+                            systemImage="arrowshape.turn.up.left"
+                            action={() => void handleReply(c)}
+                          />
+                        ) : null}
+                        {detail.isAnswerable && canMarkAnswer && !c.isAnswer ? (
                           <Button
                             title="标记为最佳回答"
                             systemImage="checkmark.seal"
@@ -396,12 +482,12 @@ function DiscussionDetailPage({
                   <GitHubMarkdown
                     content={c.body}
                     fullName={fullName}
-                    onImageTap={(u) => setPreviewImage({ id: ++seqRef.current, url: u })}
+                    onImageTap={(u) => setPreviewImage({ id: ++previewSeqRef.current, url: u })}
                   />
                   <HStack alignment="center" spacing={10}>
                     <Button
                       buttonStyle="plain"
-                      disabled={!hasToken()}
+                      disabled={!canInteract}
                       action={() => void handleToggleCommentUpvote(c)}
                     >
                       <HStack alignment="center" spacing={3}>
@@ -418,7 +504,7 @@ function DiscussionDetailPage({
                         </Text>
                       </HStack>
                     </Button>
-                    {hasToken() ? (
+                    {canInteract && !detail.closed ? (
                       <Button buttonStyle="plain" action={() => void handleReply(c)}>
                         <Text font={11} foregroundStyle={COLOR_ACCENT}>回复</Text>
                       </Button>
@@ -444,7 +530,7 @@ function DiscussionDetailPage({
                           <GitHubMarkdown
                             content={r.body}
                             fullName={fullName}
-                            onImageTap={(u) => setPreviewImage({ id: ++seqRef.current, url: u })}
+                            onImageTap={(u) => setPreviewImage({ id: ++previewSeqRef.current, url: u })}
                           />
                         </VStack>
                       ))}
@@ -481,33 +567,47 @@ export function DiscussionsPage({
   const [error, setError] = useState<string | null>(null)
   const [selectedNumber, setSelectedNumber] = useState<number | null>(initialNumber ?? null)
 
-  // 发起新讨论表单
+  const [isArchived, setIsArchived] = useState<boolean>(
+    () => Boolean(getRepoSnapshot(fullName)?.repo?.archived)
+  )
+  const [canRepoWrite, setCanRepoWrite] = useState<boolean>(() => {
+    const snap = getRepoSnapshot(fullName)
+    if (snap) return canWriteRepo(snap.repo, fullName, getVerifiedUser()?.login || "")
+    const me = (getVerifiedUser()?.login || "").toLowerCase()
+    const owner = (fullName.split("/")[0] || "").toLowerCase()
+    return Boolean(me && me === owner)
+  })
+
   const [showCreateSheet, setShowCreateSheet] = useState(false)
-  const [newCategoryId, setNewCategoryId] = useState("")
-  const [newTitle, setNewTitle] = useState("")
-  const [newBody, setNewBody] = useState("")
+  const [createSessionId, setCreateSessionId] = useState(0)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
   const aliveRef = useRef(true)
+  const listReqRef = useRef(0)
+  const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  async function loadCategories() {
+  async function loadCategoriesAndRepo() {
     if (!hasToken()) return
-    try {
-      const res = await listRepoDiscussionCategories(fullName)
-      if (!aliveRef.current) return
-      setRepositoryId(res.repositoryId)
-      setCategories(res.categories)
-      if (!newCategoryId && res.categories[0]?.id) {
-        setNewCategoryId(res.categories[0].id)
-      }
-    } catch {
-      // 无分类或未启用 Discussions
+    const [catRes, repoRes] = await Promise.allSettled([
+      listRepoDiscussionCategories(fullName),
+      getRepoSnapshot(fullName) ? Promise.resolve(null) : getRepo(fullName),
+    ])
+    if (!aliveRef.current) return
+    if (catRes.status === "fulfilled") {
+      setRepositoryId(catRes.value.repositoryId)
+      setCategories(catRes.value.categories)
+    }
+    if (repoRes.status === "fulfilled" && repoRes.value) {
+      setIsArchived(Boolean(repoRes.value.archived))
+      setCanRepoWrite(canWriteRepo(repoRes.value, fullName, getVerifiedUser()?.login || ""))
     }
   }
 
   async function load(reset = true, categoryOverride?: string) {
+    const seq = ++listReqRef.current
     const activeCat = categoryOverride !== undefined ? categoryOverride : selectedCategoryId
+    const pageCursor = reset ? null : cursor
     if (reset) {
       setLoading(true)
       setError(null)
@@ -517,18 +617,20 @@ export function DiscussionsPage({
     try {
       const res = await listRepoDiscussions(
         fullName,
-        reset ? null : cursor,
+        pageCursor,
         25,
         activeCat || null
       )
-      if (!aliveRef.current) return
-      setItems((prev) => (reset ? res.items : [...prev, ...res.items]))
+      if (!aliveRef.current || seq !== listReqRef.current) return
+      setItems((prev) =>
+        reset ? res.items : prev.concat(res.items.filter((x) => !prev.some((p) => p.id === x.id)))
+      )
       setCursor(res.endCursor)
       setHasMore(res.hasNextPage)
     } catch (e: any) {
-      if (aliveRef.current) setError(String(e?.message || e))
+      if (aliveRef.current && seq === listReqRef.current) setError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) {
+      if (aliveRef.current && seq === listReqRef.current) {
         setLoading(false)
         setLoadingMore(false)
       }
@@ -537,31 +639,31 @@ export function DiscussionsPage({
 
   useEffect(() => {
     aliveRef.current = true
-    void loadCategories()
-    return () => { aliveRef.current = false }
+    void loadCategoriesAndRepo()
+    return () => {
+      aliveRef.current = false
+      listReqRef.current++
+      if (navTimerRef.current !== null) clearTimeout(navTimerRef.current)
+    }
   }, [fullName])
 
   useEffect(() => {
-    aliveRef.current = true
     void load(true, selectedCategoryId)
-    return () => { aliveRef.current = false }
   }, [fullName, selectedCategoryId])
 
   function openCreateSheet() {
-    setNewTitle("")
-    setNewBody("")
     setCreateError(null)
-    if (!newCategoryId && categories[0]?.id) setNewCategoryId(categories[0].id)
+    setCreateSessionId((s) => s + 1)
     setShowCreateSheet(true)
   }
 
-  async function handleCreateDiscussion() {
+  async function handleCreateDiscussion(categoryId: string, title: string, body: string) {
     if (creating) return
-    if (!repositoryId || !newCategoryId) {
+    if (!repositoryId || !categoryId) {
       setCreateError("未获取到仓库或讨论分类信息，请刷新后重试")
       return
     }
-    if (!newTitle.trim() || !newBody.trim()) {
+    if (!title || !body) {
       setCreateError("标题和正文不能为空")
       return
     }
@@ -570,15 +672,21 @@ export function DiscussionsPage({
     try {
       const created = await createRepoDiscussion({
         repositoryId,
-        categoryId: newCategoryId,
-        title: newTitle.trim(),
-        body: newBody.trim(),
+        categoryId,
+        title,
+        body,
       })
       if (!aliveRef.current) return
       setShowCreateSheet(false)
+      if (!selectedCategoryId || selectedCategoryId === categoryId) {
+        setItems((prev) => [created, ...prev.filter((p) => p.id !== created.id)])
+      }
       showToast(`已发起讨论 #${created.number}`, "success")
-      setItems((prev) => [created, ...prev])
-      setSelectedNumber(created.number)
+      if (navTimerRef.current !== null) clearTimeout(navTimerRef.current)
+      navTimerRef.current = setTimeout(() => {
+        navTimerRef.current = null
+        if (aliveRef.current) setSelectedNumber(created.number)
+      }, 320)
     } catch (e: any) {
       if (aliveRef.current) setCreateError("发起失败：" + String(e?.message || e))
     } finally {
@@ -591,7 +699,7 @@ export function DiscussionsPage({
       navigationTitle="Discussions"
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={() => Promise.all([load(true), loadCategories()]).then(() => {})}
+      refreshable={() => Promise.all([load(true), loadCategoriesAndRepo()]).then(() => {})}
       toast={
         toastState
           ? {
@@ -609,7 +717,7 @@ export function DiscussionsPage({
             <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
           </Button>
         ) : undefined,
-        topBarTrailing: hasToken() && categories.length > 0 ? (
+        topBarTrailing: hasToken() && !isArchived && categories.length > 0 ? (
           <Button title="发起讨论" systemImage="plus" action={openCreateSheet} />
         ) : undefined,
       }}
@@ -617,7 +725,13 @@ export function DiscussionsPage({
         isPresented: selectedNumber !== null,
         onChanged: (presented: boolean) => { if (!presented) setSelectedNumber(null) },
         content: selectedNumber !== null ? (
-          <DiscussionDetailPage fullName={fullName} number={selectedNumber} />
+          <DiscussionDetailPage
+            key={`${fullName}-disc-${selectedNumber}`}
+            fullName={fullName}
+            number={selectedNumber}
+            isArchived={isArchived}
+            canRepoWrite={canRepoWrite}
+          />
         ) : <Text />,
       }}
       sheet={{
@@ -629,37 +743,15 @@ export function DiscussionsPage({
           }
         },
         content: (
-          <FormSheet
-            navigationTitle="发起新讨论"
-            confirmTitle={creating ? "发布中…" : "发布"}
-            confirmDisabled={creating || !newTitle.trim() || !newBody.trim() || !newCategoryId}
-            interactiveDismissDisabled={creating}
+          <CreateDiscussionSheet
+            key={`create-disc-${createSessionId}`}
+            categories={categories}
+            initialCategoryId={categories[0]?.id || ""}
+            busy={creating}
             error={createError}
             onCancel={() => { setShowCreateSheet(false); setCreateError(null) }}
-            onConfirm={() => void handleCreateDiscussion()}
-          >
-            <Section header={<Text>分类与标题</Text>}>
-              {categories.length > 0 ? (
-                <Picker title="讨论分类" value={newCategoryId} onChanged={setNewCategoryId}>
-                  {categories.map((cat) => (
-                    <Text key={cat.id} tag={cat.id}>
-                      {cat.name}{cat.isAnswerable ? "（问答）" : ""}
-                    </Text>
-                  ))}
-                </Picker>
-              ) : null}
-              <FormRow label="标题" value={newTitle} onChanged={setNewTitle} prompt="简明描述你的话题" />
-            </Section>
-            <Section header={<Text>正文（支持 Markdown）</Text>}>
-              <FormRow
-                label="内容"
-                value={newBody}
-                onChanged={setNewBody}
-                prompt="详细说明背景、问题或想法…"
-                multiline
-              />
-            </Section>
-          </FormSheet>
+            onConfirm={(catId, title, body) => void handleCreateDiscussion(catId, title, body)}
+          />
         ),
       }}
     >

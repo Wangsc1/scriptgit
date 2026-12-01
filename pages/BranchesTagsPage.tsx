@@ -1,9 +1,10 @@
 /**
- * pages/BranchesTagsPage.tsx - 仓库分支与标签管理页（v2.61）
+ * pages/BranchesTagsPage.tsx - 仓库分支与标签管理页（v2.63）
  *
  * - 分支：查看列表/默认/保护标记、浏览代码与文件、查看保护规则详情、提交历史、新建/删除分支、设为默认分支
  * - 标签：分页查看、新建/删除 Tag、浏览 Tag 只读代码快照、查看对应提交、下载源码 ZIP
- * - 对比：支持任意两个分支/Tag 对比（RefComparePage）
+ * - 对比：支持任意两个分支/Tag 对比（RefComparePage，全子页带唯一 key 防状态复用）
+ * - 完整支持已归档仓库只读保护、requestSeq 防竞态、独立 useObservableField 弹窗
  */
 
 import {
@@ -41,6 +42,7 @@ import {
 } from "../api/githubApi"
 import type { GitHubBranch, GitHubTag } from "../types/github"
 import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getRepoSnapshot } from "../services/detailCache"
 import { downloadAndPresentFile } from "../services/fileDownloader"
 import { canAdminRepo, canWriteRepo } from "../utils/github"
 import { shortOid } from "../utils/format"
@@ -49,6 +51,7 @@ import { BusyOverlay } from "../components/BusyOverlay"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
 import { toastContent } from "../components/Toast"
+import { useObservableField } from "../hooks/useObservableField"
 import { useToast } from "../hooks/useToast"
 import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { CommitDetailPage } from "./CommitDetailPage"
@@ -69,6 +72,68 @@ type NavTarget =
   | { kind: "commit"; sha: string }
   | { kind: "files"; ref: string; isTag?: boolean }
   | { kind: "compare"; base: string; head: string }
+
+function CreateRefSheet({
+  kind,
+  branches,
+  defaultBranch,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  kind: "branch" | "tag"
+  branches: GitHubBranch[]
+  defaultBranch: string
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (name: string, sourceBranch: string) => void
+}) {
+  const nameField = useObservableField("")
+  const [sourceBranch, setSourceBranch] = useState(() =>
+    branches.some((b) => b.name === defaultBranch)
+      ? defaultBranch
+      : branches[0]?.name || defaultBranch
+  )
+
+  return (
+    <FormSheet
+      navigationTitle={kind === "branch" ? "新建分支" : "新建标签（Tag）"}
+      confirmTitle={busy ? "创建中…" : "创建"}
+      confirmDisabled={busy || !nameField.hasValidText || !sourceBranch}
+      interactiveDismissDisabled={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(nameField.getValue().trim(), sourceBranch)}
+    >
+      <Section header={<Text>{kind === "branch" ? "分支设置" : "标签设置"}</Text>}>
+        <FormRow
+          label={kind === "branch" ? "新分支名" : "Tag 名称"}
+          observable={nameField.obs}
+          prompt={kind === "branch" ? "例如 feat/new-feature" : "例如 v2.63"}
+        />
+        {branches.length > 0 ? (
+          <Picker
+            title={kind === "branch" ? "基于分支" : "指向分支最新提交"}
+            value={sourceBranch}
+            onChanged={setSourceBranch}
+          >
+            {branches.map((b) => (
+              <Text key={b.name} tag={b.name}>
+                {b.name === defaultBranch ? `${b.name}（默认）` : b.name}
+              </Text>
+            ))}
+          </Picker>
+        ) : (
+          <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+            当前仓库尚无任何分支，请先在代码与文件页新建首个文件。
+          </Text>
+        )}
+      </Section>
+    </FormSheet>
+  )
+}
 
 export function BranchesTagsPage({
   fullName,
@@ -92,6 +157,9 @@ export function BranchesTagsPage({
   const [defaultBranch, setDefaultBranch] = useState(initialDefaultBranch || "")
   const [canWrite, setCanWrite] = useState(initialCanWrite ?? false)
   const [canAdmin, setCanAdmin] = useState(initialCanAdmin ?? false)
+  const [isArchived, setIsArchived] = useState<boolean>(
+    () => Boolean(getRepoSnapshot(fullName)?.repo?.archived)
+  )
   const [branches, setBranches] = useState<GitHubBranch[]>([])
   const [tags, setTags] = useState<GitHubTag[]>([])
   const [tagsPage, setTagsPage] = useState(1)
@@ -102,14 +170,16 @@ export function BranchesTagsPage({
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [navTarget, setNavTarget] = useState<NavTarget | null>(null)
 
-  const [sheetKind, setSheetKind] = useState<"branch" | "tag" | null>(null)
-  const [newBranchName, setNewBranchName] = useState("")
-  const [newTagName, setNewTagName] = useState("")
-  const [sourceBranch, setSourceBranch] = useState("")
+  const [sheetState, setSheetState] = useState<{ kind: "branch" | "tag"; sessionId: number } | null>(null)
   const [createSaving, setCreateSaving] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const sheetSeqRef = useRef(0)
 
   const aliveRef = useRef(true)
+  const reqSeqRef = useRef(0)
+
+  const effectiveCanWrite = Boolean(canWrite && hasToken() && !isArchived)
+  const effectiveCanAdmin = Boolean(canAdmin && hasToken() && !isArchived)
 
   const allCompareRefs = useMemo(() => {
     const list: string[] = []
@@ -118,25 +188,31 @@ export function BranchesTagsPage({
       if (!seen.has(b.name)) { seen.add(b.name); list.push(b.name) }
     }
     for (const t of tags) {
-      if (!seen.has(t.name)) { seen.add(t.name); list.push(t.name) }
+      const refVal = seen.has(t.name) ? `refs/tags/${t.name}` : t.name
+      if (!seen.has(refVal)) { seen.add(refVal); list.push(refVal) }
     }
     return list
   }, [branches, tags])
 
   async function loadAll() {
+    const seq = ++reqSeqRef.current
     setLoading(true)
     setError(null)
     try {
       const needRepoMeta =
-        !initialDefaultBranch || initialCanWrite === undefined || initialCanAdmin === undefined
+        !initialDefaultBranch ||
+        initialCanWrite === undefined ||
+        initialCanAdmin === undefined ||
+        !getRepoSnapshot(fullName)
       const [branchList, tagPage, repoMeta] = await Promise.all([
         listRepoBranchDetails(fullName),
         listRepoTags(fullName, 1, 50),
         needRepoMeta ? getRepo(fullName).catch(() => null) : Promise.resolve(null),
       ])
-      if (!aliveRef.current) return
+      if (!aliveRef.current || seq !== reqSeqRef.current) return
       let resolvedDef = initialDefaultBranch || defaultBranch
       if (repoMeta) {
+        setIsArchived(Boolean(repoMeta.archived))
         if (!initialDefaultBranch) {
           resolvedDef = repoMeta.defaultBranch || branchList[0]?.name || ""
           setDefaultBranch(resolvedDef)
@@ -153,34 +229,33 @@ export function BranchesTagsPage({
         setDefaultBranch(resolvedDef)
       }
       setBranches(branchList)
-      if (!sourceBranch && branchList[0]?.name) {
-        setSourceBranch(
-          resolvedDef && branchList.some((b) => b.name === resolvedDef) ? resolvedDef : branchList[0].name
-        )
-      }
       setTags(tagPage.tags)
       setTagsPage(1)
       setTagsHasMore(tagPage.hasMore)
     } catch (e: any) {
-      if (aliveRef.current) setError(String(e?.message || e))
+      if (aliveRef.current && seq === reqSeqRef.current) setError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) setLoading(false)
+      if (aliveRef.current && seq === reqSeqRef.current) setLoading(false)
     }
   }
 
   useEffect(() => {
     aliveRef.current = true
     void loadAll()
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+      reqSeqRef.current++
+    }
   }, [fullName])
 
   async function loadMoreTags() {
     if (loadingMoreTags || !tagsHasMore) return
+    const seq = reqSeqRef.current
     setLoadingMoreTags(true)
     try {
       const next = tagsPage + 1
       const res = await listRepoTags(fullName, next, 50)
-      if (!aliveRef.current) return
+      if (!aliveRef.current || seq !== reqSeqRef.current) return
       setTags((prev) => {
         const seen = new Set(prev.map((t) => t.name))
         return prev.concat(res.tags.filter((t) => !seen.has(t.name)))
@@ -190,35 +265,23 @@ export function BranchesTagsPage({
     } catch (e: any) {
       if (aliveRef.current) showToast("加载更多标签失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setLoadingMoreTags(false)
+      if (aliveRef.current && seq === reqSeqRef.current) setLoadingMoreTags(false)
     }
   }
 
-  function openCreateBranchSheet() {
-    setNewBranchName("")
+  function openCreateSheet(kind: "branch" | "tag") {
+    if (branches.length === 0) {
+      showToast("空仓库尚无分支，请先在代码页创建首个文件", "warning")
+      return
+    }
     setCreateError(null)
-    const fallback = branches.some((b) => b.name === defaultBranch)
-      ? defaultBranch
-      : branches[0]?.name || defaultBranch
-    setSourceBranch(fallback)
-    setSheetKind("branch")
+    setSheetState({ kind, sessionId: ++sheetSeqRef.current })
   }
 
-  function openCreateTagSheet() {
-    setNewTagName("")
-    setCreateError(null)
-    const fallback = branches.some((b) => b.name === defaultBranch)
-      ? defaultBranch
-      : branches[0]?.name || defaultBranch
-    setSourceBranch(fallback)
-    setSheetKind("tag")
-  }
-
-  async function handleCreateBranch() {
+  async function handleConfirmCreate(kind: "branch" | "tag", cleanName: string, sourceBranch: string) {
     if (createSaving) return
-    const cleanName = newBranchName.trim()
     if (!cleanName) {
-      setCreateError("请输入新分支名称")
+      setCreateError(kind === "branch" ? "请输入新分支名称" : "请输入 Tag 名称（例如 v1.0.0）")
       return
     }
     const baseObj = branches.find((b) => b.name === sourceBranch)
@@ -229,47 +292,30 @@ export function BranchesTagsPage({
     setCreateSaving(true)
     setCreateError(null)
     try {
-      await createRepoBranch(fullName, cleanName, baseObj.sha)
-      if (!aliveRef.current) return
-      setSheetKind(null)
-      showToast(`已创建分支 ${cleanName}`, "success")
+      if (kind === "branch") {
+        await createRepoBranch(fullName, cleanName, baseObj.sha)
+        if (!aliveRef.current) return
+        setSheetState(null)
+        showToast(`已创建分支 ${cleanName}`, "success")
+      } else {
+        await createRepoTag(fullName, cleanName, baseObj.sha)
+        if (!aliveRef.current) return
+        setSheetState(null)
+        showToast(`已创建标签 ${cleanName}`, "success")
+        setTab("tags")
+      }
       await loadAll()
     } catch (e: any) {
-      if (aliveRef.current) setCreateError("创建分支失败：" + String(e?.message || e))
-    } finally {
-      if (aliveRef.current) setCreateSaving(false)
-    }
-  }
-
-  async function handleCreateTag() {
-    if (createSaving) return
-    const cleanTag = newTagName.trim()
-    if (!cleanTag) {
-      setCreateError("请输入 Tag 名称（例如 v1.0.0）")
-      return
-    }
-    const baseObj = branches.find((b) => b.name === sourceBranch)
-    if (!baseObj?.sha) {
-      setCreateError("未能获取目标分支的最新提交 SHA，请刷新重试")
-      return
-    }
-    setCreateSaving(true)
-    setCreateError(null)
-    try {
-      await createRepoTag(fullName, cleanTag, baseObj.sha)
-      if (!aliveRef.current) return
-      setSheetKind(null)
-      showToast(`已创建标签 ${cleanTag}`, "success")
-      setTab("tags")
-      await loadAll()
-    } catch (e: any) {
-      if (aliveRef.current) setCreateError("创建标签失败：" + String(e?.message || e))
+      if (aliveRef.current) {
+        setCreateError((kind === "branch" ? "创建分支失败：" : "创建标签失败：") + String(e?.message || e))
+      }
     } finally {
       if (aliveRef.current) setCreateSaving(false)
     }
   }
 
   async function handleDeleteBranch(branchName: string) {
+    if (!effectiveCanWrite) return
     const ok = await Dialog.confirm({
       title: `删除远端分支「${branchName}」？`,
       message: "将直接从 GitHub 删除该分支引用，请确认重要提交已合并。",
@@ -290,6 +336,7 @@ export function BranchesTagsPage({
   }
 
   async function handleDeleteTag(tagName: string) {
+    if (!effectiveCanWrite) return
     const ok = await Dialog.confirm({
       title: `删除标签「${tagName}」？`,
       message: "将直接删除 GitHub 上的该 Git Tag 引用（不会删除关联提交）。",
@@ -310,6 +357,7 @@ export function BranchesTagsPage({
   }
 
   async function handleSetDefaultBranch(branchName: string) {
+    if (!effectiveCanAdmin) return
     const ok = await Dialog.confirm({
       title: `将「${branchName}」设为默认分支？`,
       message: "仓库默认展示分支、克隆默认检出与新 PR 默认目标都将切换为此分支。",
@@ -336,7 +384,7 @@ export function BranchesTagsPage({
     try {
       const info = await getBranchProtection(fullName, branchName)
       if (!aliveRef.current) return
-      if (!info) {
+      if (!info || !info.protected) {
         await Dialog.alert({
           title: `分支保护：${branchName}`,
           message: "该分支未启用分支保护规则，或当前 Token 无权查看保护详情。",
@@ -345,8 +393,8 @@ export function BranchesTagsPage({
       }
       const lines = [
         `• 强制管理员遵守：${info.enforceAdmins ? "是" : "否"}`,
-        `• 要求 PR 审查：${info.requirePullRequestReviews ? `是（至少 ${info.requiredApprovingReviewCount} 人批准）` : "否"}`,
-        `• 要求状态检查：${info.requireStatusChecks ? (info.requiredStatusCheckContexts.length > 0 ? info.requiredStatusCheckContexts.join(", ") : "是") : "否"}`,
+        `• 要求 PR 审查：${info.requiredApprovingReviews > 0 ? `是（至少 ${info.requiredApprovingReviews} 人批准${info.dismissStaleReviews ? "，新提交自动作废旧批准" : ""}）` : "否"}`,
+        `• 要求状态检查：${info.requiredStatusChecks.length > 0 ? info.requiredStatusChecks.join(", ") : "否"}`,
         `• 允许强制推送：${info.allowForcePushes ? "允许" : "禁止"}`,
         `• 允许删除分支：${info.allowDeletions ? "允许" : "禁止"}`,
       ]
@@ -392,7 +440,7 @@ export function BranchesTagsPage({
       navigationTitle="分支与标签"
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={loadAll}
+      refreshable={() => loadAll()}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
       toast={
         toastState
@@ -429,11 +477,11 @@ export function BranchesTagsPage({
               />
             </ToolbarItem>
           ) : null}
-          {canWrite && hasToken() ? (
+          {effectiveCanWrite && branches.length > 0 ? (
             <ToolbarItem placement="topBarTrailing">
               <Menu title="新建" systemImage="plus">
-                <Button title="新建分支" systemImage="arrow.triangle.branch" action={openCreateBranchSheet} />
-                <Button title="新建标签（Tag）" systemImage="tag" action={openCreateTagSheet} />
+                <Button title="新建分支" systemImage="arrow.triangle.branch" action={() => openCreateSheet("branch")} />
+                <Button title="新建标签（Tag）" systemImage="tag" action={() => openCreateSheet("tag")} />
               </Menu>
             </ToolbarItem>
           ) : null}
@@ -443,18 +491,28 @@ export function BranchesTagsPage({
         isPresented: navTarget !== null,
         onChanged: (presented: boolean) => { if (!presented) setNavTarget(null) },
         content: navTarget?.kind === "commits" ? (
-          <RemoteCommitsPage fullName={fullName} branch={navTarget.branch} />
+          <RemoteCommitsPage
+            key={`commits-${fullName}-${navTarget.branch}`}
+            fullName={fullName}
+            branch={navTarget.branch}
+          />
         ) : navTarget?.kind === "commit" ? (
-          <CommitDetailPage fullName={fullName} sha={navTarget.sha} />
+          <CommitDetailPage
+            key={`commit-${fullName}-${navTarget.sha}`}
+            fullName={fullName}
+            sha={navTarget.sha}
+          />
         ) : navTarget?.kind === "files" ? (
           <GitHubFilesPage
+            key={`files-${fullName}-${navTarget.isTag ? "tag" : "br"}-${navTarget.ref}`}
             fullName={fullName}
             initialBranch={navTarget.ref}
             isTagRef={Boolean(navTarget.isTag)}
-            canWrite={canWrite && !navTarget.isTag}
+            canWrite={effectiveCanWrite && !navTarget.isTag}
           />
         ) : navTarget?.kind === "compare" ? (
           <RefComparePage
+            key={`compare-${fullName}-${navTarget.base}-${navTarget.head}`}
             fullName={fullName}
             refs={allCompareRefs}
             initialBase={navTarget.base}
@@ -463,67 +521,24 @@ export function BranchesTagsPage({
         ) : <Text />,
       }}
       sheet={{
-        isPresented: sheetKind !== null,
+        isPresented: sheetState !== null,
         onChanged: (presented: boolean) => {
           if (!presented && !createSaving) {
-            setSheetKind(null)
+            setSheetState(null)
             setCreateError(null)
           }
         },
-        content: sheetKind === "branch" ? (
-          <FormSheet
-            navigationTitle="新建分支"
-            confirmTitle={createSaving ? "创建中…" : "创建"}
-            confirmDisabled={createSaving || !newBranchName.trim() || !sourceBranch}
+        content: sheetState ? (
+          <CreateRefSheet
+            key={`ref-sheet-${sheetState.kind}-${sheetState.sessionId}`}
+            kind={sheetState.kind}
+            branches={branches}
+            defaultBranch={defaultBranch}
+            busy={createSaving}
             error={createError}
-            onCancel={() => { setSheetKind(null); setCreateError(null) }}
-            onConfirm={() => void handleCreateBranch()}
-          >
-            <Section header={<Text>分支设置</Text>}>
-              <FormRow
-                label="新分支名"
-                value={newBranchName}
-                onChanged={setNewBranchName}
-                prompt="例如 feat/new-feature"
-              />
-              {branches.length > 0 ? (
-                <Picker title="基于分支" value={sourceBranch} onChanged={setSourceBranch}>
-                  {branches.map((b) => (
-                    <Text key={b.name} tag={b.name}>
-                      {b.name === defaultBranch ? `${b.name}（默认）` : b.name}
-                    </Text>
-                  ))}
-                </Picker>
-              ) : null}
-            </Section>
-          </FormSheet>
-        ) : sheetKind === "tag" ? (
-          <FormSheet
-            navigationTitle="新建标签（Tag）"
-            confirmTitle={createSaving ? "创建中…" : "创建"}
-            confirmDisabled={createSaving || !newTagName.trim() || !sourceBranch}
-            error={createError}
-            onCancel={() => { setSheetKind(null); setCreateError(null) }}
-            onConfirm={() => void handleCreateTag()}
-          >
-            <Section header={<Text>标签设置</Text>}>
-              <FormRow
-                label="Tag 名称"
-                value={newTagName}
-                onChanged={setNewTagName}
-                prompt="例如 v2.61"
-              />
-              {branches.length > 0 ? (
-                <Picker title="指向分支最新提交" value={sourceBranch} onChanged={setSourceBranch}>
-                  {branches.map((b) => (
-                    <Text key={b.name} tag={b.name}>
-                      {b.name === defaultBranch ? `${b.name}（默认）` : b.name}
-                    </Text>
-                  ))}
-                </Picker>
-              ) : null}
-            </Section>
-          </FormSheet>
+            onCancel={() => { setSheetState(null); setCreateError(null) }}
+            onConfirm={(name, src) => void handleConfirmCreate(sheetState.kind, name, src)}
+          />
         ) : <Text />,
       }}
     >
@@ -618,14 +633,14 @@ export function BranchesTagsPage({
                         action={() => void handleInspectProtection(b.name)}
                       />
                     ) : null}
-                    {canAdmin && hasToken() && !isDef ? (
+                    {effectiveCanAdmin && !isDef ? (
                       <Button
                         title="设为默认分支"
                         systemImage="star"
                         action={() => void handleSetDefaultBranch(b.name)}
                       />
                     ) : null}
-                    {canWrite && hasToken() && !isDef && !b.protected ? (
+                    {effectiveCanWrite && !isDef && !b.protected ? (
                       <Button
                         title="删除分支"
                         systemImage="trash"
@@ -706,7 +721,7 @@ export function BranchesTagsPage({
                     systemImage="doc.zipper"
                     action={() => void handleDownloadTagZip(tag.name)}
                   />
-                  {canWrite && hasToken() ? (
+                  {effectiveCanWrite ? (
                     <Button
                       title="删除标签"
                       systemImage="trash"

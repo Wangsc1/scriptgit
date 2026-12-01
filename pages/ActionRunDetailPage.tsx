@@ -34,6 +34,9 @@ import {
 } from "../api/githubApi"
 import { AvatarView } from "../components/AvatarView"
 import { ActionLogViewer } from "../components/ActionLogViewer"
+import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getRepoSnapshot } from "../services/detailCache"
+import { canWriteRepo } from "../utils/github"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { formatByteSize, relativeTime } from "../utils/format"
@@ -94,12 +97,25 @@ function stepIcon(
 export function ActionRunDetailPage({
   fullName,
   runId,
-  canWrite = true,
+  canWrite,
 }: {
   fullName: string
   runId: number
   canWrite?: boolean
 }) {
+  const allowWrite = Boolean(
+    hasToken() &&
+      !getRepoSnapshot(fullName)?.repo?.archived &&
+      (canWrite !== undefined
+        ? canWrite
+        : (() => {
+            const snap = getRepoSnapshot(fullName)
+            const me = getVerifiedUser()?.login || ""
+            if (snap) return canWriteRepo(snap.repo, fullName, me)
+            const owner = (fullName.split("/")[0] || "").toLowerCase()
+            return Boolean(me && me.toLowerCase() === owner)
+          })())
+  )
   const [run, setRun] = useState<ActionRun | null>(null)
   const [jobs, setJobs] = useState<ActionJob[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -406,7 +422,7 @@ export function ActionRunDetailPage({
     const isActive = current.status === "queued" || current.status === "in_progress"
     return (
       <Menu title="更多" systemImage={rerunning ? "hourglass" : "ellipsis.circle"}>
-        {canWrite && isActive ? (
+        {allowWrite && isActive ? (
           <Button
             title="取消运行"
             systemImage="stop.circle"
@@ -415,7 +431,7 @@ export function ActionRunDetailPage({
             disabled={rerunning}
           />
         ) : null}
-        {canWrite && !isActive ? (
+        {allowWrite && !isActive ? (
           rerun.canRerunAll ? (
             <Button
               title={rerunModeLabel("all")}
@@ -432,7 +448,7 @@ export function ActionRunDetailPage({
             />
           )
         ) : null}
-        {canWrite && rerun.canRerunFailed ? (
+        {allowWrite && rerun.canRerunFailed ? (
           <Button
             title={rerunModeLabel("failed")}
             systemImage="arrow.clockwise.circle"
@@ -445,7 +461,13 @@ export function ActionRunDetailPage({
           systemImage="safari"
           disabled={!/^https?:\/\//i.test(current.htmlUrl)}
           action={() => {
-            if (/^https?:\/\//i.test(current.htmlUrl)) Safari.present(current.htmlUrl)
+            if (/^https?:\/\//i.test(current.htmlUrl)) {
+              if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+                void Safari.openURL(current.htmlUrl)
+              } else if (typeof Safari !== "undefined" && typeof Safari.present === "function") {
+                Safari.present(current.htmlUrl)
+              }
+            }
           }}
         />
       </Menu>

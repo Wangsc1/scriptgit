@@ -37,6 +37,7 @@ import { DiffViewer } from "../components/DiffViewer"
 import { FileChangeSwitcher } from "../components/FileChangeSwitcher"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
+import { useObservableField } from "../hooks/useObservableField"
 import { LocalCodeEditor } from "../components/LocalCodeEditor"
 import { createLocalCodeEditorController } from "../services/localCodeEditor"
 import { BusyOverlay } from "../components/BusyOverlay"
@@ -46,7 +47,7 @@ import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { FileBlamePage } from "./FileBlamePage"
 import { countDiffLines, diffTextsToFileDiff, type FileDiff } from "../utils/patchDiff"
 import { rawFileUrl, repoBlobUrl } from "../utils/rawFileUrl"
-import { COLOR_ORANGE, COLOR_SECONDARY_LABEL } from "../constants/colors"
+import { COLOR_ORANGE, COLOR_RED, COLOR_SECONDARY_LABEL } from "../constants/colors"
 
 function buildDefaultPatchBranch(filePath: string): string {
   const stem = (filePath.split("/").pop() || "file")
@@ -56,6 +57,116 @@ function buildDefaultPatchBranch(filePath: string): string {
     .slice(0, 20) || "patch"
   const suffix = String(Date.now()).slice(-4)
   return `patch-${stem}-${suffix}`
+}
+
+function CommitFileSheet({
+  fullName,
+  branch,
+  filePath,
+  isNew,
+  isProtectedBranch,
+  initialMessage,
+  initialCommitToPr,
+  initialNewBranch,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  fullName: string
+  branch: string
+  filePath: string
+  isNew: boolean
+  isProtectedBranch: boolean
+  initialMessage: string
+  initialCommitToPr: boolean
+  initialNewBranch: string
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (payload: {
+    message: string
+    commitToPr: boolean
+    newBranch: string
+    prTitle: string
+  }) => void
+}) {
+  const msgField = useObservableField(initialMessage)
+  const branchField = useObservableField(initialNewBranch)
+  const prTitleField = useObservableField("")
+  const [commitToPr, setCommitToPr] = useState(initialCommitToPr)
+
+  return (
+    <FormSheet
+      navigationTitle={isNew ? "新建并提交" : "提交更改"}
+      confirmTitle={busy ? "提交中…" : commitToPr ? "建分支并提 PR" : "提交"}
+      confirmDisabled={
+        busy ||
+        !msgField.hasValidText ||
+        (commitToPr && !branchField.hasValidText)
+      }
+      interactiveDismissDisabled={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() =>
+        onConfirm({
+          message: msgField.getValue().trim(),
+          commitToPr,
+          newBranch: branchField.getValue().trim(),
+          prTitle: prTitleField.getValue().trim(),
+        })
+      }
+    >
+      <Section
+        header={<Text textCase={null}>{fullName} · {branch}</Text>}
+        footer={<Text>{filePath}</Text>}
+      >
+        <FormRow
+          label="提交消息"
+          observable={msgField.obs}
+          prompt="简要说明改动内容（必填）"
+          multiline
+        />
+      </Section>
+      <Section
+        header={<Text>提交方式</Text>}
+        footer={
+          isProtectedBranch ? (
+            <Text foregroundStyle={COLOR_ORANGE}>
+              分支「{branch}」已开启保护规则，建议提交到新分支并发起 Pull Request。
+            </Text>
+          ) : (
+            <Text>也可切到新分支并发起 Pull Request，便于代码审查与合并。</Text>
+          )
+        }
+      >
+        <Toggle
+          title="提交到新分支并发起 PR"
+          value={commitToPr}
+          onChanged={(v) => {
+            setCommitToPr(v)
+            if (v && !branchField.getValue().trim()) {
+              branchField.setValue(buildDefaultPatchBranch(filePath))
+            }
+          }}
+        />
+        {commitToPr ? (
+          <>
+            <FormRow
+              label="新分支名"
+              observable={branchField.obs}
+              prompt="例如 patch-readme-1234"
+            />
+            <FormRow
+              label="PR 标题"
+              observable={prTitleField.obs}
+              prompt="留空默认使用提交消息"
+            />
+          </>
+        ) : null}
+      </Section>
+    </FormSheet>
+  )
 }
 
 export function GitHubFileEditor({
@@ -109,14 +220,8 @@ export function GitHubFileEditor({
   const [showCommitSheet, setShowCommitSheet] = useState(false)
   const [commitError, setCommitError] = useState<string | null>(null)
   const [subPage, setSubPage] = useState<"history" | "blame" | null>(null)
-  const [commitMessage, setCommitMessage] = useState(
-    isNew
-      ? `feat: add ${file.path.split("/").pop() || file.path}`
-      : `update ${file.path.split("/").pop() || file.path}`
-  )
-  const [commitToPr, setCommitToPr] = useState(Boolean(isProtectedBranch))
-  const [newBranchName, setNewBranchName] = useState(() => buildDefaultPatchBranch(file.path))
-  const [prTitle, setPrTitle] = useState("")
+  const [commitSheetSeq, setCommitSheetSeq] = useState(0)
+  const prCommittedTextRef = useRef<string | null>(null)
 
   // 文件内查找关键词状态
   const [lastFindQuery, setLastFindQuery] = useState("")
@@ -207,7 +312,12 @@ export function GitHubFileEditor({
     try {
       if (controller && !effectiveReadOnly) {
         const live = await controller.getContent()
-        const dirty = isNew && !createdSha ? live.length > 0 : session.isDirty(live)
+        const dirty =
+          prCommittedTextRef.current !== null
+            ? live !== prCommittedTextRef.current
+            : isNew && !createdSha
+              ? live.length > 0
+              : session.isDirty(live)
         if (dirty) {
           const discard = await Dialog.confirm({
             title: "放弃未提交的修改？",
@@ -223,39 +333,45 @@ export function GitHubFileEditor({
     }
   }
 
-  async function handleCommit() {
+  async function handleCommit(payload: {
+    message: string
+    commitToPr: boolean
+    newBranch: string
+    prTitle: string
+  }) {
     if (!controller || busy || effectiveReadOnly) return
-    const msg = commitMessage.trim()
+    const msg = payload.message.trim()
     if (!msg) {
       setCommitError("提交消息不能为空")
       return
     }
-    if (commitToPr) {
-      const targetBranch = newBranchName.trim()
+    if (payload.commitToPr) {
+      const targetBranch = payload.newBranch.trim()
       if (!targetBranch || targetBranch === branch) {
         setCommitError("请输入与当前分支不同的新分支名称")
         return
       }
     }
     setCommitError(null)
-    setBusyLabel(commitToPr ? "正在创建分支并发起 PR…" : "正在提交到 GitHub…")
+    setBusyLabel(payload.commitToPr ? "正在创建分支并发起 PR…" : "正在提交到 GitHub…")
     setBusy(true)
     setStatus("")
     try {
       const text = await controller.getContent()
-      if (commitToPr) {
+      if (payload.commitToPr) {
         const res = await commitRepoFileToNewBranchAndPr(fullName, {
           baseBranch: branch,
-          newBranch: newBranchName.trim(),
+          newBranch: payload.newBranch.trim(),
           path: file.path,
           sha: createdSha || file.sha || undefined,
           isNew: isNew && !createdSha,
           text,
           commitMessage: msg,
-          prTitle: prTitle.trim() || msg,
+          prTitle: payload.prTitle.trim() || msg,
         })
         if (!aliveRef.current) return
         baselineTextRef.current = text
+        prCommittedTextRef.current = text
         setShowCommitSheet(false)
         setStatus(`已提交到分支 ${res.branchName} 并发起 PR #${res.pullRequest.number}`)
         showToast(`已创建 PR #${res.pullRequest.number}`, "success")
@@ -446,74 +562,28 @@ export function GitHubFileEditor({
           }
         },
         content: (
-          <FormSheet
-            navigationTitle={isNew && !createdSha ? "新建并提交" : "提交更改"}
-            confirmTitle={busy ? "提交中…" : commitToPr ? "建分支并提 PR" : "提交"}
-            confirmDisabled={
-              busy ||
-              !commitMessage.trim() ||
-              (commitToPr && (!newBranchName.trim() || newBranchName.trim() === branch))
+          <CommitFileSheet
+            key={`commit-sheet-${commitSheetSeq}`}
+            fullName={fullName}
+            branch={branch}
+            filePath={file.path}
+            isNew={Boolean(isNew && !createdSha)}
+            isProtectedBranch={Boolean(isProtectedBranch)}
+            initialMessage={
+              isNew && !createdSha
+                ? `feat: add ${file.path.split("/").pop() || file.path}`
+                : `update ${file.path.split("/").pop() || file.path}`
             }
-            interactiveDismissDisabled={busy}
+            initialCommitToPr={Boolean(isProtectedBranch)}
+            initialNewBranch={buildDefaultPatchBranch(file.path)}
+            busy={busy}
             error={commitError}
             onCancel={() => {
               setShowCommitSheet(false)
               setCommitError(null)
             }}
-            onConfirm={() => void handleCommit()}
-          >
-            <Section
-              header={<Text textCase={null}>{fullName} · {branch}</Text>}
-              footer={<Text>{file.path}</Text>}
-            >
-              <FormRow
-                label="提交消息"
-                value={commitMessage}
-                onChanged={setCommitMessage}
-                prompt="简要说明改动内容（必填）"
-                multiline
-              />
-            </Section>
-            <Section
-              header={<Text>提交方式</Text>}
-              footer={
-                isProtectedBranch ? (
-                  <Text foregroundStyle={COLOR_ORANGE}>
-                    分支「{branch}」已开启保护规则，建议提交到新分支并发起 Pull Request。
-                  </Text>
-                ) : (
-                  <Text>也可切到新分支并发起 Pull Request，便于代码审查与合并。</Text>
-                )
-              }
-            >
-              <Toggle
-                title="提交到新分支并发起 PR"
-                value={commitToPr}
-                onChanged={(v) => {
-                  setCommitToPr(v)
-                  if (v && !newBranchName.trim()) {
-                    setNewBranchName(buildDefaultPatchBranch(file.path))
-                  }
-                }}
-              />
-              {commitToPr ? (
-                <>
-                  <FormRow
-                    label="新分支名"
-                    value={newBranchName}
-                    onChanged={setNewBranchName}
-                    prompt="例如 patch-readme-1234"
-                  />
-                  <FormRow
-                    label="PR 标题"
-                    value={prTitle}
-                    onChanged={setPrTitle}
-                    prompt="留空默认使用提交消息"
-                  />
-                </>
-              ) : null}
-            </Section>
-          </FormSheet>
+            onConfirm={(payload) => void handleCommit(payload)}
+          />
         ),
       }}
       toolbar={
@@ -631,6 +701,7 @@ export function GitHubFileEditor({
                 action={() => {
                   blurEditor()
                   setCommitError(null)
+                  setCommitSheetSeq((s) => s + 1)
                   setShowCommitSheet(true)
                 }}
                 disabled={busy}
@@ -646,7 +717,7 @@ export function GitHubFileEditor({
         </Text>
       ) : null}
       {editor.error ? (
-        <Text font="caption" foregroundStyle="red" padding={{ horizontal: 12, vertical: 6 }}>
+        <Text font="caption" foregroundStyle={COLOR_RED} padding={{ horizontal: 12, vertical: 6 }}>
           {editor.error}
         </Text>
       ) : null}

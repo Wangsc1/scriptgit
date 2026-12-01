@@ -1591,6 +1591,7 @@ export function RepoDetailPage({
             key={`${navTarget.fullName}-adv-settings`}
             fullName={navTarget.fullName}
             canAdmin={navTarget.canAdmin}
+            isArchived={Boolean(repo?.archived)}
           />
         ) : <Text />,
       }}
@@ -1750,7 +1751,7 @@ export function RepoDetailPage({
                 showToast("已复制链接", "success")
               }}
             />
-            {hasToken() ? (
+            {canAdmin && hasToken() ? (
               <Button
                 title="高级设置与安全中心"
                 systemImage="gearshape.2"
@@ -2267,12 +2268,13 @@ export function RepoDetailPage({
           </NavigationLink>
         ) : null}
 
-        {moreExpanded && hasToken() ? (
+        {moreExpanded && (canAdmin || canWrite) && hasToken() ? (
           <NavigationLink
             destination={
               <RepoAdvancedSettingsPage
                 fullName={fullName}
                 canAdmin={canAdmin}
+                isArchived={Boolean(repo?.archived)}
               />
             }
           >

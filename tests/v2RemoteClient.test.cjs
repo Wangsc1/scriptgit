@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.62')
+    assert.equal(pkg.version, '2.63')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1904,6 +1904,67 @@ async function main() {
         const s = fs.readFileSync(path.join(root, rel), 'utf8')
         assert.ok(s.includes('<ToolbarItem placement="topBarTrailing">'), `${rel} uses separate ToolbarItems`)
         assert.equal(/topBarTrailing\s*:\s*[\s\S]{0,60}<HStack/.test(s), false, `${rel} never wraps topBarTrailing in HStack`)
+      }
+      // (28) v2.63 全仓深度代码审查 12 项修复回归校验
+      // a. workflowDispatch 支持剥离引号外的行内 # 注释
+      const commentedYaml = [
+        'on:',
+        '  workflow_dispatch:',
+        '    inputs:',
+        '      deploy:',
+        '        type: boolean # 是否部署',
+        '        required: true # 必填项',
+        '        default: "true" # 默认开启',
+        '        description: "Deploy #1 target" # 引号内的 # 保留',
+      ].join('\n')
+      const commentedInputs = wfDispatchMod.parseWorkflowDispatchInputs(commentedYaml)
+      assert.equal(commentedInputs.length, 1)
+      assert.equal(commentedInputs[0].type, 'boolean')
+      assert.equal(commentedInputs[0].required, true)
+      assert.equal(commentedInputs[0].defaultValue, 'true')
+      assert.equal(commentedInputs[0].description, 'Deploy #1 target')
+      // b. BranchesTagsPage 分支保护字段对齐 + 子页唯一 key + useObservableField
+      const btSrc63 = fs.readFileSync(path.join(root, 'pages/BranchesTagsPage.tsx'), 'utf8')
+      assert.ok(
+        btSrc63.includes('info.requiredApprovingReviews') &&
+        btSrc63.includes('info.requiredStatusChecks') &&
+        !btSrc63.includes('requirePullRequestReviews'),
+        'BranchesTagsPage aligns with GitHubBranchProtection fields'
+      )
+      assert.ok(
+        btSrc63.includes('key={`files-${fullName}') &&
+        btSrc63.includes('key={`compare-${fullName}') &&
+        btSrc63.includes('useObservableField'),
+        'BranchesTagsPage passes unique keys to child destinations and uses useObservableField'
+      )
+      // c. CommitDetailPage 使用 loaded.text === null 判断二进制/超大文件，且无未验证的 textSelection
+      const cdSrc63 = fs.readFileSync(path.join(root, 'pages/CommitDetailPage.tsx'), 'utf8')
+      assert.ok(cdSrc63.includes('loaded.text === null') && !cdSrc63.includes('loaded.binary'), 'CommitSnapshotFilePage checks loaded.text === null')
+      assert.equal(cdSrc63.includes('textSelection='), false, 'CommitDetailPage removes unverified textSelection prop')
+      // d. GitHubItemDetailPage 校验同仓 headRepoFullName 才允许删合并分支，且全部 FormSheet 带 interactiveDismissDisabled
+      const itemSrc63 = fs.readFileSync(path.join(root, 'pages/GitHubItemDetailPage.tsx'), 'utf8')
+      assert.ok(itemSrc63.includes('item.headRepoFullName') && itemSrc63.includes('isSameRepoHead'), 'PR delete branch checks headRepoFullName')
+      // e. Discussions GraphQL 含评论 upvoteCount / viewerHasUpvoted，且创建后延后 320ms 跳转
+      const apiSrc63 = fs.readFileSync(path.join(root, 'api/githubApi.ts'), 'utf8')
+      assert.ok(apiSrc63.includes('headRepoFullName: data.head?.repo?.full_name'), 'mapIssue maps headRepoFullName')
+      const discSrc63 = fs.readFileSync(path.join(root, 'pages/DiscussionsPage.tsx'), 'utf8')
+      assert.ok(discSrc63.includes('canMarkAnswer') && discSrc63.includes('}, 320)'), 'DiscussionsPage gates markAnswer and delays post-sheet push')
+      // f. 新增半屏弹窗全部采用 useObservableField，ReleasesPage 预检 50MB 附件大小与箭头函数 refreshable
+      const relSrc63 = fs.readFileSync(path.join(root, 'pages/ReleasesPage.tsx'), 'utf8')
+      assert.ok(relSrc63.includes('MAX_RELEASE_ASSET_BYTES') && relSrc63.includes('refreshable={() => load(1, false)}'), 'ReleasesPage checks asset size and wraps refreshable')
+      for (const sheetFile of [
+        'pages/GitHubFileEditor.tsx',
+        'pages/GitHubWorkPage.tsx',
+        'pages/GitHubItemDetailPage.tsx',
+        'pages/ActionsPage.tsx',
+        'pages/ReleasesPage.tsx',
+        'pages/BranchesTagsPage.tsx',
+        'pages/DiscussionsPage.tsx',
+        'pages/RepoAdvancedSettingsPage.tsx',
+        'pages/MilestonesPage.tsx',
+      ]) {
+        const s = fs.readFileSync(path.join(root, sheetFile), 'utf8')
+        assert.ok(s.includes('useObservableField'), `${sheetFile} uses useObservableField for modal sheets`)
       }
     }
   })

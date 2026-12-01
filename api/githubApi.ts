@@ -284,6 +284,7 @@ function mapIssue(data: any): GitHubIssueItem {
     merged: !!data.merged_at,
     headRef: data.head?.ref ? String(data.head.ref) : undefined,
     headSha: data.head?.sha ? String(data.head.sha) : undefined,
+    headRepoFullName: data.head?.repo?.full_name ? String(data.head.repo.full_name) : undefined,
     baseRef: data.base?.ref ? String(data.base.ref) : undefined,
     requestedReviewers: Array.isArray(data.requested_reviewers)
       ? data.requested_reviewers.map((r: any) => mapActor(r)).filter((a: GitHubActor) => a.login)
@@ -1277,11 +1278,12 @@ export async function resolveRepoArchiveDownload(
   }
   const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : ""
   if (finalUrl) {
-    return { url: finalUrl, headers: {}, filename }
+    const isApiOrigin = /^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl)
+    return { url: finalUrl, headers: isApiOrigin ? headers : {}, filename }
   }
   return {
-    url: `https://codeload.github.com/${encodedRepo}/zip/${cleanRef ? encodeGitRefPath(cleanRef) : "HEAD"}`,
-    headers: {},
+    url: apiUrl,
+    headers,
     filename,
   }
 }
@@ -1396,8 +1398,21 @@ export async function commitRepoFileToNewBranchAndPr(
   )
   const baseSha = String(refData?.object?.sha || "")
   if (!baseSha) throw new Error(`无法读取基准分支「${baseBranch}」的最新提交 SHA`)
-  // 2. 创建新分支
-  await createRepoBranch(fullName, newBranch, baseSha)
+  // 2. 创建新分支（若此前中途失败已创建过同 SHA 分支则幂等复用）
+  try {
+    await createRepoBranch(fullName, newBranch, baseSha)
+  } catch (e: any) {
+    if (e?.status === 422 && /already exists/i.test(String(e?.message || ""))) {
+      const existingRef = await ghFetch(
+        `/repos/${encodeRepo(fullName)}/git/ref/heads/${encodeGitRefPath(newBranch)}`
+      ).catch(() => null)
+      if (String(existingRef?.object?.sha || "") !== baseSha) {
+        throw new Error(`远端已存在同名分支「${newBranch}」，请更换新分支名称`)
+      }
+    } else {
+      throw e
+    }
+  }
   // 3. 在新分支上提交文件改动
   if (input.isNew) {
     await createRepoTextFile(fullName, {
@@ -3945,6 +3960,8 @@ export async function getRepoDiscussion(
                 body
                 createdAt
                 isAnswer
+                upvoteCount
+                viewerHasUpvoted
                 author { login avatarUrl }
                 replies(first: 50) {
                   nodes {
@@ -3977,6 +3994,8 @@ export async function getRepoDiscussion(
     },
     createdAt: String(c.createdAt || ""),
     isAnswer: Boolean(c.isAnswer),
+    upvoteCount: Number(c.upvoteCount || 0),
+    viewerHasUpvoted: Boolean(c.viewerHasUpvoted),
     replies: Array.isArray(c.replies?.nodes)
       ? c.replies.nodes.filter(Boolean).map((rep: any): GitHubDiscussionReply => ({
           id: String(rep.id || ""),
@@ -4032,6 +4051,8 @@ export async function addDiscussionComment(
             body
             createdAt
             isAnswer
+            upvoteCount
+            viewerHasUpvoted
             author { login avatarUrl }
           }
         }
@@ -4052,6 +4073,8 @@ export async function addDiscussionComment(
     },
     createdAt: String(c?.createdAt || new Date().toISOString()),
     isAnswer: Boolean(c?.isAnswer),
+    upvoteCount: Number(c?.upvoteCount || 0),
+    viewerHasUpvoted: Boolean(c?.viewerHasUpvoted),
     replies: [],
   }
 }

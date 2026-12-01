@@ -14,8 +14,23 @@ export interface WorkflowDispatchInputSpec {
   options: string[]
 }
 
-function unquote(raw: string): string {
+function stripInlineYamlComment(raw: string): string {
   const s = String(raw || "").trim()
+  let inSingle = false
+  let inDouble = false
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (ch === "'" && !inDouble) inSingle = !inSingle
+    else if (ch === '"' && !inSingle && s[i - 1] !== "\\") inDouble = !inDouble
+    else if (ch === "#" && !inSingle && !inDouble && (i === 0 || /\s/.test(s[i - 1]))) {
+      return s.slice(0, i).trim()
+    }
+  }
+  return s
+}
+
+function unquote(raw: string): string {
+  const s = stripInlineYamlComment(raw)
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     return s.slice(1, -1)
   }
@@ -115,7 +130,7 @@ export function parseWorkflowDispatchInputs(yamlText: string): WorkflowDispatchI
     if (key === "description") {
       current.description = unquote(val)
     } else if (key === "required") {
-      current.required = val.toLowerCase() === "true"
+      current.required = unquote(val).toLowerCase() === "true"
     } else if (key === "default") {
       current.defaultValue = unquote(val)
     } else if (key === "type") {

@@ -41,6 +41,7 @@ import { canWriteRepo } from "../utils/github"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
+import { useObservableField } from "../hooks/useObservableField"
 import { AvatarView } from "../components/AvatarView"
 import { GitHubLabelPills } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
@@ -127,6 +128,152 @@ function GitHubItemRow({
         <Image systemName="chevron.right" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />
       </HStack>
     </Button>
+  )
+}
+
+function CreatePullRequestSheet({
+  fullName,
+  branches,
+  branchesLoading,
+  initialBase,
+  initialHead,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  fullName: string
+  branches: string[]
+  branchesLoading: boolean
+  initialBase: string
+  initialHead: string
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (payload: {
+    base: string
+    head: string
+    title: string
+    body: string
+    draft: boolean
+  }) => void
+}) {
+  const [base, setBase] = useState(initialBase)
+  const [head, setHead] = useState(initialHead)
+  const [draft, setDraft] = useState(false)
+  const [compare, setCompare] = useState<GitHubBranchCompare | null>(null)
+  const [comparing, setComparing] = useState(false)
+  const titleField = useObservableField("")
+  const bodyField = useObservableField("")
+
+  useEffect(() => {
+    setBase(initialBase)
+    setHead(initialHead)
+  }, [initialBase, initialHead])
+
+  useEffect(() => {
+    if (!base || !head || base === head) {
+      setCompare(null)
+      return
+    }
+    let alive = true
+    setComparing(true)
+    void compareRepoBranches(fullName, base, head)
+      .then((cmp) => {
+        if (!alive) return
+        setCompare(cmp)
+        // 仅当标题输入框仍完全为空时自动填入首条提交标题，绝不覆盖用户手动输入
+        if (!titleField.getValue().trim() && cmp.commits.length > 0) {
+          const firstLine = (cmp.commits[cmp.commits.length - 1]?.message || "").split("\n")[0].trim()
+          if (firstLine) titleField.setValue(firstLine)
+        }
+      })
+      .catch(() => {
+        if (alive) setCompare(null)
+      })
+      .finally(() => {
+        if (alive) setComparing(false)
+      })
+    return () => { alive = false }
+  }, [fullName, base, head])
+
+  return (
+    <FormSheet
+      navigationTitle="新建 Pull Request"
+      confirmTitle={busy ? "创建中…" : "创建 PR"}
+      confirmDisabled={
+        busy ||
+        branchesLoading ||
+        !titleField.hasValidText ||
+        !base ||
+        !head ||
+        base === head
+      }
+      interactiveDismissDisabled={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() =>
+        onConfirm({
+          base,
+          head,
+          title: titleField.getValue().trim(),
+          body: bodyField.getValue(),
+          draft,
+        })
+      }
+    >
+      <Section header={<Text>分支对比（目标 ← 源分支）</Text>}>
+        {branchesLoading ? (
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载分支列表…</Text>
+          </HStack>
+        ) : branches.length < 2 ? (
+          <Text font={13} foregroundStyle={COLOR_ORANGE}>
+            仓库当前仅有 {branches.length} 个分支，至少需要 2 个不同分支才能创建同仓 PR。
+          </Text>
+        ) : (
+          <>
+            <Picker title="目标分支（base）" value={base} onChanged={setBase}>
+              {branches.map((b) => (
+                <Text key={`base-${b}`} tag={b}>{b}</Text>
+              ))}
+            </Picker>
+            <Picker title="源分支（compare）" value={head} onChanged={setHead}>
+              {branches.map((b) => (
+                <Text key={`head-${b}`} tag={b}>{b}</Text>
+              ))}
+            </Picker>
+            {base === head ? (
+              <Text font={12} foregroundStyle={COLOR_ORANGE}>源分支与目标分支相同，请选择不同分支</Text>
+            ) : comparing ? (
+              <HStack spacing={6}>
+                <ProgressView />
+                <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>正在对比提交差异…</Text>
+              </HStack>
+            ) : compare ? (
+              <HStack alignment="center" spacing={6}>
+                <Image
+                  systemName={compare.aheadBy > 0 ? "checkmark.circle.fill" : "minus.circle"}
+                  font={13}
+                  foregroundStyle={compare.aheadBy > 0 ? COLOR_GREEN : COLOR_SECONDARY_LABEL}
+                />
+                <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                  {compare.aheadBy > 0
+                    ? `领先 ${compare.aheadBy} 个提交 · 改动 ${compare.filesCount} 个文件`
+                    : "两个分支之间没有可合并的新提交"}
+                </Text>
+              </HStack>
+            ) : null}
+          </>
+        )}
+      </Section>
+      <Section header={<Text>PR 信息</Text>}>
+        <FormRow label="标题" observable={titleField.obs} prompt="输入 Pull Request 标题" />
+        <FormRow label="说明" observable={bodyField.obs} prompt="改动内容与测试说明（支持 Markdown）" multiline />
+        <Toggle title="创建为草稿（Draft PR）" value={draft} onChanged={setDraft} />
+      </Section>
+    </FormSheet>
   )
 }
 
@@ -237,8 +384,21 @@ export function GitHubWorkPage({
     return () => { cancelled = true }
   }, [fullName, initialCreateIssue])
 
-  function mergePending(list: GitHubIssueItem[], targetKind: ItemKind, targetFilter: FilterTab): GitHubIssueItem[] {
-    if (pendingCreatedRef.current.length === 0 || targetFilter === 1 || selectedLabel) {
+  function mergePending(
+    list: GitHubIssueItem[],
+    targetKind: ItemKind,
+    targetFilter: FilterTab,
+    targetLabel: string,
+    targetQuery: string,
+    targetMilestone: string
+  ): GitHubIssueItem[] {
+    if (
+      pendingCreatedRef.current.length === 0 ||
+      targetFilter === 1 ||
+      targetLabel ||
+      targetQuery ||
+      targetMilestone
+    ) {
       return list
     }
     const matchedKind = pendingCreatedRef.current.filter((p) =>
@@ -283,7 +443,7 @@ export function GitHubWorkPage({
       if (request !== requestRef.current) return
       setItems((current) =>
         reset
-          ? mergePending(result.items, targetKind, targetFilter)
+          ? mergePending(result.items, targetKind, targetFilter, targetLabel, targetQuery, targetMilestone)
           : [...current, ...result.items]
       )
       setPage(nextPage)
@@ -321,14 +481,11 @@ export function GitHubWorkPage({
 
   async function openCreatePrSheet() {
     setPrCreateError(null)
-    setPrTitle("")
-    setPrBody("")
-    setPrDraft(false)
-    setPrCompare(null)
     setShowCreatePr(true)
     setPrBranchesLoading(true)
     try {
       const names = await listRepoBranches(fullName)
+      if (!aliveRef.current) return
       setPrBranches(names)
       const snap = getRepoSnapshot(fullName)
       const def = snap?.repo?.defaultBranch && names.includes(snap.repo.defaultBranch)
@@ -338,36 +495,11 @@ export function GitHubWorkPage({
       setPrBase(def)
       setPrHead(other)
     } catch (e: any) {
-      setPrCreateError("读取分支列表失败：" + String(e?.message || e))
+      if (aliveRef.current) setPrCreateError("读取分支列表失败：" + String(e?.message || e))
     } finally {
-      setPrBranchesLoading(false)
+      if (aliveRef.current) setPrBranchesLoading(false)
     }
   }
-
-  useEffect(() => {
-    if (!showCreatePr || !prBase || !prHead || prBase === prHead) {
-      setPrCompare(null)
-      return
-    }
-    let alive = true
-    setPrComparing(true)
-    void compareRepoBranches(fullName, prBase, prHead)
-      .then((cmp) => {
-        if (!alive) return
-        setPrCompare(cmp)
-        if (!prTitle.trim() && cmp.commits.length > 0) {
-          const firstLine = (cmp.commits[cmp.commits.length - 1]?.message || "").split("\n")[0].trim()
-          if (firstLine) setPrTitle(firstLine)
-        }
-      })
-      .catch(() => {
-        if (alive) setPrCompare(null)
-      })
-      .finally(() => {
-        if (alive) setPrComparing(false)
-      })
-    return () => { alive = false }
-  }, [showCreatePr, fullName, prBase, prHead])
 
   async function handleCreate(title: string, body: string) {
     if (creating) return
@@ -394,13 +526,19 @@ export function GitHubWorkPage({
     }
   }
 
-  async function handleCreatePr() {
+  async function handleCreatePr(payload: {
+    base: string
+    head: string
+    title: string
+    body: string
+    draft: boolean
+  }) {
     if (creating) return
-    if (!prTitle.trim()) {
+    if (!payload.title.trim()) {
       setPrCreateError("请输入 Pull Request 标题")
       return
     }
-    if (!prBase || !prHead || prBase === prHead) {
+    if (!payload.base || !payload.head || payload.base === payload.head) {
       setPrCreateError("请选择两个不同的分支进行对比合并")
       return
     }
@@ -408,11 +546,11 @@ export function GitHubWorkPage({
     setPrCreateError(null)
     try {
       const created = await createPullRequest(fullName, {
-        title: prTitle.trim(),
-        body: prBody,
-        base: prBase,
-        head: prHead,
-        draft: prDraft,
+        title: payload.title.trim(),
+        body: payload.body,
+        base: payload.base,
+        head: payload.head,
+        draft: payload.draft,
       })
       pendingCreatedRef.current = [created, ...pendingCreatedRef.current]
       setShowCreatePr(false)
@@ -545,67 +683,18 @@ export function GitHubWorkPage({
             onConfirm={handleCreate}
           />
         ) : activeSheet === "pr" ? (
-          <FormSheet
-            navigationTitle="新建 Pull Request"
-            confirmTitle={creating ? "创建中…" : "创建 PR"}
-            confirmDisabled={creating || prBranchesLoading || !prTitle.trim() || !prBase || !prHead || prBase === prHead}
-            interactiveDismissDisabled={creating}
+          <CreatePullRequestSheet
+            key={`pr-create-${fullName}`}
+            fullName={fullName}
+            branches={prBranches}
+            branchesLoading={prBranchesLoading}
+            initialBase={prBase}
+            initialHead={prHead}
+            busy={creating}
             error={prCreateError}
             onCancel={() => setShowCreatePr(false)}
-            onConfirm={() => void handleCreatePr()}
-          >
-            <Section header={<Text>分支对比（目标 ← 源分支）</Text>}>
-              {prBranchesLoading ? (
-                <HStack spacing={8}>
-                  <ProgressView />
-                  <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载分支列表…</Text>
-                </HStack>
-              ) : prBranches.length < 2 ? (
-                <Text font={13} foregroundStyle={COLOR_ORANGE}>
-                  仓库当前仅有 {prBranches.length} 个分支，至少需要 2 个不同分支才能创建同仓 PR。
-                </Text>
-              ) : (
-                <>
-                  <Picker title="目标分支（base）" value={prBase} onChanged={setPrBase}>
-                    {prBranches.map((b) => (
-                      <Text key={`base-${b}`} tag={b}>{b}</Text>
-                    ))}
-                  </Picker>
-                  <Picker title="源分支（compare）" value={prHead} onChanged={setPrHead}>
-                    {prBranches.map((b) => (
-                      <Text key={`head-${b}`} tag={b}>{b}</Text>
-                    ))}
-                  </Picker>
-                  {prBase === prHead ? (
-                    <Text font={12} foregroundStyle={COLOR_ORANGE}>源分支与目标分支相同，请选择不同分支</Text>
-                  ) : prComparing ? (
-                    <HStack spacing={6}>
-                      <ProgressView />
-                      <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>正在对比提交差异…</Text>
-                    </HStack>
-                  ) : prCompare ? (
-                    <HStack alignment="center" spacing={6}>
-                      <Image
-                        systemName={prCompare.aheadBy > 0 ? "checkmark.circle.fill" : "minus.circle"}
-                        font={13}
-                        foregroundStyle={prCompare.aheadBy > 0 ? COLOR_GREEN : COLOR_SECONDARY_LABEL}
-                      />
-                      <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                        {prCompare.aheadBy > 0
-                          ? `领先 ${prCompare.aheadBy} 个提交 · 改动 ${prCompare.filesCount} 个文件`
-                          : "两个分支之间没有可合并的新提交"}
-                      </Text>
-                    </HStack>
-                  ) : null}
-                </>
-              )}
-            </Section>
-            <Section header={<Text>PR 信息</Text>}>
-              <FormRow label="标题" value={prTitle} onChanged={setPrTitle} prompt="输入 Pull Request 标题" />
-              <FormRow label="说明" value={prBody} onChanged={setPrBody} prompt="改动内容与测试说明（支持 Markdown）" multiline />
-              <Toggle title="创建为草稿（Draft PR）" value={prDraft} onChanged={setPrDraft} />
-            </Section>
-          </FormSheet>
+            onConfirm={(payload) => void handleCreatePr(payload)}
+          />
         ) : <Text />,
       }}
       toast={

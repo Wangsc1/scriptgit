@@ -51,6 +51,7 @@ import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
+import { useObservableField } from "../hooks/useObservableField"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { useRunArtifactCounts } from "../hooks/useRunArtifactCounts"
@@ -218,6 +219,159 @@ function ActionRunRow({
   )
 }
 
+function DispatchTextInputRow({
+  spec,
+  initialValue,
+  valueStoreRef,
+}: {
+  spec: WorkflowDispatchInputSpec
+  initialValue: string
+  valueStoreRef: { current: Record<string, string> }
+}) {
+  const field = useObservableField(initialValue)
+  useEffect(() => {
+    valueStoreRef.current[spec.name] = initialValue
+    if (typeof field.obs.subscribe !== "function") return
+    const listener = (val: string) => {
+      valueStoreRef.current[spec.name] = String(val ?? "")
+    }
+    field.obs.subscribe(listener)
+    return () => {
+      if (typeof field.obs.unsubscribe === "function") field.obs.unsubscribe(listener)
+    }
+  }, [spec.name, initialValue])
+  return (
+    <FormRow
+      label={spec.required ? `${spec.name}*` : spec.name}
+      labelWidth={96}
+      observable={field.obs}
+      prompt={spec.description || (spec.required ? "必填" : "可选")}
+    />
+  )
+}
+
+function DispatchWorkflowSheet({
+  workflow,
+  branches,
+  initialRef,
+  loadingSpecs,
+  specs,
+  initialValues,
+  submitting,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  workflow: ActionWorkflow
+  branches: string[]
+  initialRef: string
+  loadingSpecs: boolean
+  specs: WorkflowDispatchInputSpec[]
+  initialValues: Record<string, string>
+  submitting: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (ref: string, values: Record<string, string>) => void
+}) {
+  const [selectedRef, setSelectedRef] = useState(initialRef)
+  const refField = useObservableField(initialRef)
+  const [choiceBoolValues, setChoiceBoolValues] = useState<Record<string, string>>(initialValues)
+  const textValueStoreRef = useRef<Record<string, string>>({ ...initialValues })
+
+  useEffect(() => {
+    setChoiceBoolValues(initialValues)
+    textValueStoreRef.current = { ...initialValues }
+  }, [initialValues])
+
+  const effectiveRef = branches.length > 0 ? selectedRef : refField.getValue().trim()
+
+  return (
+    <FormSheet
+      navigationTitle={`触发 ${workflow.displayName}`}
+      confirmTitle={submitting ? "触发中…" : "运行工作流"}
+      confirmDisabled={submitting || loadingSpecs || !effectiveRef}
+      interactiveDismissDisabled={submitting}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() => {
+        const merged: Record<string, string> = { ...textValueStoreRef.current, ...choiceBoolValues }
+        for (const s of specs) {
+          if (s.type !== "boolean" && s.type !== "choice") {
+            merged[s.name] = textValueStoreRef.current[s.name] ?? ""
+          }
+        }
+        onConfirm(effectiveRef, merged)
+      }}
+    >
+      <Section header={<Text>目标分支</Text>}>
+        {branches.length > 0 ? (
+          <Picker title="运行分支" value={selectedRef} onChanged={setSelectedRef}>
+            {branches.map((b) => (
+              <Text key={b} tag={b}>{b}</Text>
+            ))}
+          </Picker>
+        ) : (
+          <FormRow label="分支" observable={refField.obs} prompt="例如 main" />
+        )}
+      </Section>
+      {loadingSpecs ? (
+        <Section>
+          <HStack spacing={8}>
+            <ProgressView />
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在解析工作流参数…</Text>
+          </HStack>
+        </Section>
+      ) : specs.length > 0 ? (
+        <Section header={<Text>工作流参数（workflow_dispatch inputs）</Text>}>
+          {specs.map((spec) => {
+            const val = choiceBoolValues[spec.name] ?? ""
+            const setVal = (next: string) =>
+              setChoiceBoolValues((prev) => ({ ...prev, [spec.name]: next }))
+            if (spec.type === "boolean") {
+              return (
+                <Toggle
+                  key={spec.name}
+                  title={spec.description ? `${spec.name}（${spec.description}）` : spec.name}
+                  value={val === "true"}
+                  onChanged={(checked) => setVal(checked ? "true" : "false")}
+                />
+              )
+            }
+            if (spec.type === "choice" && spec.options.length > 0) {
+              return (
+                <Picker
+                  key={spec.name}
+                  title={spec.name}
+                  value={val || spec.options[0]}
+                  onChanged={setVal}
+                >
+                  {spec.options.map((opt) => (
+                    <Text key={opt} tag={opt}>{opt}</Text>
+                  ))}
+                </Picker>
+              )
+            }
+            return (
+              <DispatchTextInputRow
+                key={spec.name}
+                spec={spec}
+                initialValue={initialValues[spec.name] ?? ""}
+                valueStoreRef={textValueStoreRef}
+              />
+            )
+          })}
+        </Section>
+      ) : (
+        <Section>
+          <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+            该工作流无需额外参数，可直接触发运行。
+          </Text>
+        </Section>
+      )}
+    </FormSheet>
+  )
+}
+
 export function ActionsPage({
   fullName,
   canWrite,
@@ -270,6 +424,8 @@ export function ActionsPage({
   const [dispatchError, setDispatchError] = useState<string | null>(null)
 
   const requestRef = useRef(0)
+  const dispatchReqRef = useRef(0)
+  const loadRef = useRef<(reset?: boolean) => Promise<void>>(async () => {})
   const visibleRef = useRef(true)
   const aliveRef = useRef(true)
   const delayedTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
@@ -277,6 +433,7 @@ export function ActionsPage({
 
   useEffect(() => () => {
     aliveRef.current = false
+    dispatchReqRef.current++
     for (const timer of delayedTimersRef.current) clearTimeout(timer)
     delayedTimersRef.current.clear()
   }, [])
@@ -324,6 +481,7 @@ export function ActionsPage({
       }
     }
   }
+  loadRef.current = load
 
   async function loadMeta() {
     const [wfRes, brRes] = await Promise.allSettled([
@@ -349,6 +507,7 @@ export function ActionsPage({
   }
 
   async function openDispatchSheet(wf: ActionWorkflow) {
+    const dSeq = ++dispatchReqRef.current
     const initialBranch =
       branches.includes(defaultBranch) ? defaultBranch : branches[0] || defaultBranch
     setDispatchWorkflowObj(wf)
@@ -360,7 +519,7 @@ export function ActionsPage({
     try {
       if (wf.path) {
         const file = await loadRepoTextFile(fullName, initialBranch, wf.path)
-        if (!aliveRef.current) return
+        if (!aliveRef.current || dSeq !== dispatchReqRef.current) return
         if (file.text) {
           const specs = parseWorkflowDispatchInputs(file.text)
           const defaults: Record<string, string> = {}
@@ -380,15 +539,15 @@ export function ActionsPage({
     } catch {
       // YAML 解析失败时仍可正常触发无参工作流
     } finally {
-      if (aliveRef.current) setDispatchLoadingSpecs(false)
+      if (aliveRef.current && dSeq === dispatchReqRef.current) setDispatchLoadingSpecs(false)
     }
   }
 
-  async function handleConfirmDispatch() {
+  async function handleConfirmDispatch(submittedRef: string, submittedValues: Record<string, string>) {
     if (!dispatchWorkflowObj || dispatchSubmitting) return
-    const ref = dispatchRef.trim() || defaultBranch
+    const ref = submittedRef.trim() || defaultBranch
     for (const spec of dispatchSpecs) {
-      if (spec.required && !(dispatchValues[spec.name] || "").trim()) {
+      if (spec.required && !(submittedValues[spec.name] || "").trim()) {
         setDispatchError(`必填参数「${spec.name}」不能为空`)
         return
       }
@@ -398,7 +557,7 @@ export function ActionsPage({
     try {
       const inputs: Record<string, string> = {}
       for (const spec of dispatchSpecs) {
-        const v = dispatchValues[spec.name]
+        const v = submittedValues[spec.name]
         if (v !== undefined && v !== "") inputs[spec.name] = v
       }
       await dispatchWorkflow(fullName, dispatchWorkflowObj.id, {
@@ -411,7 +570,7 @@ export function ActionsPage({
       showToast(`已触发 ${name}（${ref}）`, "success")
       const timer = setTimeout(() => {
         delayedTimersRef.current.delete(timer)
-        if (aliveRef.current) void load(true)
+        if (aliveRef.current) void loadRef.current(true)
       }, 2000)
       delayedTimersRef.current.add(timer)
     } catch (e: any) {
@@ -473,7 +632,7 @@ export function ActionsPage({
       showToast(`已请求取消运行 #${run.id}`, "success")
       const timer = setTimeout(() => {
         delayedTimersRef.current.delete(timer)
-        if (aliveRef.current) void load(true)
+        if (aliveRef.current) void loadRef.current(true)
       }, 2000)
       delayedTimersRef.current.add(timer)
     } catch (e: any) {
@@ -545,13 +704,13 @@ export function ActionsPage({
       showToast("已发起" + rerunModeLabel(mode), "success")
       const timer = setTimeout(() => {
         delayedTimersRef.current.delete(timer)
-        if (aliveRef.current) void load(true)
+        if (aliveRef.current) void loadRef.current(true)
       }, 2000)
       delayedTimersRef.current.add(timer)
     } catch (e: any) {
       if (aliveRef.current) {
         showToast("重新运行失败：" + String(e?.message || e), "error")
-        void load(true)
+        void loadRef.current(true)
       }
     } finally {
       if (aliveRef.current) setRerunning(false)
@@ -599,91 +758,29 @@ export function ActionsPage({
         isPresented: dispatchWorkflowObj !== null,
         onChanged: (presented: boolean) => {
           if (!presented && !dispatchSubmitting) {
+            dispatchReqRef.current++
             setDispatchWorkflowObj(null)
             setDispatchError(null)
           }
         },
         content: dispatchWorkflowObj ? (
-          <FormSheet
-            navigationTitle={`触发 ${dispatchWorkflowObj.displayName}`}
-            confirmTitle={dispatchSubmitting ? "触发中…" : "运行工作流"}
-            confirmDisabled={dispatchSubmitting || dispatchLoadingSpecs || !dispatchRef.trim()}
-            interactiveDismissDisabled={dispatchSubmitting}
+          <DispatchWorkflowSheet
+            key={`dispatch-${dispatchWorkflowObj.id}`}
+            workflow={dispatchWorkflowObj}
+            branches={branches}
+            initialRef={dispatchRef}
+            loadingSpecs={dispatchLoadingSpecs}
+            specs={dispatchSpecs}
+            initialValues={dispatchValues}
+            submitting={dispatchSubmitting}
             error={dispatchError}
             onCancel={() => {
+              dispatchReqRef.current++
               setDispatchWorkflowObj(null)
               setDispatchError(null)
             }}
-            onConfirm={() => void handleConfirmDispatch()}
-          >
-            <Section header={<Text>目标分支</Text>}>
-              {branches.length > 0 ? (
-                <Picker title="运行分支" value={dispatchRef} onChanged={setDispatchRef}>
-                  {branches.map((b) => (
-                    <Text key={b} tag={b}>{b}</Text>
-                  ))}
-                </Picker>
-              ) : (
-                <FormRow label="分支" value={dispatchRef} onChanged={setDispatchRef} prompt="例如 main" />
-              )}
-            </Section>
-            {dispatchLoadingSpecs ? (
-              <Section>
-                <HStack spacing={8}>
-                  <ProgressView />
-                  <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在解析工作流参数…</Text>
-                </HStack>
-              </Section>
-            ) : dispatchSpecs.length > 0 ? (
-              <Section header={<Text>工作流参数（workflow_dispatch inputs）</Text>}>
-                {dispatchSpecs.map((spec) => {
-                  const val = dispatchValues[spec.name] ?? ""
-                  const setVal = (next: string) =>
-                    setDispatchValues((prev) => ({ ...prev, [spec.name]: next }))
-                  if (spec.type === "boolean") {
-                    return (
-                      <Toggle
-                        key={spec.name}
-                        title={spec.description ? `${spec.name}（${spec.description}）` : spec.name}
-                        value={val === "true"}
-                        onChanged={(checked) => setVal(checked ? "true" : "false")}
-                      />
-                    )
-                  }
-                  if (spec.type === "choice" && spec.options.length > 0) {
-                    return (
-                      <Picker
-                        key={spec.name}
-                        title={spec.name}
-                        value={val || spec.options[0]}
-                        onChanged={setVal}
-                      >
-                        {spec.options.map((opt) => (
-                          <Text key={opt} tag={opt}>{opt}</Text>
-                        ))}
-                      </Picker>
-                    )
-                  }
-                  return (
-                    <FormRow
-                      key={spec.name}
-                      label={spec.required ? `${spec.name}*` : spec.name}
-                      labelWidth={96}
-                      value={val}
-                      onChanged={setVal}
-                      prompt={spec.description || (spec.required ? "必填" : "可选")}
-                    />
-                  )
-                })}
-              </Section>
-            ) : (
-              <Section>
-                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                  该工作流无需额外参数，可直接触发运行。
-                </Text>
-              </Section>
-            )}
-          </FormSheet>
+            onConfirm={(ref, values) => void handleConfirmDispatch(ref, values)}
+          />
         ) : <Text />,
       }}
       toolbar={
