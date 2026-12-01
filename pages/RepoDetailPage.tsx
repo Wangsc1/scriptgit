@@ -34,6 +34,7 @@ import {
 import type { GitHubRepo } from "../types/git"
 import {
   compareForkWithUpstream,
+  createIssue,
   deleteRepo,
   forkRepo,
   getBranchCommitStats,
@@ -45,6 +46,7 @@ import {
   isRepoStarred,
   listRepoBranchDetails,
   loadRepoImageDataUrl,
+  loadRepoIssueTemplate,
   loadRepoTextFile,
   replaceRepoTopics,
   setRepoSubscription,
@@ -77,9 +79,10 @@ import {
 } from "../services/detailCache"
 import { canAdminRepo, canWriteRepo } from "../utils/github"
 import { formatCompactCount, packTopicRows } from "../utils/format"
-import { parseGitHubShareInput } from "../utils/githubUrlRouter"
+import { parseGitHubShareInput, type GitHubRouteTarget } from "../utils/githubUrlRouter"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
+import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
 import {
@@ -328,6 +331,15 @@ export function RepoDetailPage({
   const [descDraft, setDescDraft] = useState("")
   const [descSaving, setDescSaving] = useState(false)
   const [descError, setDescError] = useState<string | null>(null)
+  const [issueDraft, setIssueDraft] = useState<{
+    fullName: string
+    navTitle: string
+    title: string
+    body: string
+    guideText?: string
+  } | null>(null)
+  const [issueSaving, setIssueSaving] = useState(false)
+  const [issueError, setIssueError] = useState<string | null>(null)
   const [navTarget, setNavTarget] = useState<
     | { kind: "repo"; fullName: string }
     | { kind: "owner"; login: string; avatarUrl?: string }
@@ -339,8 +351,9 @@ export function RepoDetailPage({
     | { kind: "discussions"; fullName: string; number?: number }
     | { kind: "branches_tags"; fullName: string; tab?: "branches" | "tags" }
     | { kind: "gist"; gistId: string }
-    | { kind: "markdown_doc"; fullName: string; branch: string; path: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
+    | { kind: "markdown_doc"; fullName: string; branch: string; path: string; preloadedHtml?: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
     | { kind: "tree_dir"; fullName: string; branch: string; dirPath: string; canWrite: boolean }
+    | { kind: "work_list"; fullName: string; initialKind: 0 | 1 }
     | null
   >(null)
   const [moreExpanded, setMoreExpanded] = useState(false)
@@ -1148,6 +1161,75 @@ export function RepoDetailPage({
     }
   }
 
+  async function handleOpenIssueTemplate(target: {
+    fullName: string
+    template?: string
+    title?: string
+    body?: string
+  }) {
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token 后新建 Issue", "warning")
+      return
+    }
+    let navTitle = "新建 Issue"
+    let title = target.title || ""
+    let body = target.body || ""
+    let guideText: string | undefined
+    if (target.template) {
+      setBusyMessage("正在加载 Issue 模板…")
+      try {
+        const ref = target.fullName.toLowerCase() === fullName.toLowerCase() ? (branch || repo?.defaultBranch || undefined) : undefined
+        const parsedTpl = await loadRepoIssueTemplate(target.fullName, target.template, ref)
+        if (!aliveRef.current) return
+        if (parsedTpl) {
+          navTitle = parsedTpl.name || navTitle
+          if (!title && parsedTpl.title) title = parsedTpl.title
+          if (!body && parsedTpl.body) body = parsedTpl.body
+          guideText = parsedTpl.guideText
+        }
+      } catch {
+        // 模板不存在或读取失败时照常打开普通新建 Issue 表单
+      } finally {
+        if (aliveRef.current) setBusyMessage(null)
+      }
+    }
+    if (!aliveRef.current) return
+    setIssueError(null)
+    setIssueDraft({ fullName: target.fullName, navTitle, title, body, guideText })
+  }
+
+  async function handleCreateIssueFromLink(title: string, body: string) {
+    if (!issueDraft || issueSaving) return
+    setIssueSaving(true)
+    setIssueError(null)
+    try {
+      const created = await createIssue(issueDraft.fullName, { title, body })
+      if (!aliveRef.current) return
+      const repoName = issueDraft.fullName
+      setIssueDraft(null)
+      showToast(`已创建 Issue #${created.number}`, "success")
+      setNavTarget({ kind: "issue_or_pr", fullName: repoName, number: created.number })
+    } catch (e: any) {
+      if (aliveRef.current) setIssueError(String(e?.message || e))
+    } finally {
+      if (aliveRef.current) setIssueSaving(false)
+    }
+  }
+
+  function handleJumpToReadmeAnchor(anchor: string) {
+    if (!readmeHtml) return
+    setNavTarget({
+      kind: "markdown_doc",
+      fullName,
+      branch: readmeBranch,
+      path: readmeHtml.path || "README.md",
+      preloadedHtml: readmeHtml.html,
+      anchor,
+      isPrivate: Boolean(repo?.private),
+      canWrite,
+    })
+  }
+
   async function handleTapReadmeLink(url: string) {
     const clean = String(url || "").trim()
     if (!clean || clean === "#") return
@@ -1222,6 +1304,15 @@ export function RepoDetailPage({
     const parsed = parseGitHubShareInput(clean)
     if (parsed) {
       switch (parsed.kind) {
+        case "issues_new":
+          await handleOpenIssueTemplate(parsed)
+          return
+        case "issues_list":
+          setNavTarget({ kind: "work_list", fullName: parsed.fullName, initialKind: 0 })
+          return
+        case "pulls_list":
+          setNavTarget({ kind: "work_list", fullName: parsed.fullName, initialKind: 1 })
+          return
         case "issue_or_pr":
           setNavTarget({ kind: "issue_or_pr", fullName: parsed.fullName, number: parsed.number })
           return
@@ -1367,10 +1458,46 @@ export function RepoDetailPage({
             fullName={navTarget.fullName}
             branch={navTarget.branch}
             filePath={navTarget.path}
+            preloadedHtml={navTarget.preloadedHtml}
             initialAnchor={navTarget.anchor}
             isPrivate={navTarget.isPrivate}
             canWrite={navTarget.canWrite}
-            onOpenExternalGitHubLink={(u) => void handleTapReadmeLink(u)}
+            renderGitHubRoute={(target: GitHubRouteTarget) => {
+              switch (target.kind) {
+                case "repo":
+                  return <RepoDetailPage key={target.fullName} fullName={target.fullName} />
+                case "profile":
+                  return (
+                    <MemberProfilePage
+                      key={target.login}
+                      login={target.login}
+                      renderRepoDestination={renderMemberRepoDestination}
+                    />
+                  )
+                case "topic":
+                  return (
+                    <TopicSearchReposPage
+                      key={target.topic}
+                      topic={target.topic}
+                      renderRepoDestination={renderMemberRepoDestination}
+                    />
+                  )
+                case "commit":
+                  return <CommitDetailPage key={`${target.fullName}-${target.sha}`} fullName={target.fullName} sha={target.sha} />
+                case "releases":
+                  return <ReleasesPage key={`${target.fullName}-rel`} fullName={target.fullName} />
+                case "actions":
+                  return <ActionsPage key={`${target.fullName}-act`} fullName={target.fullName} />
+                case "discussions":
+                  return <DiscussionsPage key={`${target.fullName}-disc-${target.number ?? 0}`} fullName={target.fullName} initialNumber={target.number} />
+                case "branches_tags":
+                  return <BranchesTagsPage key={`${target.fullName}-bt-${target.tab ?? "branches"}`} fullName={target.fullName} initialTab={target.tab} />
+                case "gist":
+                  return <GistDetailPage key={target.gistId} gistId={target.gistId} />
+                default:
+                  return null
+              }
+            }}
           />
         ) : navTarget?.kind === "tree_dir" ? (
           <GitHubFilesPage
@@ -1379,6 +1506,13 @@ export function RepoDetailPage({
             initialBranch={navTarget.branch}
             dirPath={navTarget.dirPath}
             canWrite={navTarget.canWrite}
+          />
+        ) : navTarget?.kind === "work_list" ? (
+          <GitHubWorkPage
+            key={`${navTarget.fullName}-work-${navTarget.initialKind}`}
+            fullName={navTarget.fullName}
+            initialKind={navTarget.initialKind}
+            canWrite={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canWrite : false}
           />
         ) : <Text />,
       }}
@@ -1416,14 +1550,31 @@ export function RepoDetailPage({
         ) : <></>,
       }}
       sheet={{
-        isPresented: showEditDesc,
+        isPresented: showEditDesc || issueDraft !== null,
         onChanged: (presented: boolean) => {
-          if (!presented && !descSaving) {
-            setShowEditDesc(false)
-            setDescError(null)
+          if (!presented) {
+            if (!descSaving) {
+              setShowEditDesc(false)
+              setDescError(null)
+            }
+            if (!issueSaving) {
+              setIssueDraft(null)
+              setIssueError(null)
+            }
           }
         },
-        content: (
+        content: issueDraft ? (
+          <CreateIssueSheet
+            navigationTitle={issueDraft.navTitle}
+            initialTitle={issueDraft.title}
+            initialBody={issueDraft.body}
+            guideText={issueDraft.guideText}
+            busy={issueSaving}
+            error={issueError}
+            onCancel={() => { setIssueDraft(null); setIssueError(null) }}
+            onConfirm={(t, b) => void handleCreateIssueFromLink(t, b)}
+          />
+        ) : (
           <FormSheet
             navigationTitle="修改仓库简介"
             confirmTitle={descSaving ? "保存中…" : "保存"}
@@ -2215,11 +2366,7 @@ export function RepoDetailPage({
                   <Button
                     key={`${h.id}-${idx}`}
                     title={`${h.level === 2 ? "  " : h.level === 3 ? "    " : ""}${h.text}`}
-                    action={() => {
-                      const shareUrl = `https://github.com/${fullName}#${encodeURIComponent(h.id)}`
-                      void Pasteboard.setString(shareUrl)
-                      showToast(`已复制章节链接「${h.text}」`, "success")
-                    }}
+                    action={() => handleJumpToReadmeAnchor(h.id)}
                   />
                 ))}
               </Menu>
@@ -2257,6 +2404,7 @@ export function RepoDetailPage({
             onLinkTap={(url) => void handleTapReadmeLink(url)}
             onCodeCopy={() => showToast("已复制代码", "success")}
             onAnchorCopy={() => showToast("已复制章节链接", "success")}
+            onAnchorTap={handleJumpToReadmeAnchor}
           />
         ) : readmeError ? (
           <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>

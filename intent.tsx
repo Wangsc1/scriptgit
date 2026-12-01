@@ -23,6 +23,7 @@ import {
 import { parseGitHubShareInput, type GitHubRouteTarget } from "./utils/githubUrlRouter"
 import { RepoDetailPage } from "./pages/RepoDetailPage"
 import { GitHubItemDetailPage } from "./pages/GitHubItemDetailPage"
+import { GitHubWorkPage } from "./pages/GitHubWorkPage"
 import { CommitDetailPage } from "./pages/CommitDetailPage"
 import { ReleasesPage } from "./pages/ReleasesPage"
 import { ActionsPage } from "./pages/ActionsPage"
@@ -97,6 +98,11 @@ function IntentTargetView({ target, raw }: { target: GitHubRouteTarget | null; r
       return <RepoDetailPage fullName={target.fullName} onClose={dismiss} />
     case "issue_or_pr":
       return <GitHubItemDetailPage fullName={target.fullName} number={target.number} onClose={dismiss} />
+    case "issues_new":
+    case "issues_list":
+      return <GitHubWorkPage fullName={target.fullName} initialKind={0} />
+    case "pulls_list":
+      return <GitHubWorkPage fullName={target.fullName} initialKind={1} />
     case "commit":
       return <CommitDetailPage fullName={target.fullName} sha={target.sha} onClose={dismiss} />
     case "releases":

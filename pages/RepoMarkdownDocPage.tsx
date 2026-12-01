@@ -1,33 +1,37 @@
 /**
- * pages/RepoMarkdownDocPage.tsx - 仓库内 Markdown 文档原生阅读页（v2.49）
+ * pages/RepoMarkdownDocPage.tsx - 全屏沉浸式 Markdown 文档原生阅读页（v2.50）
  *
- * 点击 README 中的相对文档链接（如 docs/LITE.md、docs/INSTALL.md#还原）时直接在 App 内打开，
- * 复用 GitHub 官方 HTML 渲染引擎（含代码块复制按钮、标题锚点复制、图片全屏预览与一键编辑/看源码）。
+ * - 使用全屏可滚动 WebView（isScrollEnabled: true），支持页内 #锚点（如「支持的机型」「#lite」）与目录大纲实时平滑滚动定位；
+ * - 支持传入 preloadedHtml 实现首页点击锚点 / 目录时 0ms 秒开；
+ * - 完整支持代码块复制按钮、标题锚点复制、图片全屏预览、一键编辑/看源码，以及站内 /blob/、/tree/、/issues/new 模板原生打开。
  */
 
 import {
   Button,
   HStack,
   Image,
-  List,
   Menu,
   ProgressView,
-  Section,
+  Spacer,
   Text,
   VStack,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type VirtualNode,
 } from "scripting"
 import {
+  createIssue,
   getRepoFileHtml,
   loadRepoImageDataUrl,
+  loadRepoIssueTemplate,
   loadRepoTextFile,
 } from "../api/githubApi"
 import type { RemoteTextFile } from "../services/githubFileSession"
 import { hasToken } from "../services/authStore"
 import { BusyOverlay } from "../components/BusyOverlay"
+import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import {
   GitHubReadmeWebView,
   extractReadmeHeadings,
@@ -37,9 +41,18 @@ import {
 import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
+import { parseGitHubShareInput, type GitHubRouteTarget } from "../utils/githubUrlRouter"
 import { GitHubFileEditor } from "./GitHubFileEditor"
 import { GitHubFilesPage } from "./GitHubFilesPage"
-import { COLOR_ACCENT, COLOR_LABEL, COLOR_RED, COLOR_SECONDARY_LABEL } from "../constants/colors"
+import { GitHubItemDetailPage } from "./GitHubItemDetailPage"
+import { GitHubWorkPage } from "./GitHubWorkPage"
+import {
+  COLOR_ACCENT,
+  COLOR_BG,
+  COLOR_LABEL,
+  COLOR_RED,
+  COLOR_SECONDARY_LABEL,
+} from "../constants/colors"
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|ico|svg|hei[cf]|tiff?|avif)$/i
 const MD_EXT_RE = /\.(md|markdown|mdown|mkd)$/i
@@ -48,38 +61,65 @@ export function RepoMarkdownDocPage({
   fullName,
   branch,
   filePath,
+  preloadedHtml,
   initialAnchor,
   isPrivate = false,
   canWrite = false,
-  onOpenExternalGitHubLink,
+  renderGitHubRoute,
 }: {
   fullName: string
   branch: string
   filePath: string
+  preloadedHtml?: string
   initialAnchor?: string
   isPrivate?: boolean
   canWrite?: boolean
-  onOpenExternalGitHubLink?: (url: string) => void
+  renderGitHubRoute?: (target: GitHubRouteTarget) => VirtualNode | null
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
-  const [html, setHtml] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [html, setHtml] = useState<string | null>(preloadedHtml ?? null)
+  const [loading, setLoading] = useState(!preloadedHtml)
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
-  const [editing, setEditing] = useState<{ fullName: string; branch: string; file: RemoteTextFile; readOnly: boolean; isCurrentDoc: boolean } | null>(null)
+  const [editing, setEditing] = useState<{
+    fullName: string
+    branch: string
+    file: RemoteTextFile
+    readOnly: boolean
+    isCurrentDoc: boolean
+  } | null>(null)
+  const [issueDraft, setIssueDraft] = useState<{
+    fullName: string
+    navTitle: string
+    title: string
+    body: string
+    guideText?: string
+  } | null>(null)
+  const [issueSaving, setIssueSaving] = useState(false)
+  const [issueError, setIssueError] = useState<string | null>(null)
+  const [scrollRequest, setScrollRequest] = useState<{ anchor: string; seq: number } | null>(null)
   const [navTarget, setNavTarget] = useState<
     | { kind: "md"; fullName: string; branch: string; path: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
     | { kind: "tree"; fullName: string; branch: string; dirPath: string; canWrite: boolean }
+    | { kind: "issue_or_pr"; fullName: string; number: number }
+    | { kind: "work_list"; fullName: string; initialKind: 0 | 1 }
+    | { kind: "route"; target: GitHubRouteTarget }
     | null
   >(null)
 
   const previewSeqRef = useRef(0)
+  const scrollSeqRef = useRef(0)
   const aliveRef = useRef(true)
   const seqRef = useRef(0)
 
   const fileName = filePath.split("/").pop() || filePath
-  const webUrl = `https://github.com/${fullName}/blob/${branch.split("/").map(encodeURIComponent).join("/")}/${filePath.split("/").map(encodeURIComponent).join("/")}${initialAnchor ? `#${encodeURIComponent(initialAnchor)}` : ""}`
+  const encodedBranch = (branch || "HEAD").split("/").map(encodeURIComponent).join("/")
+  const encodedPath = filePath.split("/").map(encodeURIComponent).join("/")
+  const isDefaultReadme = /^readme(?:\.[^/]+)?$/i.test(filePath)
+  const webUrl = isDefaultReadme
+    ? `https://github.com/${fullName}${initialAnchor ? `#${encodeURIComponent(initialAnchor)}` : ""}`
+    : `https://github.com/${fullName}/blob/${encodedBranch}/${encodedPath}${initialAnchor ? `#${encodeURIComponent(initialAnchor)}` : ""}`
 
   async function loadDoc() {
     const seq = ++seqRef.current
@@ -100,12 +140,17 @@ export function RepoMarkdownDocPage({
 
   useEffect(() => {
     aliveRef.current = true
-    void loadDoc()
+    if (preloadedHtml) {
+      setHtml(preloadedHtml)
+      setLoading(false)
+    } else {
+      void loadDoc()
+    }
     return () => {
       aliveRef.current = false
       seqRef.current++
     }
-  }, [fullName, branch, filePath])
+  }, [fullName, branch, filePath, preloadedHtml])
 
   const headings = useMemo(() => (html ? extractReadmeHeadings(html) : []), [html])
 
@@ -125,6 +170,60 @@ export function RepoMarkdownDocPage({
       if (aliveRef.current) showToast("读取源文件失败：" + String(e?.message || e), "error")
     } finally {
       if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleOpenIssueTemplate(target: {
+    fullName: string
+    template?: string
+    title?: string
+    body?: string
+  }) {
+    if (!hasToken()) {
+      showToast("请先在设置页配置 GitHub Token 后新建 Issue", "warning")
+      return
+    }
+    let navTitle = "新建 Issue"
+    let title = target.title || ""
+    let body = target.body || ""
+    let guideText: string | undefined
+    if (target.template) {
+      setBusyMessage("正在加载 Issue 模板…")
+      try {
+        const parsedTpl = await loadRepoIssueTemplate(target.fullName, target.template)
+        if (!aliveRef.current) return
+        if (parsedTpl) {
+          navTitle = parsedTpl.name || navTitle
+          if (!title && parsedTpl.title) title = parsedTpl.title
+          if (!body && parsedTpl.body) body = parsedTpl.body
+          guideText = parsedTpl.guideText
+        }
+      } catch {
+        // 模板不存在或读取失败时照常打开普通新建 Issue 表单
+      } finally {
+        if (aliveRef.current) setBusyMessage(null)
+      }
+    }
+    if (!aliveRef.current) return
+    setIssueError(null)
+    setIssueDraft({ fullName: target.fullName, navTitle, title, body, guideText })
+  }
+
+  async function handleCreateIssue(title: string, body: string) {
+    if (!issueDraft || issueSaving) return
+    setIssueSaving(true)
+    setIssueError(null)
+    try {
+      const created = await createIssue(issueDraft.fullName, { title, body })
+      if (!aliveRef.current) return
+      const repoName = issueDraft.fullName
+      setIssueDraft(null)
+      showToast(`已创建 Issue #${created.number}`, "success")
+      setNavTarget({ kind: "issue_or_pr", fullName: repoName, number: created.number })
+    } catch (e: any) {
+      if (aliveRef.current) setIssueError(String(e?.message || e))
+    } finally {
+      if (aliveRef.current) setIssueSaving(false)
     }
   }
 
@@ -215,21 +314,54 @@ export function RepoMarkdownDocPage({
         if (aliveRef.current) setBusyMessage(null)
       }
     }
-    if (onOpenExternalGitHubLink) {
-      onOpenExternalGitHubLink(clean)
-      return
+
+    const parsed = parseGitHubShareInput(clean)
+    if (parsed) {
+      switch (parsed.kind) {
+        case "issues_new":
+          await handleOpenIssueTemplate(parsed)
+          return
+        case "issues_list":
+          setNavTarget({ kind: "work_list", fullName: parsed.fullName, initialKind: 0 })
+          return
+        case "pulls_list":
+          setNavTarget({ kind: "work_list", fullName: parsed.fullName, initialKind: 1 })
+          return
+        case "issue_or_pr":
+          setNavTarget({ kind: "issue_or_pr", fullName: parsed.fullName, number: parsed.number })
+          return
+        case "repo":
+          if (
+            renderGitHubRoute &&
+            !/\/(?:blob|tree|raw|wiki|compare|pulls|issues)\b/i.test(clean) &&
+            parsed.fullName.toLowerCase() !== fullName.toLowerCase()
+          ) {
+            setNavTarget({ kind: "route", target: parsed })
+            return
+          }
+          break
+        default:
+          if (renderGitHubRoute) {
+            setNavTarget({ kind: "route", target: parsed })
+            return
+          }
+          break
+      }
     }
+
     if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
       void Safari.openURL(clean)
     }
   }
 
   return (
-    <List
+    <VStack
+      spacing={0}
+      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+      background={COLOR_BG}
       navigationTitle={fileName}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={loadDoc}
       overlay={
         busyMessage
           ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> }
@@ -246,6 +378,27 @@ export function RepoMarkdownDocPage({
             }
           : undefined
       }
+      sheet={{
+        isPresented: issueDraft !== null,
+        onChanged: (presented: boolean) => {
+          if (!presented && !issueSaving) {
+            setIssueDraft(null)
+            setIssueError(null)
+          }
+        },
+        content: issueDraft ? (
+          <CreateIssueSheet
+            navigationTitle={issueDraft.navTitle}
+            initialTitle={issueDraft.title}
+            initialBody={issueDraft.body}
+            guideText={issueDraft.guideText}
+            busy={issueSaving}
+            error={issueError}
+            onCancel={() => { setIssueDraft(null); setIssueError(null) }}
+            onConfirm={(t, b) => void handleCreateIssue(t, b)}
+          />
+        ) : <></>,
+      }}
       navigationDestination={{
         isPresented: navTarget !== null,
         onChanged: (presented: boolean) => { if (!presented) setNavTarget(null) },
@@ -258,7 +411,7 @@ export function RepoMarkdownDocPage({
             initialAnchor={navTarget.anchor}
             isPrivate={navTarget.isPrivate}
             canWrite={navTarget.canWrite}
-            onOpenExternalGitHubLink={onOpenExternalGitHubLink}
+            renderGitHubRoute={renderGitHubRoute}
           />
         ) : navTarget?.kind === "tree" ? (
           <GitHubFilesPage
@@ -268,6 +421,21 @@ export function RepoMarkdownDocPage({
             dirPath={navTarget.dirPath}
             canWrite={navTarget.canWrite}
           />
+        ) : navTarget?.kind === "issue_or_pr" ? (
+          <GitHubItemDetailPage
+            key={`${navTarget.fullName}-${navTarget.number}`}
+            fullName={navTarget.fullName}
+            number={navTarget.number}
+          />
+        ) : navTarget?.kind === "work_list" ? (
+          <GitHubWorkPage
+            key={`${navTarget.fullName}-work-${navTarget.initialKind}`}
+            fullName={navTarget.fullName}
+            initialKind={navTarget.initialKind}
+            canWrite={navTarget.fullName.toLowerCase() === fullName.toLowerCase() ? canWrite : false}
+          />
+        ) : navTarget?.kind === "route" && renderGitHubRoute ? (
+          renderGitHubRoute(navTarget.target) ?? <Text />
         ) : <Text />,
       }}
       fullScreenCover={{
@@ -320,9 +488,7 @@ export function RepoMarkdownDocPage({
                     key={`${h.id}-${idx}`}
                     title={`${h.level === 2 ? "  " : h.level === 3 ? "    " : ""}${h.text}`}
                     action={() => {
-                      const base = webUrl.split("#")[0]
-                      void Pasteboard.setString(`${base}#${encodeURIComponent(h.id)}`)
-                      showToast(`已复制章节链接「${h.text}」`, "success")
+                      setScrollRequest({ anchor: h.id, seq: ++scrollSeqRef.current })
                     }}
                   />
                 ))}
@@ -351,6 +517,11 @@ export function RepoMarkdownDocPage({
                 action={() => void handleOpenSource(true)}
               />
               <Button
+                title="刷新文档"
+                systemImage="arrow.clockwise"
+                action={() => void loadDoc()}
+              />
+              <Button
                 title="复制文档链接"
                 systemImage="link"
                 action={() => {
@@ -372,48 +543,47 @@ export function RepoMarkdownDocPage({
         ),
       }}
     >
-      <Section
-        header={
-          <HStack alignment="center" spacing={6}>
-            <Image systemName="doc.text" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />
-            <Text font={13} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} textCase={null}>
-              {filePath}
-            </Text>
-          </HStack>
-        }
-      >
-        {loading && !html ? (
-          <HStack spacing={8} padding={{ vertical: 4 }}>
-            <ProgressView />
-            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>读取文档…</Text>
-          </HStack>
-        ) : html ? (
-          <GitHubReadmeWebView
-            html={html}
-            fullName={fullName}
-            branch={branch}
-            readmePath={filePath}
-            initialAnchor={initialAnchor}
-            isPrivate={isPrivate}
-            onImageTap={(url) => void handleTapImage(url)}
-            onLinkTap={(url) => void handleTapLink(url)}
-            onCodeCopy={() => showToast("已复制代码", "success")}
-            onAnchorCopy={() => showToast("已复制章节链接", "success")}
-          />
-        ) : error ? (
-          <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
-            <Text font={13} foregroundStyle={COLOR_RED}>读取失败：{error}</Text>
-            <Button buttonStyle="bordered" action={() => void loadDoc()}>
-              <HStack alignment="center" spacing={5}>
-                <Image systemName="arrow.clockwise" font={12} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
-                <Text font={13} fontWeight="medium">重新加载</Text>
-              </HStack>
-            </Button>
-          </VStack>
-        ) : (
+      {loading && !html ? (
+        <VStack alignment="center" spacing={10} padding={24} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <Spacer />
+          <ProgressView />
+          <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在读取 {filePath}…</Text>
+          <Spacer />
+        </VStack>
+      ) : html ? (
+        <GitHubReadmeWebView
+          html={html}
+          fullName={fullName}
+          branch={branch}
+          readmePath={filePath}
+          initialAnchor={initialAnchor}
+          scrollable={true}
+          scrollRequest={scrollRequest}
+          isPrivate={isPrivate}
+          onImageTap={(url) => void handleTapImage(url)}
+          onLinkTap={(url) => void handleTapLink(url)}
+          onCodeCopy={() => showToast("已复制代码", "success")}
+          onAnchorCopy={() => showToast("已复制章节链接", "success")}
+        />
+      ) : error ? (
+        <VStack alignment="center" spacing={10} padding={24} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <Spacer />
+          <Text font={14} foregroundStyle={COLOR_RED}>读取失败：{error}</Text>
+          <Button buttonStyle="bordered" action={() => void loadDoc()}>
+            <HStack alignment="center" spacing={5}>
+              <Image systemName="arrow.clockwise" font={12} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
+              <Text font={13} fontWeight="medium">重新加载</Text>
+            </HStack>
+          </Button>
+          <Spacer />
+        </VStack>
+      ) : (
+        <VStack alignment="center" padding={24} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <Spacer />
           <Text foregroundStyle={COLOR_SECONDARY_LABEL}>文档为空</Text>
-        )}
-      </Section>
-    </List>
+          <Spacer />
+        </VStack>
+      )}
+    </VStack>
   )
 }

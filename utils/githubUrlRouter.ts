@@ -5,6 +5,9 @@
 export type GitHubRouteTarget =
   | { kind: "repo"; fullName: string }
   | { kind: "issue_or_pr"; fullName: string; number: number }
+  | { kind: "issues_new"; fullName: string; template?: string; title?: string; body?: string; labels?: string[] }
+  | { kind: "issues_list"; fullName: string }
+  | { kind: "pulls_list"; fullName: string }
   | { kind: "commit"; fullName: string; sha: string }
   | { kind: "releases"; fullName: string }
   | { kind: "actions"; fullName: string }
@@ -71,6 +74,21 @@ function safeDecodeSegment(seg: string): string {
   }
 }
 
+function parseQueryParams(rawUrl: string): Record<string, string> {
+  const qIdx = rawUrl.indexOf("?")
+  if (qIdx < 0) return {}
+  const query = rawUrl.slice(qIdx + 1).split("#")[0]
+  const out: Record<string, string> = {}
+  for (const part of query.split("&")) {
+    if (!part) continue
+    const eq = part.indexOf("=")
+    const key = safeDecodeSegment(eq >= 0 ? part.slice(0, eq) : part).toLowerCase()
+    const val = safeDecodeSegment((eq >= 0 ? part.slice(eq + 1) : "").replace(/\+/g, " "))
+    if (key) out[key] = val
+  }
+  return out
+}
+
 /** 从分享的 URL 或文本中识别可直达的 GitHub 目标页面 */
 export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
   const candidate = extractCandidateUrl(raw)
@@ -110,8 +128,32 @@ export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
     const fullName = `${owner}/${repo}`
 
     const sub = (segs[2] || "").toLowerCase()
-    if ((sub === "issues" || sub === "pull" || sub === "pulls") && segs[3] && /^\d+$/.test(segs[3])) {
-      return { kind: "issue_or_pr", fullName, number: Number(segs[3]) }
+    if ((sub === "issues" || sub === "pull" || sub === "pulls") && segs[3]) {
+      // 兼容仓库作者误把全角标点紧跟在编号后写进链接的情况（如 /issues/620；55V2）
+      const numMatch = segs[3].match(/^(\d+)(?:[^A-Za-z0-9_-].*)?$/)
+      if (numMatch) {
+        return { kind: "issue_or_pr", fullName, number: Number(numMatch[1]) }
+      }
+    }
+    if (sub === "issues" && (segs[3] || "").toLowerCase() === "new") {
+      const qs = parseQueryParams(candidate)
+      const labels = qs.labels
+        ? qs.labels.split(",").map((s) => s.trim()).filter(Boolean)
+        : undefined
+      return {
+        kind: "issues_new",
+        fullName,
+        template: qs.template || undefined,
+        title: qs.title || undefined,
+        body: qs.body || undefined,
+        labels: labels && labels.length > 0 ? labels : undefined,
+      }
+    }
+    if (sub === "issues" && segs.length === 3) {
+      return { kind: "issues_list", fullName }
+    }
+    if ((sub === "pulls" || sub === "pull") && segs.length === 3) {
+      return { kind: "pulls_list", fullName }
     }
     if (sub === "commit" && segs[3] && /^[0-9a-f]{7,40}$/i.test(segs[3])) {
       return { kind: "commit", fullName, sha: segs[3] }

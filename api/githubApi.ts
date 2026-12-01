@@ -5,6 +5,11 @@
  * 认证：Bearer token（来自 authStore）。
  */
 
+import {
+  parseMarkdownIssueTemplate,
+  parseYamlIssueTemplate,
+  type ParsedIssueTemplate,
+} from "../utils/issueTemplate"
 import { getToken } from "../services/authStore"
 import { setLruEntry } from "../utils/lru"
 import type { GitHubUser, GitHubRepo } from "../types/git"
@@ -1605,6 +1610,37 @@ export async function getRepoFileHtml(
     path: cleanPath,
     html: bodyText,
   }
+}
+
+/** 读取并解析仓库 .github/ISSUE_TEMPLATE 下的 Issue 模板（支持 .yml/.yaml 与 .md） */
+export async function loadRepoIssueTemplate(
+  fullName: string,
+  templateName: string,
+  ref?: string
+): Promise<ParsedIssueTemplate | null> {
+  const cleanName = String(templateName || "").trim().replace(/^\/+/, "")
+  if (!cleanName) return null
+  const candidates = [
+    `.github/ISSUE_TEMPLATE/${cleanName}`,
+    `docs/ISSUE_TEMPLATE/${cleanName}`,
+    `ISSUE_TEMPLATE/${cleanName}`,
+  ]
+  for (const path of candidates) {
+    try {
+      const data = await readContents(fullName, ref || "", path)
+      if (!data || typeof data.content !== "string") continue
+      const raw = Data.fromBase64String(data.content.replace(/\s/g, ""))
+      const text = raw?.toRawString("utf-8") ?? ""
+      if (!text.trim()) continue
+      if (/\.ya?ml$/i.test(path)) {
+        return parseYamlIssueTemplate(text)
+      }
+      return parseMarkdownIssueTemplate(text)
+    } catch {
+      // 尝试下一个标准目录
+    }
+  }
+  return null
 }
 
 /** 在远端分支创建新文本文件并提交 */

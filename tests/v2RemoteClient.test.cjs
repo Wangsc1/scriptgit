@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.49')
+    assert.equal(pkg.version, '2.50')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1566,6 +1566,33 @@ async function main() {
     const hMdDoc = mount(RepoMarkdownDocPage, { fullName: 'owner/aerial-tv', branch: 'main', filePath: 'docs/LITE.md', initialAnchor: '还原' })
     assert.ok(JSON.stringify(expand(hMdDoc.tree)).includes('docs/LITE.md'), 'RepoMarkdownDocPage mounts cleanly for in-app Markdown reading')
     hMdDoc.unmount()
+
+    // (22) v2.50 /issues/new 模板路由与 YAML Issue Form 解析、目录相对链接 /tree/、页内锚点跳转与污损编号容错
+    const urlRouterMod = load('utils/githubUrlRouter.ts')
+    assert.deepEqual(
+      urlRouterMod.parseGitHubShareInput('https://github.com/pengchujin/aerial-tv/issues/new?template=device.yml'),
+      { kind: 'issues_new', fullName: 'pengchujin/aerial-tv', template: 'device.yml', title: undefined, body: undefined, labels: undefined },
+      'Routes /issues/new?template=device.yml natively instead of Safari'
+    )
+    assert.deepEqual(
+      urlRouterMod.parseGitHubShareInput('https://github.com/pengchujin/aerial-tv/issues/620%EF%BC%9B55V2'),
+      { kind: 'issue_or_pr', fullName: 'pengchujin/aerial-tv', number: 620 },
+      'Tolerates trailing CJK punctuation glued onto issue number'
+    )
+    assert.deepEqual(
+      urlRouterMod.parseGitHubShareInput('https://github.com/NousResearch/hermes-agent/issues'),
+      { kind: 'issues_list', fullName: 'NousResearch/hermes-agent' }
+    )
+    const dirLinkHtml = webReadmeMod.sanitizeAndRewriteReadmeHtml('<a href="docs/devices/">devices</a>', 'pengchujin/aerial-tv', 'main')
+    assert.ok(dirLinkHtml.includes('https://github.com/pengchujin/aerial-tv/tree/main/docs/devices'), 'Trailing-slash relative directory links rewrite to /tree/ instead of /blob/')
+    const issueTplMod = load('utils/issueTemplate.ts')
+    const parsedForm = issueTplMod.parseYamlIssueTemplate('name: 机型适配\ntitle: "[机型] "\nbody:\n  - type: markdown\n    attributes:\n      value: |\n        请贴诊断信息\n  - type: input\n    attributes:\n      label: 品牌和型号\n      placeholder: Redmi X65\n')
+    assert.equal(parsedForm.name, '机型适配')
+    assert.equal(parsedForm.title, '[机型] ')
+    assert.ok(parsedForm.guideText.includes('请贴诊断信息'))
+    assert.ok(parsedForm.body.includes('### 品牌和型号') && parsedForm.body.includes('Redmi X65'))
+    const scrollDoc = webReadmeMod.buildGitHubReadmeDocument('<a name="user-content-lite"></a>', 'Nonce50', 'lite', true)
+    assert.ok(scrollDoc.includes('code-copy-dock') && scrollDoc.includes('overflow-y: auto') && scrollDoc.includes('querySelector(\'[name="'), 'Scrollable doc enables native scroll, [name=] anchor matching, and code-copy-dock shield')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

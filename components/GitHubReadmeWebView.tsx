@@ -241,7 +241,11 @@ function resolveLinkUrl(rawVal: string, fullName: string, branch: string, readme
   }
   const safeRef = encodeSlashPreserved(branch || "HEAD") || "HEAD"
   const { path, suffix } = resolveRepoRelativePath(val, readmePath)
-  return `https://github.com/${fullName}/blob/${safeRef}/${path}${suffix}`
+  const pathnamePart = val.split(/[?#]/)[0]
+  const isDirLink = pathnamePart.endsWith("/") && path.length > 0
+  return isDirLink
+    ? `https://github.com/${fullName}/tree/${safeRef}/${path}${suffix}`
+    : `https://github.com/${fullName}/blob/${safeRef}/${path}${suffix}`
 }
 
 /** 净化并重写 GitHub HTML API 返回片段（剥离危险标签/事件属性，重写相对图片与链接） */
@@ -304,14 +308,16 @@ function generateCspNonce(): string {
   return out
 }
 
-/** 构建完整的 GitHub 风格自适应 HTML 文档（CSP Nonce 锁死脚本、浅色/深色 Primer CSS、表格自适应、代码块复制与双向高度同步） */
+/** 构建完整的 GitHub 风格自适应 HTML 文档（CSP Nonce 锁死脚本、浅色/深色 Primer CSS、表格自适应、代码块复制与锚点定位） */
 export function buildGitHubReadmeDocument(
   bodyHtml: string,
   nonce = generateCspNonce(),
-  initialAnchor?: string
+  initialAnchor?: string,
+  scrollable = false
 ): string {
   const safeNonce = nonce.replace(/[^A-Za-z0-9_-]/g, "") || "scriptgitReadmeNonce"
   const safeAnchorJson = JSON.stringify(String(initialAnchor || "").trim())
+  const isScrollableFlag = scrollable ? "true" : "false"
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -327,8 +333,9 @@ export function buildGitHubReadmeDocument(
     --border: #d1d9e0;
     --border-muted: rgba(209, 217, 224, 0.7);
     --bg-subtle: #f6f8fa;
+    --code-bg-solid: #f6f8fa;
     --bg-code: rgba(175, 184, 193, 0.22);
-    --copy-btn-bg: rgba(246, 248, 250, 0.94);
+    --copy-btn-bg: #f6f8fa;
     --anchor-flash: rgba(9, 105, 218, 0.14);
     --alert-note: #0969da;
     --alert-tip: #1a7f37;
@@ -351,8 +358,9 @@ export function buildGitHubReadmeDocument(
       --border: #3d444d;
       --border-muted: rgba(61, 68, 77, 0.7);
       --bg-subtle: rgba(255, 255, 255, 0.06);
+      --code-bg-solid: #26282e;
       --bg-code: rgba(110, 118, 129, 0.32);
-      --copy-btn-bg: rgba(44, 46, 52, 0.92);
+      --copy-btn-bg: #2e3138;
       --anchor-flash: rgba(68, 147, 248, 0.22);
       --alert-note: #4493f8;
       --alert-tip: #3fb950;
@@ -373,10 +381,11 @@ export function buildGitHubReadmeDocument(
     margin: 0;
     padding: 0;
     width: 100%;
-    height: auto !important;
+    height: ${scrollable ? "100%" : "auto !important"};
     min-height: 0 !important;
     overflow-x: hidden;
-    overflow-y: hidden;
+    overflow-y: ${scrollable ? "auto" : "hidden"};
+    -webkit-overflow-scrolling: touch;
     background: transparent !important;
     color: var(--fg-default);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
@@ -528,7 +537,7 @@ export function buildGitHubReadmeDocument(
     -webkit-overflow-scrolling: touch;
     font-size: 13px;
     line-height: 1.48;
-    background-color: var(--bg-subtle);
+    background-color: var(--code-bg-solid);
     border: 1px solid var(--border-muted);
     border-radius: 8px;
   }
@@ -546,12 +555,19 @@ export function buildGitHubReadmeDocument(
   }
   .code-block-wrap > pre {
     margin-bottom: 0;
-    padding-right: 44px;
+    padding-right: 48px;
+  }
+  .code-copy-dock {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    padding: 6px 6px 6px 20px;
+    border-radius: 0 7px 7px 0;
+    background: linear-gradient(90deg, transparent 0%, var(--code-bg-solid) 34%, var(--code-bg-solid) 100%);
+    pointer-events: none;
   }
   .code-copy-btn {
-    position: absolute;
-    top: 7px;
-    right: 7px;
+    pointer-events: auto;
     width: 30px;
     height: 30px;
     padding: 0;
@@ -705,15 +721,29 @@ export function buildGitHubReadmeDocument(
     }
   }
 
-  function locateAnchor(rawId) {
-    if (!rawId) return;
+  var isScrollable = ${isScrollableFlag};
+  function findAnchorElement(rawId) {
     var decodedId = rawId;
     try { decodedId = decodeURIComponent(rawId); } catch (e) {}
-    var el =
-      document.getElementById(decodedId) ||
-      document.getElementById("user-content-" + decodedId) ||
-      document.getElementById(rawId) ||
-      document.getElementById("user-content-" + rawId);
+    var baseId = decodedId.replace(/^user-content-/i, "");
+    var candidates = [decodedId, "user-content-" + decodedId, baseId, "user-content-" + baseId, rawId, "user-content-" + rawId];
+    for (var c = 0; c < candidates.length; c++) {
+      var idVal = candidates[c];
+      if (!idVal) continue;
+      var byId = document.getElementById(idVal);
+      if (byId) return byId;
+      var escaped = idVal.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, '\\\\"');
+      try {
+        var byName = document.querySelector('[name="' + escaped + '"]');
+        if (byName) return byName;
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function locateAnchor(rawId) {
+    if (!rawId) return;
+    var el = findAnchorElement(rawId);
     if (!el) return;
     if (el.closest) {
       var det = el.closest("details");
@@ -725,15 +755,17 @@ export function buildGitHubReadmeDocument(
     }
     var flashTarget = (el.closest && el.closest("h1,h2,h3,h4,h5,h6,.markdown-heading")) || el;
     flashTarget.classList.add("anchor-highlight");
-    setTimeout(function () { flashTarget.classList.remove("anchor-highlight"); }, 1400);
+    setTimeout(function () { flashTarget.classList.remove("anchor-highlight"); }, 1500);
     if (flashTarget.scrollIntoView) {
       try { flashTarget.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
     }
   }
+  window.__scriptgitLocateAnchor = locateAnchor;
 
   var initialAnchor = ${safeAnchorJson};
   if (initialAnchor) {
     setTimeout(function () { locateAnchor(initialAnchor); }, 180);
+    setTimeout(function () { locateAnchor(initialAnchor); }, 550);
   }
 
   // 为所有代码块（含 .highlight 与普通 <pre>）注入与 GitHub 网页版一致的右上角悬浮复制按钮
@@ -779,7 +811,10 @@ export function buildGitHubReadmeDocument(
         }, 1800);
       });
     })(preEl, btn, holder);
-    holder.appendChild(btn);
+    var dock = document.createElement("div");
+    dock.className = "code-copy-dock";
+    dock.appendChild(btn);
+    holder.appendChild(dock);
   }
 
   var lastH = 0;
@@ -845,14 +880,19 @@ export function buildGitHubReadmeDocument(
       if (href.charAt(0) === "#") {
         ev.preventDefault();
         var rawId = href.slice(1);
+        var cleanAnchor = rawId;
+        try { cleanAnchor = decodeURIComponent(rawId); } catch (e) {}
+        cleanAnchor = cleanAnchor.replace(/^user-content-/i, "");
         if (a.classList && a.classList.contains("anchor")) {
-          var cleanAnchor = rawId;
-          try { cleanAnchor = decodeURIComponent(rawId); } catch (e) {}
-          cleanAnchor = cleanAnchor.replace(/^user-content-/i, "");
           try { window.webkit.messageHandlers.copyAnchor.postMessage(cleanAnchor); } catch (e) {}
           return;
         }
-        locateAnchor(rawId);
+        if (isScrollable) {
+          locateAnchor(cleanAnchor);
+        } else {
+          // 首页内嵌 WebView 禁用内部滚动，交由宿主原生推入沉浸式可滚阅读页并秒跳至该锚点
+          try { window.webkit.messageHandlers.openAnchor.postMessage(cleanAnchor); } catch (e) {}
+        }
         return;
       }
       ev.preventDefault();
@@ -907,22 +947,28 @@ export function GitHubReadmeWebView({
   branch,
   readmePath = "README.md",
   initialAnchor,
+  scrollable = false,
+  scrollRequest = null,
   isPrivate = false,
   onImageTap,
   onLinkTap,
   onCodeCopy,
   onAnchorCopy,
+  onAnchorTap,
 }: {
   html: string
   fullName: string
   branch: string
   readmePath?: string
   initialAnchor?: string
+  scrollable?: boolean
+  scrollRequest?: { anchor: string; seq: number } | null
   isPrivate?: boolean
   onImageTap?: (url: string) => void
   onLinkTap?: (url: string) => void
   onCodeCopy?: (code: string) => void
   onAnchorCopy?: (anchor: string) => void
+  onAnchorTap?: (anchor: string) => void
 }) {
   const rewrittenHtml = useMemo(
     () => sanitizeAndRewriteReadmeHtml(html, fullName, branch, readmePath),
@@ -932,16 +978,16 @@ export function GitHubReadmeWebView({
     () =>
       new WebViewController({
         settings: {
-          isScrollEnabled: false,
-          bounces: false,
+          isScrollEnabled: scrollable,
+          bounces: scrollable,
           showsHorizontalScrollIndicator: false,
-          showsVerticalScrollIndicator: false,
+          showsVerticalScrollIndicator: scrollable,
           isOpaque: false,
           backgroundColor: "rgba(0,0,0,0)",
           underPageBackgroundColor: "rgba(0,0,0,0)",
         },
       }),
-    [rewrittenHtml, isPrivate, initialAnchor]
+    [rewrittenHtml, isPrivate, initialAnchor, scrollable]
   )
 
   const [height, setHeight] = useState(220)
@@ -955,6 +1001,8 @@ export function GitHubReadmeWebView({
   onCodeCopyRef.current = onCodeCopy
   const onAnchorCopyRef = useRef(onAnchorCopy)
   onAnchorCopyRef.current = onAnchorCopy
+  const onAnchorTapRef = useRef(onAnchorTap)
+  onAnchorTapRef.current = onAnchorTap
 
   async function startLoad() {
     if (disposedRef.current || loadedCtrlRef.current === controller) return
@@ -1008,16 +1056,27 @@ export function GitHubReadmeWebView({
         }
         onAnchorCopyRef.current?.(anchor)
       })
+      await controller.addScriptMessageHandler("openAnchor", (val: unknown) => {
+        if (disposedRef.current) return
+        const anchor = String(val || "").trim()
+        if (anchor) onAnchorTapRef.current?.(anchor)
+      })
       let bodyHtml = rewrittenHtml
       if (isPrivate) {
         bodyHtml = await inlinePrivateRepoImages(bodyHtml, fullName, branch, () => disposedRef.current)
       }
       if (disposedRef.current) return
-      await controller.loadHTML(buildGitHubReadmeDocument(bodyHtml, undefined, initialAnchor), "about:blank")
+      await controller.loadHTML(buildGitHubReadmeDocument(bodyHtml, undefined, initialAnchor, scrollable), "about:blank")
     } catch {
       // 忽略页面关闭时的加载中断
     }
   }
+
+  useEffect(() => {
+    if (!scrollable || !scrollRequest?.anchor) return
+    const expr = `window.__scriptgitLocateAnchor && window.__scriptgitLocateAnchor(${JSON.stringify(scrollRequest.anchor)})`
+    void controller.evaluateJavaScript(expr).catch(() => {})
+  }, [controller, scrollable, scrollRequest?.seq])
 
   useEffect(() => {
     disposedRef.current = false
@@ -1032,6 +1091,17 @@ export function GitHubReadmeWebView({
       controller.dispose()
     }
   }, [controller])
+
+  if (scrollable) {
+    return (
+      <WebView
+        key={`readme-scroll-${fullName}-${branch}-${isPrivate ? "priv" : "pub"}-${rewrittenHtml.length}`}
+        controller={controller}
+        onAppear={() => void startLoad()}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+      />
+    )
+  }
 
   return (
     <VStack
