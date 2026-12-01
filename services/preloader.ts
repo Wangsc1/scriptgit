@@ -38,7 +38,7 @@ import {
 import {
   clearDetailCaches,
   getGistSnapshot,
-  getOrFetchRepoReadme,
+  getOrFetchRepoReadmeHtml,
   getRepoSnapshot,
   saveGistSnapshot,
   saveRepoSnapshot,
@@ -148,13 +148,13 @@ async function warmTopRepos(
   for (const repo of targets) {
     if (seq !== runSeq) return
     const existing = getRepoSnapshot(repo.fullName)
-    if (existing && existing.readmeLoaded && Date.now() - existing.updatedAt < 15_000) continue
+    if (existing && existing.readmeLoaded && existing.readmeHtml !== undefined && Date.now() - existing.updatedAt < 15_000) continue
     const branch = repo.defaultBranch || "main"
-    // 分两步温和预热，并复用 getOrFetchRepoReadme 避免与用户点击进入产生重复请求
+    // 分两步温和预热，并复用 getOrFetchRepoReadmeHtml 避免与用户点击进入产生重复请求
     const [detailRes, branchesRes, readmeRes] = await Promise.allSettled([
       repo.fork && !repo.parent ? getRepo(repo.fullName) : Promise.resolve(repo),
       listRepoBranchDetails(repo.fullName),
-      getOrFetchRepoReadme(repo.fullName, branch, false),
+      getOrFetchRepoReadmeHtml(repo.fullName, branch, false),
     ])
     if (seq !== runSeq) return
     const summaryRes = await Promise.allSettled([
@@ -172,7 +172,8 @@ async function warmTopRepos(
       branches: branchList,
       branch,
       summary: summaryRes[0].status === "fulfilled" ? summaryRes[0].value : null,
-      readme: rm ? { path: rm.path, content: rm.content } : null,
+      readme: null,
+      readmeHtml: rm ? { path: rm.path, html: rm.html } : null,
       readmeLoaded: readmeRes.status === "fulfilled",
       starred: starredSet.has(repo.fullName.toLowerCase()),
     })

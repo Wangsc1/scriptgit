@@ -1568,6 +1568,57 @@ export async function getRepoReadme(
   }
 }
 
+/** 读取 GitHub 服务端官方渲染的 README 成品 HTML（与 github.com 网页版一致；仅 404 返回 null，偶发波动自动重试一次） */
+export async function getRepoReadmeHtml(
+  fullName: string,
+  ref?: string
+): Promise<{ path: string; html: string } | null> {
+  const qs = ref ? `?ref=${encodeURIComponent(ref)}` : ""
+  const url = `${API_BASE}/repos/${encodeRepo(fullName)}/readme${qs}`
+  const attemptFetch = async (): Promise<{ path: string; html: string } | null> => {
+    const token = getToken()
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github.html+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if (token) headers.Authorization = `Bearer ${token}`
+    const res = await fetch(url, {
+      method: "GET",
+      headers,
+      timeout: 20,
+      debugLabel: "scriptgit GitHub API",
+    })
+    if (res.status === 404) return null
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`
+      try {
+        const err = typeof res.text === "function" ? JSON.parse((await res.text()) || "{}") : await res.json()
+        if (err?.message) msg = String(err.message)
+      } catch {
+        // 忽略错误体解析失败
+      }
+      const error = new Error(`读取 README 失败（HTTP ${res.status}）：${msg}`) as Error & { status: number }
+      error.status = res.status
+      throw error
+    }
+    const html = typeof res.text === "function" ? await res.text() : String((await res.json())?.content || "")
+    const pathMatch = html.match(/data-path=["']([^"']+)["']/i)
+    return {
+      path: pathMatch?.[1] || "README.md",
+      html,
+    }
+  }
+
+  try {
+    return await attemptFetch()
+  } catch (e: any) {
+    const status = Number(e?.status || 0)
+    if (status === 404 || status === 401 || status === 403) throw e
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    return await attemptFetch()
+  }
+}
+
 /** 在远端分支创建新文本文件并提交 */
 export async function createRepoTextFile(
   fullName: string,

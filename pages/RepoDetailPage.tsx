@@ -26,7 +26,6 @@ import {
   VStack,
   ZStack,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type VirtualNode,
@@ -68,16 +67,19 @@ import {
   togglePinnedRepo,
   writeCachedRepos,
 } from "../services/remoteStore"
-import { deleteRepoSnapshot, getOrFetchRepoReadme, getRepoSnapshot, saveRepoSnapshot } from "../services/detailCache"
+import {
+  deleteRepoSnapshot,
+  getOrFetchRepoReadmeHtml,
+  getRepoSnapshot,
+  saveRepoSnapshot,
+} from "../services/detailCache"
 import { canAdminRepo, canWriteRepo } from "../utils/github"
+import { parseGitHubShareInput } from "../utils/githubUrlRouter"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
-import {
-  buildGitHubMarkdownListBlocks,
-  renderGitHubMarkdownListRows,
-} from "../components/GitHubMarkdown"
+import { GitHubReadmeWebView } from "../components/GitHubReadmeWebView"
 import { ImageViewer } from "../components/ImageViewer"
 import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
@@ -257,7 +259,7 @@ export function RepoDetailPage({
     branches: GitHubBranch[]
     branch: string
     summary: RepoHomeSummary | null
-    readme: { path: string; content: string } | null
+    readmeHtml: { path: string; html: string } | null
     readmeLoaded: boolean
     readmeLoading: boolean
     readmeError: string | null
@@ -272,9 +274,9 @@ export function RepoDetailPage({
     branches: seedBranches,
     branch: seedBranch,
     summary: cachedSnap?.summary ?? null,
-    readme: cachedSnap?.readme ?? null,
-    readmeLoaded: cachedSnap?.readmeLoaded ?? false,
-    readmeLoading: !(cachedSnap?.readmeLoaded),
+    readmeHtml: cachedSnap?.readmeHtml ?? null,
+    readmeLoaded: Boolean(cachedSnap?.readmeLoaded && cachedSnap.readmeHtml !== undefined),
+    readmeLoading: !(cachedSnap?.readmeLoaded && cachedSnap.readmeHtml !== undefined),
     readmeError: null,
     starred: initialStarred !== undefined ? Boolean(initialStarred) : Boolean(cachedSnap?.starred),
     subscription: cachedSnap?.subscription ?? "participating",
@@ -290,7 +292,7 @@ export function RepoDetailPage({
     branches,
     branch,
     summary,
-    readme,
+    readmeHtml,
     readmeLoaded,
     readmeLoading,
     readmeError,
@@ -324,8 +326,8 @@ export function RepoDetailPage({
   const languagesLoadedRef = useRef(false)
   const [syncingFork, setSyncingFork] = useState(false)
   const [subBusy, setSubBusy] = useState(false)
-  // 若首次推入且尚无快照，等待 iOS ~260ms 推入动画结束后再把 README 挂载进 List，避免动画中途排版掉帧
-  const [readmeRenderReady, setReadmeRenderReady] = useState(() => Boolean(cachedSnap?.readme))
+  // 若首次推入且尚无快照，等待 iOS ~240ms 推入动画结束后再把 README 挂载进 List，避免动画中途抢占主线程
+  const [readmeRenderReady, setReadmeRenderReady] = useState(() => Boolean(cachedSnap?.readmeHtml))
 
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
@@ -334,8 +336,8 @@ export function RepoDetailPage({
   branchRef.current = branch
   const readmeLoadedRef = useRef(readmeLoaded)
   readmeLoadedRef.current = readmeLoaded
-  const readmeRef = useRef(readme)
-  readmeRef.current = readme
+  const readmeHtmlRef = useRef(readmeHtml)
+  readmeHtmlRef.current = readmeHtml
 
   useEffect(() => {
     if (readmeRenderReady) return
@@ -361,7 +363,13 @@ export function RepoDetailPage({
     aliveRef.current = true
     const snap = getRepoSnapshot(fullName)
     const missingForkParent = Boolean(snap?.repo?.fork && !snap.repo.parent?.fullName)
-    const freshSnap = Boolean(snap && snap.readmeLoaded && Date.now() - snap.updatedAt < 15_000 && !missingForkParent)
+    const freshSnap = Boolean(
+      snap &&
+        snap.readmeLoaded &&
+        snap.readmeHtml !== undefined &&
+        Date.now() - snap.updatedAt < 15_000 &&
+        !missingForkParent
+    )
     if (!freshSnap) {
       void loadAll(branchRef.current, Boolean(snap))
     }
@@ -389,13 +397,19 @@ export function RepoDetailPage({
     }
     try {
       // 第一波（5 个核心并发，避免瞬时 9+ 请求在移动网络下引发连接重置）：
-      // README 与基础仓库信息第一时间同时发出，且 README 一返回立即渲染展示
-      const readmePromise = getOrFetchRepoReadme(fullName, initialRef, forceReadme)
+      // GitHub 官方渲染 README HTML 与基础仓库信息第一时间同时发出，返回即刻渲染
+      const readmePromise = getOrFetchRepoReadmeHtml(fullName, initialRef, forceReadme)
       void readmePromise
         .then((rm) => {
           if (!aliveRef.current || seq !== loadSeqRef.current) return
+          const prev = readmeHtmlRef.current
+          const nextVal = rm
+            ? prev && prev.path === rm.path && prev.html === rm.html
+              ? prev
+              : { path: rm.path, html: rm.html }
+            : null
           patchView({
-            readme: rm ? { path: rm.path, content: rm.content } : null,
+            readmeHtml: nextVal,
             readmeLoaded: true,
             readmeLoading: false,
             readmeError: null,
@@ -445,24 +459,23 @@ export function RepoDetailPage({
         nextBranch === initialRef ||
         (!initialRef && nextBranch === defaultName)
 
-      let nextReadme = readmeRef.current
+      let nextReadmeHtml = readmeHtmlRef.current
       let nextReadmeLoaded = readmeLoadedRef.current
       let nextReadmeError: string | null = null
       if (readmeRes.status === "fulfilled") {
         const rm = readmeRes.value
         if (rm) {
-          // 保持对象引用稳定，避免 README 内容未变时触发二次 Markdown 分块计算
-          nextReadme =
-            nextReadme && nextReadme.path === rm.path && nextReadme.content === rm.content
-              ? nextReadme
-              : { path: rm.path, content: rm.content }
+          nextReadmeHtml =
+            nextReadmeHtml && nextReadmeHtml.path === rm.path && nextReadmeHtml.html === rm.html
+              ? nextReadmeHtml
+              : { path: rm.path, html: rm.html }
         } else {
-          nextReadme = null
+          nextReadmeHtml = null
         }
         nextReadmeLoaded = true
         nextReadmeError = null
       } else if (!readmeLoadedRef.current) {
-        nextReadme = null
+        nextReadmeHtml = null
         nextReadmeError = String(readmeRes.reason?.message || readmeRes.reason || "README 读取失败")
       }
 
@@ -474,7 +487,7 @@ export function RepoDetailPage({
         subscription: nextSub,
         branches: branchList,
         branch: nextBranch,
-        readme: nextReadme,
+        readmeHtml: nextReadmeHtml,
         readmeLoaded: nextReadmeLoaded,
         readmeLoading: needBranchReadme,
         readmeError: needBranchReadme ? null : nextReadmeError,
@@ -485,7 +498,7 @@ export function RepoDetailPage({
       const shouldCompareFork = Boolean(activeRepo?.fork && activeRepo.parent?.fullName && nextBranch)
       const [summaryRes, fixReadmeRes, forkRes] = await Promise.allSettled([
         getRepoHomeSummary(fullName, nextBranch || undefined, activeRepo?.openIssuesCount),
-        needBranchReadme ? getOrFetchRepoReadme(fullName, nextBranch, true) : Promise.resolve(undefined),
+        needBranchReadme ? getOrFetchRepoReadmeHtml(fullName, nextBranch, true) : Promise.resolve(undefined),
         shouldCompareFork
           ? compareForkWithUpstream(
               fullName,
@@ -501,7 +514,7 @@ export function RepoDetailPage({
       if (needBranchReadme) {
         if (fixReadmeRes.status === "fulfilled" && fixReadmeRes.value !== undefined) {
           const rm = fixReadmeRes.value
-          nextReadme = rm ? { path: rm.path, content: rm.content } : null
+          nextReadmeHtml = rm ? { path: rm.path, html: rm.html } : null
           nextReadmeLoaded = true
           nextReadmeError = null
         } else if (fixReadmeRes.status === "rejected" && !nextReadmeLoaded) {
@@ -513,7 +526,7 @@ export function RepoDetailPage({
 
       patchView({
         summary: nextSummary,
-        readme: nextReadme,
+        readmeHtml: nextReadmeHtml,
         readmeLoaded: nextReadmeLoaded,
         readmeError: nextReadmeError,
         forkStatus: nextForkStatus,
@@ -528,7 +541,8 @@ export function RepoDetailPage({
           branches: branchList.length > 0 ? branchList : nextBranch ? [{ name: nextBranch, sha: "", protected: false }] : [],
           branch: nextBranch,
           summary: nextSummary,
-          readme: nextReadme,
+          readme: null,
+          readmeHtml: nextReadmeHtml,
           readmeLoaded: nextReadmeLoaded,
           starred: nextStarred,
           subscription: nextSub,
@@ -552,16 +566,16 @@ export function RepoDetailPage({
     const targetBranch = (branchRef.current || repo?.defaultBranch || "").trim() || undefined
     patchView({ readmeLoading: true, readmeError: null })
     try {
-      const rm = await getOrFetchRepoReadme(fullName, targetBranch, true)
+      const rm = await getOrFetchRepoReadmeHtml(fullName, targetBranch, true)
       if (!aliveRef.current) return
-      const nextReadme = rm ? { path: rm.path, content: rm.content } : null
+      const nextReadmeHtml = rm ? { path: rm.path, html: rm.html } : null
       patchView({
-        readme: nextReadme,
+        readmeHtml: nextReadmeHtml,
         readmeLoaded: true,
         readmeLoading: false,
         readmeError: null,
       })
-      persistSnapshot({ readme: nextReadme, readmeLoaded: true })
+      persistSnapshot({ readmeHtml: nextReadmeHtml, readmeLoaded: true })
     } catch (e: any) {
       if (!aliveRef.current) return
       patchView({
@@ -575,7 +589,7 @@ export function RepoDetailPage({
     repo: GitHubRepo
     branch: string
     summary: RepoHomeSummary | null
-    readme: { path: string; content: string } | null
+    readmeHtml: { path: string; html: string } | null
     readmeLoaded: boolean
     starred: boolean
     subscription: GitHubSubscriptionLevel
@@ -590,7 +604,8 @@ export function RepoDetailPage({
       branches: branches.length > 0 ? branches : activeBranch ? [{ name: activeBranch, sha: "", protected: false }] : [],
       branch: activeBranch,
       summary: overrides && "summary" in overrides ? (overrides.summary ?? null) : summary,
-      readme: overrides && "readme" in overrides ? (overrides.readme ?? null) : readme,
+      readme: null,
+      readmeHtml: overrides && "readmeHtml" in overrides ? (overrides.readmeHtml ?? null) : readmeHtml,
       readmeLoaded: overrides?.readmeLoaded ?? readmeLoadedRef.current,
       starred: overrides?.starred ?? starred,
       subscription: overrides?.subscription ?? subscription,
@@ -603,7 +618,7 @@ export function RepoDetailPage({
     patchView({ branch: nextBranch, readmeLoading: true, readmeError: null })
     const [commitRes, readmeRes] = await Promise.allSettled([
       getBranchCommitStats(fullName, nextBranch),
-      getOrFetchRepoReadme(fullName, nextBranch, true),
+      getOrFetchRepoReadmeHtml(fullName, nextBranch, true),
     ])
     if (!aliveRef.current) return
     let nextSummary = summary
@@ -614,19 +629,19 @@ export function RepoDetailPage({
         latestCommit: commitRes.value.latestCommit,
       }
     }
-    let nextReadme: { path: string; content: string } | null = null
+    let nextReadmeHtml: { path: string; html: string } | null = null
     let nextReadmeLoaded = false
     let nextReadmeError: string | null = null
     if (readmeRes.status === "fulfilled") {
       const rm = readmeRes.value
-      nextReadme = rm ? { path: rm.path, content: rm.content } : null
+      nextReadmeHtml = rm ? { path: rm.path, html: rm.html } : null
       nextReadmeLoaded = true
     } else {
       nextReadmeError = String(readmeRes.reason?.message || readmeRes.reason || "README 读取失败")
     }
     patchView({
       summary: nextSummary,
-      readme: nextReadme,
+      readmeHtml: nextReadmeHtml,
       readmeLoaded: nextReadmeLoaded,
       readmeError: nextReadmeError,
       readmeLoading: false,
@@ -634,7 +649,7 @@ export function RepoDetailPage({
     persistSnapshot({
       branch: nextBranch,
       summary: nextSummary,
-      readme: nextReadme,
+      readmeHtml: nextReadmeHtml,
       readmeLoaded: nextReadmeLoaded,
     })
   }
@@ -643,7 +658,7 @@ export function RepoDetailPage({
     setPinned(isRepoPinned(fullName))
     const snap = getRepoSnapshot(fullName)
     const missingForkParent = Boolean(snap?.repo?.fork && !snap.repo.parent?.fullName)
-    if (snap && snap.readmeLoaded && Date.now() - snap.updatedAt < 15_000 && !missingForkParent) return
+    if (snap && snap.readmeLoaded && snap.readmeHtml !== undefined && Date.now() - snap.updatedAt < 15_000 && !missingForkParent) return
     void loadAll(branchRef.current, true)
   }
 
@@ -1074,21 +1089,34 @@ export function RepoDetailPage({
   const renderMemberRepoDestination = (target: GitHubRepo) => (
     <RepoDetailPage key={target.fullName} fullName={target.fullName} initialRepo={target} />
   )
+  function handleTapReadmeLink(url: string) {
+    const clean = String(url || "").trim()
+    if (!clean) return
+    // GitHub 仓库/用户/Topic 主页链接优先在应用内原生跳转，其余外链（含 /blob/ 文件、文档、官网）用 Safari 打开
+    const parsed = parseGitHubShareInput(clean)
+    if (
+      parsed &&
+      parsed.kind === "repo" &&
+      !/\/(?:blob|tree|raw|wiki|compare)\//i.test(clean) &&
+      parsed.fullName.toLowerCase() !== fullName.toLowerCase()
+    ) {
+      setNavTarget({ kind: "repo", fullName: parsed.fullName })
+      return
+    }
+    if (parsed && parsed.kind === "profile") {
+      setNavTarget({ kind: "owner", login: parsed.login })
+      return
+    }
+    if (parsed && parsed.kind === "topic") {
+      setNavTarget({ kind: "topic", topic: parsed.topic })
+      return
+    }
+    if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+      void Safari.openURL(clean)
+    }
+  }
+
   const readmeBranch = branch || repo?.defaultBranch || "HEAD"
-  const latestRelTag = summary?.latestRelease?.tagName
-  const readmeBlocks = useMemo(
-    () =>
-      readme && readmeRenderReady
-        ? buildGitHubMarkdownListBlocks(readme.content, fullName, readmeBranch, {
-            fullName,
-            stars: repo?.stargazersCount,
-            forks: repo?.forksCount,
-            latestRelease: latestRelTag,
-            license: hasLicense ? licenseLabel : undefined,
-          })
-        : [],
-    [readme, readmeRenderReady, fullName, readmeBranch, repo?.stargazersCount, repo?.forksCount, latestRelTag, hasLicense, licenseLabel]
-  )
 
   return (
     <List
@@ -1927,18 +1955,25 @@ export function RepoDetailPage({
           <HStack alignment="center" spacing={6}>
             <Image systemName="doc.text" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />
             <Text font={13} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} textCase={null}>
-              {readme?.path || "README.md"}
+              {readmeHtml?.path || "README.md"}
             </Text>
           </HStack>
         }
       >
-        {(readmeLoading && !readme) || (readme && !readmeRenderReady) ? (
+        {(readmeLoading && !readmeHtml) || (readmeHtml && !readmeRenderReady) ? (
           <HStack spacing={8} padding={{ vertical: 4 }}>
             <ProgressView />
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>读取 README…</Text>
           </HStack>
-        ) : readme ? (
-          renderGitHubMarkdownListRows(readmeBlocks, (url) => void handleTapReadmeImage(url))
+        ) : readmeHtml ? (
+          <GitHubReadmeWebView
+            html={readmeHtml.html}
+            fullName={fullName}
+            branch={readmeBranch}
+            isPrivate={Boolean(repo?.private)}
+            onImageTap={(url) => void handleTapReadmeImage(url)}
+            onLinkTap={handleTapReadmeLink}
+          />
         ) : readmeError ? (
           <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
             <Text font={13} foregroundStyle={COLOR_RED}>

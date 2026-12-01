@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.40')
+    assert.equal(pkg.version, '2.41')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -369,9 +369,9 @@ async function main() {
     assert.ok(s2.includes('Releases'))
     assert.ok(s2.includes('README.md'), 'RepoDetailPage displays README section')
     const detailSrc = fs.readFileSync(path.join(root, 'pages/RepoDetailPage.tsx'), 'utf8')
-    assert.ok(detailSrc.includes('getOrFetchRepoReadme'), 'RepoDetailPage fetches README via getOrFetchRepoReadme')
+    assert.ok(detailSrc.includes('getOrFetchRepoReadmeHtml'), 'RepoDetailPage fetches official rendered README HTML via getOrFetchRepoReadmeHtml')
     assert.ok(detailSrc.includes('重新加载 README'), 'RepoDetailPage provides explicit retry button on README error instead of faking empty state')
-    assert.ok(detailSrc.includes('renderGitHubMarkdownListRows'), 'RepoDetailPage renders README as lazy SwiftUI List rows')
+    assert.ok(detailSrc.includes('GitHubReadmeWebView'), 'RepoDetailPage renders official GitHub HTML via GitHubReadmeWebView')
     assert.ok(detailSrc.includes('getRepoHomeSummary'), 'RepoDetailPage fetches repo home summary stats')
     assert.ok(detailSrc.includes('handleForkRepo'), 'RepoDetailPage makes Fork button interactive')
     assert.ok(detailSrc.includes('canAdmin ?'), 'RepoDetailPage hides admin-only menu items for other users repos')
@@ -1436,6 +1436,34 @@ async function main() {
     const bannerBlock = hermesBlocks.find((b) => b.type === 'image')
     assert.ok(bannerBlock && bannerBlock.url === 'https://raw.githubusercontent.com/NousResearch/hermes-agent/main/assets/banner.png')
     assert.equal(bannerBlock.widthHint, undefined, 'width="100%" is not misparsed as 100px fixed width')
+
+    // (17) v2.41 GitHub 官方 HTML README 渲染器回归：相对图片/srcset/链接重写、Accept: vnd.github.html+json 与透明自适应 WebView 配置
+    const { rewriteGitHubReadmeHtml, buildGitHubReadmeDocument } = load('components/GitHubReadmeWebView.tsx')
+    const sub2Html = `<div align="center"><img src="assets/logo.svg" width="128"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/partners/banners/wandapi-en-dark.svg"><img src="assets/partners/banners/wandapi-en.svg" width="100%"></picture><a href="README_CN.md">中文</a></div>`
+    const rewritten = rewriteGitHubReadmeHtml(sub2Html, 'Wei-Shaw/sub2api', 'main')
+    assert.ok(rewritten.includes('src="https://raw.githubusercontent.com/Wei-Shaw/sub2api/main/assets/logo.svg"'), 'Relative SVG img src rewrites to raw.githubusercontent.com')
+    assert.ok(rewritten.includes('srcset="https://raw.githubusercontent.com/Wei-Shaw/sub2api/main/assets/partners/banners/wandapi-en-dark.svg"'), 'Dark <source srcset> rewrites to raw.githubusercontent.com')
+    assert.ok(rewritten.includes('href="https://github.com/Wei-Shaw/sub2api/blob/main/README_CN.md"'), 'Relative link href rewrites to github.com blob URL')
+    const fullDoc = buildGitHubReadmeDocument(rewritten)
+    assert.ok(fullDoc.includes('ResizeObserver') && fullDoc.includes('readmeHeight') && fullDoc.includes('table-wrap'), 'HTML wrapper includes height sync and scrollable table wrapper')
+
+    let htmlAcceptHeader = ''
+    global.fetch = async (url, init) => {
+      if (url.includes('/Wei-Shaw/sub2api/readme')) {
+        htmlAcceptHeader = init.headers.Accept
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map([['content-type', 'application/vnd.github.html+json; charset=utf-8']]),
+          text: async () => '<div id="readme" data-path="README.md"><article><h1>Sub2API</h1></article></div>',
+        }
+      }
+      return { ok: true, status: 200, headers: new Map(), text: async () => '[]', json: async () => [] }
+    }
+    const rmHtml = await ghApi.getRepoReadmeHtml('Wei-Shaw/sub2api', 'main')
+    assert.equal(htmlAcceptHeader, 'application/vnd.github.html+json')
+    assert.equal(rmHtml.path, 'README.md')
+    assert.ok(rmHtml.html.includes('<h1>Sub2API</h1>'))
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

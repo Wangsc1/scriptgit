@@ -13,7 +13,7 @@ import type {
   GitHubSubscriptionLevel,
 } from "../types/github"
 import type { RepoHomeSummary } from "../api/githubApi"
-import { getRepoReadme } from "../api/githubApi"
+import { getRepoReadme, getRepoReadmeHtml } from "../api/githubApi"
 
 export interface RepoDetailSnapshot {
   repo: GitHubRepo
@@ -21,6 +21,7 @@ export interface RepoDetailSnapshot {
   branch: string
   summary: RepoHomeSummary | null
   readme: { path: string; content: string } | null
+  readmeHtml?: { path: string; html: string } | null
   readmeLoaded: boolean
   starred: boolean
   subscription?: GitHubSubscriptionLevel
@@ -35,11 +36,14 @@ export interface GistDetailSnapshot {
 }
 
 type ReadmeValue = { path: string; content: string; htmlUrl: string } | null
+type ReadmeHtmlValue = { path: string; html: string } | null
 
 const repoDetailCache = new Map<string, RepoDetailSnapshot>()
 const gistDetailCache = new Map<string, GistDetailSnapshot>()
 const readmeInFlight = new Map<string, Promise<ReadmeValue>>()
 const readmeFreshCache = new Map<string, { value: ReadmeValue; at: number }>()
+const readmeHtmlInFlight = new Map<string, Promise<ReadmeHtmlValue>>()
+const readmeHtmlFreshCache = new Map<string, { value: ReadmeHtmlValue; at: number }>()
 
 function readmeCacheKey(fullName: string, ref?: string): string {
   return `${fullName.toLowerCase()}::${(ref || "").trim()}`
@@ -90,6 +94,47 @@ export function prefetchRepoReadme(fullName: string, ref?: string): void {
   void getOrFetchRepoReadme(fullName, ref, false).catch(() => {})
 }
 
+/** 在途去重拉取 GitHub 官方渲染的 README HTML */
+export function getOrFetchRepoReadmeHtml(
+  fullName: string,
+  ref?: string,
+  force = false
+): Promise<ReadmeHtmlValue> {
+  const key = readmeCacheKey(fullName, ref)
+  if (!force) {
+    const fresh = readmeHtmlFreshCache.get(key)
+    if (fresh && Date.now() - fresh.at < 15_000) {
+      return Promise.resolve(fresh.value)
+    }
+    const pending = readmeHtmlInFlight.get(key)
+    if (pending) return pending
+  }
+  const promise = getRepoReadmeHtml(fullName, ref)
+    .then((res) => {
+      readmeHtmlFreshCache.set(key, { value: res, at: Date.now() })
+      while (readmeHtmlFreshCache.size > 30) {
+        const oldest = readmeHtmlFreshCache.keys().next().value
+        if (oldest === undefined) break
+        readmeHtmlFreshCache.delete(oldest)
+      }
+      return res
+    })
+    .finally(() => {
+      if (readmeHtmlInFlight.get(key) === promise) {
+        readmeHtmlInFlight.delete(key)
+      }
+    })
+  readmeHtmlInFlight.set(key, promise)
+  return promise
+}
+
+/** 静默预取 GitHub 官方渲染的 README HTML（点击仓库行准备转场时触发） */
+export function prefetchRepoReadmeHtml(fullName: string, ref?: string): void {
+  const snap = getRepoSnapshot(fullName)
+  if (snap && snap.readmeLoaded && snap.readmeHtml !== undefined && Date.now() - snap.updatedAt < 15_000) return
+  void getOrFetchRepoReadmeHtml(fullName, ref, false).catch(() => {})
+}
+
 export function getRepoSnapshot(fullName: string): RepoDetailSnapshot | undefined {
   return repoDetailCache.get(fullName.toLowerCase())
 }
@@ -138,4 +183,6 @@ export function clearDetailCaches(): void {
   gistDetailCache.clear()
   readmeInFlight.clear()
   readmeFreshCache.clear()
+  readmeHtmlInFlight.clear()
+  readmeHtmlFreshCache.clear()
 }
