@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.39')
+    assert.equal(pkg.version, '2.40')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1419,6 +1419,23 @@ async function main() {
     assert.equal(badgeBlock.items[2].label, 'TRENDSHIFT · Kotlin')
     assert.equal(badgeBlock.items[2].message, '#1 Kotlin Repository of the Day')
     assert.equal(badgeBlock.items[2].linkUrl, 'https://trendshift.io/repositories/338664')
+
+    // (16) v2.40 AIStudio2API 全家桶 + hermes-agent 100% 横幅回归：<a><img src="rel"></a> 走 raw、&shy; 解码、width="100%" 不误判为 100px
+    const familyHtml = `<table><tr><td width="33%"><p align="center"><a href="https://github.com/Mag1cFall/AIStudio2API"><img src="build/appicon.png" width="72" alt="AIStudio2API"></a><br><a href="https://github.com/Mag1cFall/AIStudio2API"><b>AIStudio&shy;2API</b></a></p>官方 WAA proof 由 Camou&shy;fox 生成</td></tr></table>`
+    const familyBlocks = buildGitHubMarkdownListBlocks(familyHtml, 'Mag1cFall/AIStudio2API', 'main')
+    const fRow = familyBlocks.find((b) => b.type === 'gallery')
+    assert.ok(fRow && fRow.cells.length === 1)
+    assert.equal(fRow.cells[0].imageUrl, 'https://raw.githubusercontent.com/Mag1cFall/AIStudio2API/main/build/appicon.png', 'Linked relative <img> resolves to raw.githubusercontent.com instead of /blob/')
+    assert.equal(fRow.cells[0].widthHint, 72)
+    assert.equal(fRow.cells[0].title, 'AIStudio2API', '&shy; HTML entity is decoded cleanly')
+    assert.equal(fRow.cells[0].subtitle, '官方 WAA proof 由 Camoufox 生成')
+    assert.equal(fRow.cells[0].linkUrl, 'https://github.com/Mag1cFall/AIStudio2API')
+
+    const hermesBanner = `<p align="center"><img src="assets/banner.png" alt="Hermes Agent" width="100%"></p>`
+    const hermesBlocks = buildGitHubMarkdownListBlocks(hermesBanner, 'NousResearch/hermes-agent', 'main')
+    const bannerBlock = hermesBlocks.find((b) => b.type === 'image')
+    assert.ok(bannerBlock && bannerBlock.url === 'https://raw.githubusercontent.com/NousResearch/hermes-agent/main/assets/banner.png')
+    assert.equal(bannerBlock.widthHint, undefined, 'width="100%" is not misparsed as 100px fixed width')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

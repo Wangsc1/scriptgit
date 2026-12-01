@@ -130,7 +130,8 @@ function extractImgMarkdown(tag: string, darkSrc?: string): string {
   const src = srcMatch[1]
   const altMatch = tag.match(/\balt=["']([^"']*)["']/i)
   const alt = altMatch ? altMatch[1] : ""
-  const widthMatch = tag.match(/\bwidth=["']?(\d+)(?:px)?["']?/i)
+  // 严格排除百分比宽度（如 width="100%"），仅提取像素定宽（24~280px）作为小图标尺寸提示
+  const widthMatch = tag.match(/\bwidth=["']?(\d+)(?:px)?(?=["'\s/>]|$)/i)
   const widthNum = widthMatch ? Number(widthMatch[1]) : 0
   const hints: string[] = []
   if (widthNum >= 24 && widthNum <= 280) {
@@ -143,6 +144,46 @@ function extractImgMarkdown(tag: string, darkSrc?: string): string {
     return `![${alt}](${src} "${hints.join(" ")}")`
   }
   return `![${alt}](${src})`
+}
+
+function decodeHtmlEntities(text: string): string {
+  const named: Record<string, string> = {
+    shy: "",
+    nbsp: " ",
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: "\"",
+    apos: "'",
+    middot: "·",
+    bull: "•",
+    mdash: "—",
+    ndash: "–",
+    hellip: "…",
+    copy: "©",
+    reg: "®",
+    trade: "™",
+    rarr: "→",
+    larr: "←",
+    harr: "↔",
+  }
+  return text.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z]+));/g, (full, hex?: string, dec?: string, name?: string) => {
+    if (hex) {
+      const cp = parseInt(hex, 16)
+      if (cp === 0x00ad) return ""
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full
+    }
+    if (dec) {
+      const cp = parseInt(dec, 10)
+      if (cp === 173) return ""
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full
+    }
+    if (name) {
+      const key = name.toLowerCase()
+      if (Object.prototype.hasOwnProperty.call(named, key)) return named[key]
+    }
+    return full
+  })
 }
 
 function convertPictureTag(block: string): string {
@@ -167,17 +208,28 @@ function convertPictureTag(block: string): string {
 export interface ParsedGalleryCell {
   imageUrl?: string
   darkImageUrl?: string
+  widthHint?: number
   title?: string
   subtitle?: string
+  linkUrl?: string
   colspan?: number
 }
 
 const CELL_IMG_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/
+const CELL_LINK_RE = /\[([^\[\]]+)\]\((https?:\/\/[^)\s]+)\)/
 
 function parseDarkHintFromTitle(title?: string): string | undefined {
   if (!title) return undefined
   const m = title.match(/\bdark=(\S+)/)
   return m ? m[1] : undefined
+}
+
+function parseWidthHintFromTitle(title?: string): number | undefined {
+  if (!title) return undefined
+  const m = title.match(/\bw=(\d+)\b/)
+  if (!m) return undefined
+  const n = Number(m[1])
+  return Number.isFinite(n) && n >= 24 && n <= 280 ? n : undefined
 }
 
 function stripInlineMarkdownMarks(text: string): string {
@@ -223,6 +275,7 @@ function convertHtmlTables(markdown: string): string {
           const imgMatch = cell.content.match(CELL_IMG_RE)
           const imageUrl = imgMatch ? imgMatch[2] : undefined
           const darkImageUrl = imgMatch ? parseDarkHintFromTitle(imgMatch[3]) : undefined
+          const widthHint = imgMatch ? parseWidthHintFromTitle(imgMatch[3]) : undefined
           const textOnly = cell.content
             .replace(/\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)/g, "")
             .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
@@ -234,17 +287,26 @@ function convertHtmlTables(markdown: string): string {
             .filter(Boolean)
           let title: string | undefined
           let subtitle: string | undefined
+          let linkUrl: string | undefined
+          const titleLink = textLines[0]?.match(CELL_LINK_RE)
+          if (titleLink) linkUrl = titleLink[2]
+          if (!linkUrl) {
+            const wrappedImgLink = cell.content.match(/\[!\[[^\]]*\]\([^)]+\)\]\((https?:\/\/[^)\s]+)\)/)
+            if (wrappedImgLink) linkUrl = wrappedImgLink[1]
+          }
           if (textLines.length === 1) {
             title = stripInlineMarkdownMarks(textLines[0])
           } else if (textLines.length >= 2) {
             title = stripInlineMarkdownMarks(textLines[0])
-            subtitle = textLines.slice(1).map(stripInlineMarkdownMarks).join(" · ")
+            subtitle = textLines.slice(1).map(stripInlineMarkdownMarks).join(" ")
           }
           const item: ParsedGalleryCell = {}
           if (imageUrl) item.imageUrl = imageUrl
           if (darkImageUrl) item.darkImageUrl = darkImageUrl
+          if (widthHint) item.widthHint = widthHint
           if (title) item.title = title
           if (subtitle) item.subtitle = subtitle
+          if (linkUrl) item.linkUrl = linkUrl
           if (cell.colspan > 1) item.colspan = cell.colspan
           return item
         })
@@ -319,7 +381,7 @@ function convertGitHubHtml(markdown: string): string {
     .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_match, body: string) => `\n\n${body.trim()}\n\n`)
     .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_match, body: string) => `\n- ${body.trim()}`)
     .replace(/<\/?(?:ul|ol|div|span)[^>]*>/gi, "\n")
-  return dedentHtmlLines(converted)
+  return dedentHtmlLines(decodeHtmlEntities(converted))
 }
 
 function normalizeGitHubAlerts(markdown: string): string {
@@ -353,7 +415,7 @@ export function githubMarkdownForDisplay(
     .replace(/`+[^`\n]*`+/g, protect)
   result = normalizeGitHubAlerts(convertGitHubHtml(result))
     .replace(
-      /(!?)\[([^\]]*)\]\(([^)\s]+)(\s+["'][^"']*["'])?\)/g,
+      /(!?)\[([^\[\]]*)\]\(([^)\s]+)(\s+["'][^"']*["'])?\)/g,
       (_match, image: string, label: string, url: string, title = "") => {
         const resolvedUrl = resolveGitHubContentUrl(url, fullName, image === "!", ref)
         const resolvedTitle =

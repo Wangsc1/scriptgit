@@ -21,7 +21,7 @@ import {
 } from "scripting"
 import { githubMarkdownForDisplay, type ParsedGalleryCell } from "../utils/github"
 import { CARD_BORDER, SOFT_BG, formatCompactCount } from "../constants/theme"
-import { COLOR_LABEL, COLOR_ORANGE, COLOR_PURPLE, COLOR_SECONDARY_LABEL } from "../constants/colors"
+import { COLOR_ACCENT, COLOR_LABEL, COLOR_ORANGE, COLOR_PURPLE, COLOR_SECONDARY_LABEL } from "../constants/colors"
 
 const IMAGE_TOKEN_RE =
   /\[!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)\]\(([^)\s]+)\)|!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/g
@@ -602,7 +602,7 @@ function MarkdownImage({
           resizable={true}
           scaleToFit={true}
           aspectRatio={{ value: null, contentMode: "fit" }}
-          frame={{ width: widthHint, height: widthHint }}
+          frame={{ maxWidth: widthHint, maxHeight: widthHint }}
           clipShape={{ type: "rect", cornerRadius, style: "continuous" }}
           placeholder={<></>}
           onTapGesture={onTap ? () => onTap(activeUrl) : undefined}
@@ -655,13 +655,15 @@ function GalleryRowView({
             {row.map((cell, cellIdx) => {
               const activeImg =
                 scheme === "dark" && cell.darkImageUrl ? cell.darkImageUrl : cell.imageUrl
+              const isIconCard = Boolean(cell.widthHint && cell.widthHint <= 120)
+              const iconSize = isIconCard ? Math.min(64, Math.max(40, cell.widthHint!)) : 0
               return (
                 <VStack
                   key={`gc-${rowIdx}-${cellIdx}`}
-                  alignment="leading"
+                  alignment={isIconCard ? "center" : "leading"}
                   spacing={6}
                   padding={isSingleWide ? 10 : 8}
-                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  frame={{ maxWidth: "infinity", alignment: isIconCard ? "center" : "leading" }}
                   background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.tile} />}
                   overlay={
                     <RoundedRectangle
@@ -671,36 +673,62 @@ function GalleryRowView({
                   }
                 >
                   {activeImg ? (
-                    <Image
-                      imageUrl={activeImg}
-                      resizable={true}
-                      scaleToFit={true}
-                      aspectRatio={{ value: null, contentMode: "fit" }}
-                      clipShape={{ type: "rect", cornerRadius: 6, style: "continuous" }}
-                      frame={{
-                        maxWidth: "infinity",
-                        maxHeight: isSingleWide ? 260 : row.length === 2 ? 150 : 105,
-                        alignment: "center",
-                      }}
-                      placeholder={<></>}
-                      onTapGesture={onImageTap ? () => onImageTap(activeImg) : undefined}
-                    />
+                    isIconCard ? (
+                      <Image
+                        imageUrl={activeImg}
+                        resizable={true}
+                        scaleToFit={true}
+                        aspectRatio={{ value: null, contentMode: "fit" }}
+                        clipShape={{ type: "rect", cornerRadius: Math.round(iconSize * 0.22), style: "continuous" }}
+                        frame={{ width: iconSize, height: iconSize }}
+                        placeholder={<></>}
+                        onTapGesture={onImageTap ? () => onImageTap(activeImg) : undefined}
+                      />
+                    ) : (
+                      <Image
+                        imageUrl={activeImg}
+                        resizable={true}
+                        scaleToFit={true}
+                        aspectRatio={{ value: null, contentMode: "fit" }}
+                        clipShape={{ type: "rect", cornerRadius: 6, style: "continuous" }}
+                        frame={{
+                          maxWidth: "infinity",
+                          maxHeight: isSingleWide ? 260 : row.length === 2 ? 150 : 105,
+                          alignment: "center",
+                        }}
+                        placeholder={<></>}
+                        onTapGesture={onImageTap ? () => onImageTap(activeImg) : undefined}
+                      />
+                    )
                   ) : null}
                   {cell.title ? (
-                    <Text
-                      font={isSingleWide ? 14 : 12}
-                      fontWeight="semibold"
-                      foregroundStyle={COLOR_LABEL}
-                      lineLimit={2}
-                    >
-                      {cell.title}
-                    </Text>
+                    cell.linkUrl ? (
+                      <Button buttonStyle="plain" action={() => openBadgeLink(cell.linkUrl)}>
+                        <Text
+                          font={isSingleWide ? 14 : 12}
+                          fontWeight="semibold"
+                          foregroundStyle={COLOR_ACCENT}
+                          multilineTextAlignment={isIconCard ? "center" : "leading"}
+                        >
+                          {cell.title}
+                        </Text>
+                      </Button>
+                    ) : (
+                      <Text
+                        font={isSingleWide ? 14 : 12}
+                        fontWeight="semibold"
+                        foregroundStyle={COLOR_LABEL}
+                        multilineTextAlignment={isIconCard ? "center" : "leading"}
+                      >
+                        {cell.title}
+                      </Text>
+                    )
                   ) : null}
                   {cell.subtitle ? (
                     <Text
                       font={isSingleWide ? 12 : 11}
                       foregroundStyle={COLOR_SECONDARY_LABEL}
-                      lineLimit={3}
+                      frame={{ maxWidth: "infinity", alignment: "leading" }}
                     >
                       {cell.subtitle}
                     </Text>
