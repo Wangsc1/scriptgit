@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.53')
+    assert.equal(pkg.version, '2.54')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1594,8 +1594,8 @@ async function main() {
     const scrollDoc = webReadmeMod.buildGitHubReadmeDocument('<a name="user-content-lite"></a>', 'Nonce50', 'lite', true)
     assert.ok(scrollDoc.includes('code-copy-dock') && scrollDoc.includes('overflow-y: visible') && scrollDoc.includes('querySelector(\'[name="'), 'Scrollable doc uses standard document-flow scroll, [name=] anchor matching, and code-copy-dock shield')
 
-    // (23) v2.51 锚点首帧隐藏瞬间就位 + 原生文件下载识别 + 2–3 列表格不裁断文字
-    assert.ok(scrollDoc.includes('visibility:hidden') && scrollDoc.includes('locateAnchor(initialAnchor, true)') && scrollDoc.includes('wide-data-table') && scrollDoc.includes('compact-two-col'), 'Scrollable anchor doc hides initial top flash and wraps 2-3 col tables without horizontal clipping')
+    // (23) v2.51–v2.54 锚点首帧零延迟柔和淡入就位 + 原生文件下载识别 + 2–3 列表格不裁断文字
+    assert.ok(scrollDoc.includes('opacity:0') && scrollDoc.includes('locateAnchor(initialAnchor, true)') && scrollDoc.includes('wide-data-table') && scrollDoc.includes('compact-two-col'), 'Scrollable anchor doc fades in smoothly at target anchor without top flash and wraps 2-3 col tables without horizontal clipping')
     const dlMod = load('services/fileDownloader.ts')
     assert.equal(dlMod.isDirectDownloadUrl('https://aerial.qust.me/download/aerial-standard.apk'), true)
     assert.equal(dlMod.isDirectDownloadUrl('https://github.com/pengchujin/aerial-tv/releases/download/v2.22/aerial-standard.apk'), true)

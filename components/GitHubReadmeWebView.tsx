@@ -406,6 +406,7 @@ export function buildGitHubReadmeDocument(
     padding: 14px 16px 18px 16px;
     width: 100%;
     height: auto;
+    transition: opacity 0.12s ease-out;
   }
   .markdown-body > *:first-child,
   #readme-root > *:first-child { margin-top: 0 !important; }
@@ -699,7 +700,7 @@ export function buildGitHubReadmeDocument(
 </style>
 </head>
 <body>
-<div id="readme-root"${initialAnchor && scrollable ? ' style="visibility:hidden"' : ""}>${bodyHtml}</div>
+<div id="readme-root"${initialAnchor && scrollable ? ' style="opacity:0"' : ""}>${bodyHtml}</div>
 <script nonce="${safeNonce}">
 (function () {
   var root = document.getElementById("readme-root");
@@ -804,14 +805,14 @@ export function buildGitHubReadmeDocument(
     // 首帧在两拍 RAF 内确保 WebKit 完成首次 layout 后瞬时定位，再揭开 visibility，避免先闪顶部
     var revealAtAnchor = function () {
       if (!userInteracted) locateAnchor(initialAnchor, true);
-      root.style.visibility = "visible";
+      root.style.opacity = "1";
     };
     locateAnchor(initialAnchor, true);
     requestAnimationFrame(function () {
       if (!userInteracted) locateAnchor(initialAnchor, true);
       requestAnimationFrame(revealAtAnchor);
     });
-    setTimeout(revealAtAnchor, 120);
+    setTimeout(revealAtAnchor, 90);
     setTimeout(function () {
       if (!userInteracted) locateAnchor(initialAnchor, true);
     }, 380);
@@ -831,7 +832,7 @@ export function buildGitHubReadmeDocument(
     }
     setTimeout(function () { userInteracted = true; }, 2500);
   } else {
-    root.style.visibility = "visible";
+    root.style.opacity = "1";
   }
 
   // 为所有代码块（含 .highlight 与普通 <pre>）注入与 GitHub 网页版一致的右上角悬浮复制按钮
@@ -1084,50 +1085,57 @@ export function GitHubReadmeWebView({
         }
         return /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:|https?:|data:image\/)/i.test(target)
       }
-      await controller.addScriptMessageHandler("readmeHeight", (val: unknown) => {
-        if (disposedRef.current) return
-        const next = Math.ceil(Number(val || 0))
-        if (Number.isFinite(next) && next >= 40) {
-          setHeight((prev) => (Math.abs(prev - next) >= 2 ? next : prev))
-        }
-      })
-      await controller.addScriptMessageHandler("openImage", (val: unknown) => {
-        if (disposedRef.current) return
-        const url = String(val || "").trim()
-        if (url) onImageTapRef.current?.(url)
-      })
-      await controller.addScriptMessageHandler("openLink", (val: unknown) => {
-        if (disposedRef.current) return
-        const url = String(val || "").trim()
-        if (url) onLinkTapRef.current?.(url)
-      })
-      await controller.addScriptMessageHandler("copyCode", (val: unknown) => {
-        if (disposedRef.current) return
-        const code = typeof val === "string" ? val : String(val ?? "")
-        if (!code) return
-        if (typeof Pasteboard !== "undefined" && typeof Pasteboard.setString === "function") {
-          void Pasteboard.setString(code)
-        }
-        onCodeCopyRef.current?.(code)
-      })
-      await controller.addScriptMessageHandler("copyAnchor", (val: unknown) => {
-        if (disposedRef.current) return
-        const anchor = String(val || "").trim()
-        if (!anchor) return
-        const isDefaultReadme = /^readme(?:\.[^/]+)?$/i.test(readmePath)
-        const shareUrl = isDefaultReadme
-          ? `https://github.com/${fullName}#${encodeURIComponent(anchor)}`
-          : `https://github.com/${fullName}/blob/${encodeSlashPreserved(branch || "HEAD")}/${resolveRepoRelativePath(readmePath, "").path}#${encodeURIComponent(anchor)}`
-        if (typeof Pasteboard !== "undefined" && typeof Pasteboard.setString === "function") {
-          void Pasteboard.setString(shareUrl)
-        }
-        onAnchorCopyRef.current?.(anchor)
-      })
-      await controller.addScriptMessageHandler("openAnchor", (val: unknown) => {
-        if (disposedRef.current) return
-        const anchor = String(val || "").trim()
-        if (anchor) onAnchorTapRef.current?.(anchor)
-      })
+      const handlers: Promise<unknown>[] = [
+        controller.addScriptMessageHandler("openImage", (val: unknown) => {
+          if (disposedRef.current) return
+          const url = String(val || "").trim()
+          if (url) onImageTapRef.current?.(url)
+        }),
+        controller.addScriptMessageHandler("openLink", (val: unknown) => {
+          if (disposedRef.current) return
+          const url = String(val || "").trim()
+          if (url) onLinkTapRef.current?.(url)
+        }),
+        controller.addScriptMessageHandler("copyCode", (val: unknown) => {
+          if (disposedRef.current) return
+          const code = typeof val === "string" ? val : String(val ?? "")
+          if (!code) return
+          if (typeof Pasteboard !== "undefined" && typeof Pasteboard.setString === "function") {
+            void Pasteboard.setString(code)
+          }
+          onCodeCopyRef.current?.(code)
+        }),
+        controller.addScriptMessageHandler("copyAnchor", (val: unknown) => {
+          if (disposedRef.current) return
+          const anchor = String(val || "").trim()
+          if (!anchor) return
+          const isDefaultReadme = /^readme(?:\.[^/]+)?$/i.test(readmePath)
+          const shareUrl = isDefaultReadme
+            ? `https://github.com/${fullName}#${encodeURIComponent(anchor)}`
+            : `https://github.com/${fullName}/blob/${encodeSlashPreserved(branch || "HEAD")}/${resolveRepoRelativePath(readmePath, "").path}#${encodeURIComponent(anchor)}`
+          if (typeof Pasteboard !== "undefined" && typeof Pasteboard.setString === "function") {
+            void Pasteboard.setString(shareUrl)
+          }
+          onAnchorCopyRef.current?.(anchor)
+        }),
+      ]
+      if (!scrollable) {
+        handlers.push(
+          controller.addScriptMessageHandler("readmeHeight", (val: unknown) => {
+            if (disposedRef.current) return
+            const next = Math.ceil(Number(val || 0))
+            if (Number.isFinite(next) && next >= 40) {
+              setHeight((prev) => (Math.abs(prev - next) >= 2 ? next : prev))
+            }
+          }),
+          controller.addScriptMessageHandler("openAnchor", (val: unknown) => {
+            if (disposedRef.current) return
+            const anchor = String(val || "").trim()
+            if (anchor) onAnchorTapRef.current?.(anchor)
+          })
+        )
+      }
+      await Promise.all(handlers)
       let bodyHtml = rewrittenHtml
       if (isPrivate) {
         bodyHtml = await inlinePrivateRepoImages(bodyHtml, fullName, branch, () => disposedRef.current)
@@ -1149,11 +1157,9 @@ export function GitHubReadmeWebView({
     disposedRef.current = false
     loadedCtrlRef.current = null
     setHeight(220)
-    const fallbackTimer = setTimeout(() => {
-      void startLoad()
-    }, 100)
+    // 立即发起加载，避免等待 100ms 延迟造成推入动画期间闪白
+    void startLoad()
     return () => {
-      clearTimeout(fallbackTimer)
       disposedRef.current = true
       controller.dispose()
     }
