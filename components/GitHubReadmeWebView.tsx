@@ -465,6 +465,12 @@ export function buildGitHubReadmeDocument(
     height: auto;
     transition: opacity 0.12s ease-out;
   }
+  @keyframes sg-readme-fallback-reveal {
+    to { opacity: 1 !important; }
+  }
+  #readme-root.sg-pending-anchor {
+    animation: sg-readme-fallback-reveal 0.01s linear 0.28s forwards;
+  }
   .markdown-body > *:first-child,
   #readme-root > *:first-child { margin-top: 0 !important; }
   .markdown-body > *:last-child,
@@ -757,10 +763,11 @@ export function buildGitHubReadmeDocument(
 </style>
 </head>
 <body>
-<div id="readme-root"${initialAnchor && scrollable ? ' style="opacity:0"' : ""}>${bodyHtml}</div>
+<div id="readme-root"${initialAnchor && scrollable ? ' class="sg-pending-anchor" style="opacity:0"' : ""}>${bodyHtml}</div>
 <script nonce="${safeNonce}">
 (function () {
   var root = document.getElementById("readme-root");
+  var postHeightNow = function () {};
   // 仅包裹最外层 table，保护嵌套子表格；2–3 列表格默认 100% 宽度自然换行不截断文字，≥4 列宽数据表启用横滑
   var tables = Array.prototype.slice.call(root.querySelectorAll("table"));
   for (var i = 0; i < tables.length; i++) {
@@ -818,38 +825,46 @@ export function buildGitHubReadmeDocument(
 
   function locateAnchor(rawId, instant) {
     if (!rawId) return false;
-    var el = findAnchorElement(rawId);
-    if (!el) return false;
-    if (el.closest) {
-      var det = el.closest("details");
-      while (det) {
-        det.open = true;
-        det = det.parentElement && det.parentElement.closest ? det.parentElement.closest("details") : null;
+    try {
+      var el = findAnchorElement(rawId);
+      if (!el) return false;
+      if (el.closest) {
+        var det = el.closest("details");
+        var openedAny = false;
+        while (det) {
+          det.open = true;
+          openedAny = true;
+          det = det.parentElement && det.parentElement.closest ? det.parentElement.closest("details") : null;
+        }
+        if (openedAny) postHeightNow();
       }
-      postHeightNow();
-    }
-    var flashTarget = (el.closest && el.closest("h1,h2,h3,h4,h5,h6,.markdown-heading")) || el;
-    var targetRect = flashTarget.getBoundingClientRect ? flashTarget.getBoundingClientRect() : null;
-    if (targetRect && targetRect.height === 0 && targetRect.width === 0) {
-      flashTarget = flashTarget.nextElementSibling || flashTarget.parentElement || flashTarget;
-    }
-    if (flashTarget.scrollIntoView) {
-      try {
-        flashTarget.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "start" });
-      } catch (e) {
-        try { flashTarget.scrollIntoView(true); } catch (e2) {}
+      var flashTarget = (el.closest && el.closest("h1,h2,h3,h4,h5,h6,.markdown-heading")) || el;
+      var targetRect = flashTarget.getBoundingClientRect ? flashTarget.getBoundingClientRect() : null;
+      if (targetRect && targetRect.height === 0 && targetRect.width === 0) {
+        flashTarget = flashTarget.nextElementSibling || flashTarget.parentElement || flashTarget;
       }
-    }
-    if (instant) {
-      var rect = flashTarget.getBoundingClientRect();
-      if (Math.abs(rect.top - 10) > 4) {
-        var targetTop = Math.max(0, (window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0) + rect.top - 10);
-        try { window.scrollTo(0, targetTop); } catch (e) {}
+      if (flashTarget.scrollIntoView) {
+        try {
+          flashTarget.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "start" });
+        } catch (e) {
+          try { flashTarget.scrollIntoView(true); } catch (e2) {}
+        }
       }
+      if (instant && flashTarget.getBoundingClientRect) {
+        var rect = flashTarget.getBoundingClientRect();
+        if (Math.abs(rect.top - 10) > 4) {
+          var targetTop = Math.max(0, (window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0) + rect.top - 10);
+          try { window.scrollTo(0, targetTop); } catch (e) {}
+        }
+      }
+      if (flashTarget.classList) {
+        flashTarget.classList.add("anchor-highlight");
+        setTimeout(function () { flashTarget.classList.remove("anchor-highlight"); }, 1500);
+      }
+      return true;
+    } catch (e) {
+      return false;
     }
-    flashTarget.classList.add("anchor-highlight");
-    setTimeout(function () { flashTarget.classList.remove("anchor-highlight"); }, 1500);
-    return true;
   }
   window.__scriptgitLocateAnchor = locateAnchor;
 
@@ -861,8 +876,12 @@ export function buildGitHubReadmeDocument(
     window.addEventListener("wheel", markInteracted, { passive: true, once: true });
     // 首帧在两拍 RAF 内确保 WebKit 完成首次 layout 后瞬时定位，再揭开 visibility，避免先闪顶部
     var revealAtAnchor = function () {
-      if (!userInteracted) locateAnchor(initialAnchor, true);
-      root.style.opacity = "1";
+      try {
+        if (!userInteracted) locateAnchor(initialAnchor, true);
+      } finally {
+        if (root.classList) root.classList.remove("sg-pending-anchor");
+        root.style.opacity = "1";
+      }
     };
     locateAnchor(initialAnchor, true);
     requestAnimationFrame(function () {
@@ -944,7 +963,7 @@ export function buildGitHubReadmeDocument(
   if (!isScrollable) {
     var lastH = 0;
     var timer = null;
-    function postHeightNow() {
+    postHeightNow = function () {
       // 使用 offsetHeight 测量内容自然高度，不受 WebView 当前视口 frame 高度反向拉伸，确保折叠收起时能精准缩回
       var h = Math.ceil(root.offsetHeight || root.getBoundingClientRect().height || 0);
       if (h < 40) h = 40;
@@ -952,7 +971,7 @@ export function buildGitHubReadmeDocument(
         lastH = h;
         try { window.webkit.messageHandlers.readmeHeight.postMessage(h); } catch (e) {}
       }
-    }
+    };
     function scheduleHeight() {
       if (timer) clearTimeout(timer);
       timer = setTimeout(postHeightNow, 40);

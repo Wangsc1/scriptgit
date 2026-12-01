@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.63')
+    assert.equal(pkg.version, '2.64')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1966,6 +1966,57 @@ async function main() {
         const s = fs.readFileSync(path.join(root, sheetFile), 'utf8')
         assert.ok(s.includes('useObservableField'), `${sheetFile} uses useObservableField for modal sheets`)
       }
+      // (29) v2.64 带锚点跳转可滚动 README 页时内联脚本执行不抛 postHeightNow TypeError 且正常揭幕显示
+      const { buildGitHubReadmeDocument } = load('components/GitHubReadmeWebView.tsx')
+      const anchorDoc = buildGitHubReadmeDocument(
+        '<div class="markdown-heading"><h2 id="user-content-账户管理">账户管理</h2><a class="anchor" href="#账户管理"></a></div><p>正文</p>',
+        'nonce1234567890abcdef1234',
+        '账户管理',
+        true
+      )
+      const inlineJs = anchorDoc.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1]
+      const classes = new Set(['sg-pending-anchor'])
+      const mockRoot = {
+        style: { opacity: '' },
+        classList: {
+          add: (c) => classes.add(c),
+          remove: (c) => classes.delete(c),
+          contains: (c) => classes.has(c),
+        },
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+      }
+      let scrolled = false
+      const mockHeadingEl = {
+        closest: () => null,
+        getBoundingClientRect: () => ({ top: 180, height: 28, width: 320 }),
+        scrollIntoView: () => { scrolled = true },
+        classList: { add: () => {}, remove: () => {} },
+      }
+      const sandboxFn = new Function(
+        'document',
+        'window',
+        'requestAnimationFrame',
+        'setTimeout',
+        'clearTimeout',
+        inlineJs
+      )
+      sandboxFn(
+        {
+          getElementById: (id) => (id === 'readme-root' ? mockRoot : id.includes('账户管理') ? mockHeadingEl : null),
+          querySelector: () => null,
+          addEventListener: () => {},
+          documentElement: { scrollTop: 0 },
+          body: { scrollTop: 0 },
+        },
+        { addEventListener: () => {}, scrollTo: () => {}, pageYOffset: 0 },
+        (cb) => cb(),
+        () => 1,
+        () => {}
+      )
+      assert.equal(scrolled, true, 'scrollable README locates and scrolls to target anchor without throwing')
+      assert.equal(mockRoot.style.opacity, '1', 'scrollable README reveals content opacity=1 after locating anchor')
+      assert.equal(classes.has('sg-pending-anchor'), false, 'pending-anchor hidden class is removed immediately')
     }
   })
 
