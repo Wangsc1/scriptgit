@@ -1548,6 +1548,65 @@ export async function getRepoReadmeHtml(
   }
 }
 
+/** 读取仓库中指定文档（如 docs/LITE.md）的 GitHub 官方渲染成品 HTML（用于仓内相对文档链接原生浏览） */
+export async function getRepoFileHtml(
+  fullName: string,
+  ref: string,
+  filePath: string
+): Promise<{ path: string; html: string }> {
+  const cleanPath = String(filePath || "").replace(/^\/+/, "")
+  if (!cleanPath) throw new Error("文档路径为空")
+  const qs = ref ? `?ref=${encodeURIComponent(ref)}` : ""
+  const url = `${API_BASE}/repos/${encodeRepo(fullName)}/contents/${contentPath(cleanPath)}${qs}`
+  const token = getToken()
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github.html+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch(url, {
+    method: "GET",
+    headers,
+    timeout: 20,
+    debugLabel: "scriptgit GitHub API",
+  })
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      const err = typeof res.text === "function" ? JSON.parse((await res.text()) || "{}") : await res.json()
+      if (err?.message) msg = String(err.message)
+    } catch {
+      // 忽略解析失败
+    }
+    const error = new Error(`读取文档失败（HTTP ${res.status}）：${msg}`) as Error & { status: number }
+    error.status = res.status
+    throw error
+  }
+  const bodyText = typeof res.text === "function" ? await res.text() : JSON.stringify(await res.json())
+  if (bodyText.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(bodyText)
+      if (parsed && typeof parsed.content === "string") {
+        const raw = Data.fromBase64String(parsed.content.replace(/\s/g, ""))
+        const decoded = (raw?.toRawString("utf-8") ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+        return {
+          path: String(parsed.path || cleanPath),
+          html: `<div class="markdown-body"><pre>${decoded}</pre></div>`,
+        }
+      }
+    } catch {
+      // 忽略
+    }
+  }
+  return {
+    path: cleanPath,
+    html: bodyText,
+  }
+}
+
 /** 在远端分支创建新文本文件并提交 */
 export async function createRepoTextFile(
   fullName: string,

@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.48')
+    assert.equal(pkg.version, '2.49')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1542,6 +1542,30 @@ async function main() {
     assert.ok(detailPageSrc.includes('branchSeqRef') && detailPageSrc.includes('readmePath={readmeHtml.path}'), 'RepoDetailPage guards branch switch concurrency and forwards readmePath')
     const notifSrc = fs.readFileSync(path.join(root, 'pages/NotificationsPage.tsx'), 'utf8')
     assert.ok(notifSrc.includes('filter === "participating" ? readCachedNotifications() : next'), 'NotificationsPage preserves full cache when marking read/done under participating filter')
+
+    // (21) v2.49 README 网页版完整交互：代码块复制按钮、标题锚点链接图标与目录大纲、仓内 Markdown 文档原生阅读与编辑
+    assert.ok(anchorDoc.includes('code-copy-btn') && anchorDoc.includes('window.webkit.messageHandlers.copyCode.postMessage'), 'GitHubReadmeWebView injects floating copy button on every code block and bridges to native Pasteboard')
+    assert.ok(anchorDoc.includes('copyAnchor') && anchorDoc.includes('octicon-link') && anchorDoc.includes('#gh-dark-mode-only') && anchorDoc.includes('contains-task-list'), 'GitHubReadmeWebView restores heading anchor copy, theme-only images, and task list CSS')
+    assert.ok(detailPageSrc.includes('onCodeCopy={() => showToast("已复制代码", "success")}') && detailPageSrc.includes('onAnchorCopy={() => showToast("已复制章节链接", "success")}'), 'RepoDetailPage wires code copy and section anchor copy toasts')
+    const headings = webReadmeMod.extractReadmeHeadings('<div class="markdown-heading"><h2>还原</h2><a class="anchor" href="#%E8%BF%98%E5%8E%9F"></a></div><h3 id="user-content-faq">常见问题</h3>')
+    assert.deepEqual(headings, [
+      { level: 2, id: '还原', text: '还原' },
+      { level: 3, id: 'faq', text: '常见问题' },
+    ], 'extractReadmeHeadings parses both GitHub heading formats and decodes UTF-8 anchors')
+    assert.deepEqual(
+      webReadmeMod.parseGitHubBlobOrTreeUrl('https://github.com/owner/aerial-tv/blob/feat/v2/docs/LITE.md#%E8%BF%98%E5%8E%9F', 'owner/aerial-tv', 'feat/v2'),
+      { kind: 'blob', fullName: 'owner/aerial-tv', ref: 'feat/v2', path: 'docs/LITE.md', anchor: '还原' },
+      'parseGitHubBlobOrTreeUrl parses slash-branch blob URL with UTF-8 anchor'
+    )
+    assert.deepEqual(
+      webReadmeMod.parseGitHubBlobOrTreeUrl('https://github.com/owner/aerial-tv/tree/main/docs', 'owner/aerial-tv', 'main'),
+      { kind: 'tree', fullName: 'owner/aerial-tv', ref: 'main', path: 'docs', anchor: undefined },
+      'parseGitHubBlobOrTreeUrl parses directory tree URL'
+    )
+    const { RepoMarkdownDocPage } = load('pages/RepoMarkdownDocPage.tsx')
+    const hMdDoc = mount(RepoMarkdownDocPage, { fullName: 'owner/aerial-tv', branch: 'main', filePath: 'docs/LITE.md', initialAnchor: '还原' })
+    assert.ok(JSON.stringify(expand(hMdDoc.tree)).includes('docs/LITE.md'), 'RepoMarkdownDocPage mounts cleanly for in-app Markdown reading')
+    hMdDoc.unmount()
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

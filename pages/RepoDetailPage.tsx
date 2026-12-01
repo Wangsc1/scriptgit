@@ -26,6 +26,7 @@ import {
   VStack,
   ZStack,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type VirtualNode,
@@ -44,6 +45,7 @@ import {
   isRepoStarred,
   listRepoBranchDetails,
   loadRepoImageDataUrl,
+  loadRepoTextFile,
   replaceRepoTopics,
   setRepoSubscription,
   starRepo,
@@ -80,7 +82,15 @@ import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
-import { GitHubReadmeWebView, parseRawGitHubRepoUrl } from "../components/GitHubReadmeWebView"
+import {
+  GitHubReadmeWebView,
+  extractReadmeHeadings,
+  parseGitHubBlobOrTreeUrl,
+  parseRawGitHubRepoUrl,
+} from "../components/GitHubReadmeWebView"
+import type { RemoteTextFile } from "../services/githubFileSession"
+import { GitHubFileEditor } from "./GitHubFileEditor"
+import { RepoMarkdownDocPage } from "./RepoMarkdownDocPage"
 import { ImageViewer } from "../components/ImageViewer"
 import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
@@ -311,6 +321,7 @@ export function RepoDetailPage({
   const [pinned, setPinned] = useState(() => isRepoPinned(fullName))
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
+  const [editingDoc, setEditingDoc] = useState<{ fullName: string; branch: string; file: RemoteTextFile; readOnly: boolean; isReadme: boolean } | null>(null)
   const previewSeqRef = useRef(0)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
   const [showEditDesc, setShowEditDesc] = useState(false)
@@ -328,6 +339,8 @@ export function RepoDetailPage({
     | { kind: "discussions"; fullName: string; number?: number }
     | { kind: "branches_tags"; fullName: string; tab?: "branches" | "tags" }
     | { kind: "gist"; gistId: string }
+    | { kind: "markdown_doc"; fullName: string; branch: string; path: string; anchor?: string; isPrivate: boolean; canWrite: boolean }
+    | { kind: "tree_dir"; fullName: string; branch: string; dirPath: string; canWrite: boolean }
     | null
   >(null)
   const [moreExpanded, setMoreExpanded] = useState(false)
@@ -1114,7 +1127,28 @@ export function RepoDetailPage({
   const renderMemberRepoDestination = (target: GitHubRepo) => (
     <RepoDetailPage key={target.fullName} fullName={target.fullName} initialRepo={target} />
   )
-  function handleTapReadmeLink(url: string) {
+  async function handleOpenReadmeSource(readOnlyOverride?: boolean) {
+    const targetPath = readmeHtml?.path || "README.md"
+    const targetBranch = readmeBranch === "HEAD" ? (repo?.defaultBranch || "main") : readmeBranch
+    setBusyMessage(`正在读取 ${targetPath}…`)
+    try {
+      const loaded = await loadRepoTextFile(fullName, targetBranch, targetPath)
+      if (!aliveRef.current) return
+      setEditingDoc({
+        fullName,
+        branch: targetBranch,
+        file: loaded,
+        readOnly: readOnlyOverride ?? !(canWrite && hasToken()),
+        isReadme: true,
+      })
+    } catch (e: any) {
+      if (aliveRef.current) showToast("读取 README 失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleTapReadmeLink(url: string) {
     const clean = String(url || "").trim()
     if (!clean || clean === "#") return
     // mailto: 等非网页协议不交给 SafariViewController，避免异常
@@ -1126,7 +1160,65 @@ export function RepoDetailPage({
     }
     if (!/^https?:\/\//i.test(clean)) return
 
-    // GitHub 各类页面链接优先在应用内原生推入，/blob/、/tree/、/wiki/ 等文件网页仍用 Safari 打开
+    // 优先识别 GitHub 仓内 /blob/ 文件与 /tree/ 目录链接（Markdown 文档原生阅读，代码文件原生打开）
+    const blobOrTree = parseGitHubBlobOrTreeUrl(clean, fullName, readmeBranch)
+    if (blobOrTree) {
+      const sameRepo = blobOrTree.fullName.toLowerCase() === fullName.toLowerCase()
+      if (blobOrTree.kind === "tree") {
+        setNavTarget({
+          kind: "tree_dir",
+          fullName: blobOrTree.fullName,
+          branch: blobOrTree.ref,
+          dirPath: blobOrTree.path,
+          canWrite: sameRepo ? canWrite : false,
+        })
+        return
+      }
+      if (/\.(md|markdown|mdown|mkd)$/i.test(blobOrTree.path)) {
+        setNavTarget({
+          kind: "markdown_doc",
+          fullName: blobOrTree.fullName,
+          branch: blobOrTree.ref,
+          path: blobOrTree.path,
+          anchor: blobOrTree.anchor,
+          isPrivate: sameRepo ? Boolean(repo?.private) : false,
+          canWrite: sameRepo ? canWrite : false,
+        })
+        return
+      }
+      if (/\.(png|jpe?g|gif|webp|bmp|ico|svg|hei[cf]|tiff?|avif)$/i.test(blobOrTree.path)) {
+        setBusyMessage(`正在加载图片 ${blobOrTree.path.split("/").pop() || ""}…`)
+        try {
+          const dataUrl = await loadRepoImageDataUrl(blobOrTree.fullName, blobOrTree.ref, blobOrTree.path)
+          if (aliveRef.current) {
+            setBusyMessage(null)
+            setPreviewImage({ id: ++previewSeqRef.current, url: dataUrl })
+          }
+          return
+        } catch {
+          if (aliveRef.current) setBusyMessage(null)
+        }
+      }
+      setBusyMessage(`正在读取 ${blobOrTree.path.split("/").pop() || blobOrTree.path}…`)
+      try {
+        const loaded = await loadRepoTextFile(blobOrTree.fullName, blobOrTree.ref, blobOrTree.path)
+        if (!aliveRef.current) return
+        setEditingDoc({
+          fullName: blobOrTree.fullName,
+          branch: blobOrTree.ref,
+          file: loaded,
+          readOnly: !(sameRepo && canWrite && hasToken()),
+          isReadme: false,
+        })
+        return
+      } catch (e: any) {
+        if (aliveRef.current) showToast("读取文件失败：" + String(e?.message || e), "error")
+      } finally {
+        if (aliveRef.current) setBusyMessage(null)
+      }
+    }
+
+    // GitHub 各类页面链接优先在应用内原生推入
     const parsed = parseGitHubShareInput(clean)
     if (parsed) {
       switch (parsed.kind) {
@@ -1174,6 +1266,10 @@ export function RepoDetailPage({
   }
 
   const readmeBranch = branch || repo?.defaultBranch || "HEAD"
+  const readmeHeadings = useMemo(
+    () => (readmeHtml?.html ? extractReadmeHeadings(readmeHtml.html) : []),
+    [readmeHtml?.html]
+  )
 
   return (
     <List
@@ -1265,12 +1361,52 @@ export function RepoDetailPage({
           />
         ) : navTarget?.kind === "gist" ? (
           <GistDetailPage key={navTarget.gistId} gistId={navTarget.gistId} />
+        ) : navTarget?.kind === "markdown_doc" ? (
+          <RepoMarkdownDocPage
+            key={`${navTarget.fullName}-${navTarget.branch}-${navTarget.path}-${navTarget.anchor || ""}`}
+            fullName={navTarget.fullName}
+            branch={navTarget.branch}
+            filePath={navTarget.path}
+            initialAnchor={navTarget.anchor}
+            isPrivate={navTarget.isPrivate}
+            canWrite={navTarget.canWrite}
+            onOpenExternalGitHubLink={(u) => void handleTapReadmeLink(u)}
+          />
+        ) : navTarget?.kind === "tree_dir" ? (
+          <GitHubFilesPage
+            key={`${navTarget.fullName}-${navTarget.branch}-${navTarget.dirPath}`}
+            fullName={navTarget.fullName}
+            initialBranch={navTarget.branch}
+            dirPath={navTarget.dirPath}
+            canWrite={navTarget.canWrite}
+          />
         ) : <Text />,
       }}
       fullScreenCover={{
-        isPresented: previewImage !== null,
-        onChanged: (presented: boolean) => { if (!presented) setPreviewImage(null) },
-        content: previewImage ? (
+        isPresented: previewImage !== null || editingDoc !== null,
+        onChanged: (presented: boolean) => {
+          if (!presented) {
+            setPreviewImage(null)
+            setEditingDoc(null)
+          }
+        },
+        content: editingDoc ? (
+          <GitHubFileEditor
+            fullName={editingDoc.fullName}
+            branch={editingDoc.branch}
+            file={editingDoc.file}
+            readOnly={editingDoc.readOnly}
+            onClose={() => setEditingDoc(null)}
+            onSaved={() => {
+              const shouldRefreshReadme = editingDoc.isReadme
+              setEditingDoc(null)
+              if (shouldRefreshReadme) {
+                void handleRetryReadme()
+              }
+              showToast("文件已更新", "success")
+            }}
+          />
+        ) : previewImage ? (
           <ImageViewer
             key={previewImage.id}
             sessionId={previewImage.id}
@@ -2062,6 +2198,46 @@ export function RepoDetailPage({
             <Text font={13} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} textCase={null}>
               {readmeHtml?.path || "README.md"}
             </Text>
+            <Spacer />
+            {readmeHtml && readmeHeadings.length > 0 ? (
+              <Menu
+                label={
+                  <Image
+                    systemName="list.bullet"
+                    font={13}
+                    fontWeight="medium"
+                    foregroundStyle={COLOR_SECONDARY_LABEL}
+                    padding={{ horizontal: 4, vertical: 2 }}
+                  />
+                }
+              >
+                {readmeHeadings.map((h, idx) => (
+                  <Button
+                    key={`${h.id}-${idx}`}
+                    title={`${h.level === 2 ? "  " : h.level === 3 ? "    " : ""}${h.text}`}
+                    action={() => {
+                      const shareUrl = `https://github.com/${fullName}#${encodeURIComponent(h.id)}`
+                      void Pasteboard.setString(shareUrl)
+                      showToast(`已复制章节链接「${h.text}」`, "success")
+                    }}
+                  />
+                ))}
+              </Menu>
+            ) : null}
+            {readmeHtml ? (
+              <Button
+                buttonStyle="plain"
+                action={() => void handleOpenReadmeSource(canWrite && hasToken() ? false : true)}
+              >
+                <Image
+                  systemName={canWrite && hasToken() ? "pencil" : "doc.plaintext"}
+                  font={13}
+                  fontWeight="medium"
+                  foregroundStyle={COLOR_SECONDARY_LABEL}
+                  padding={{ horizontal: 4, vertical: 2 }}
+                />
+              </Button>
+            ) : null}
           </HStack>
         }
       >
@@ -2078,7 +2254,9 @@ export function RepoDetailPage({
             readmePath={readmeHtml.path}
             isPrivate={Boolean(repo?.private)}
             onImageTap={(url) => void handleTapReadmeImage(url)}
-            onLinkTap={handleTapReadmeLink}
+            onLinkTap={(url) => void handleTapReadmeLink(url)}
+            onCodeCopy={() => showToast("已复制代码", "success")}
+            onAnchorCopy={() => showToast("已复制章节链接", "success")}
           />
         ) : readmeError ? (
           <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>

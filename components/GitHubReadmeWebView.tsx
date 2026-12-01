@@ -1,9 +1,10 @@
 /**
- * components/GitHubReadmeWebView.tsx - GitHub 官方 HTML 原生无缝 README 渲染器（v2.48）
+ * components/GitHubReadmeWebView.tsx - GitHub 官方 HTML 原生无缝 README 渲染器（v2.49）
  *
  * - 直接渲染 GitHub REST API (`Accept: application/vnd.github.html+json`) 返回的官方成品 HTML
  * - 安全防护：入口剥离任何危险标签/事件属性，并为宿主引导脚本使用一次性随机 CSP Nonce（禁用 unsafe-inline 脚本）
- * - 支持子目录 README（如 docs/README.md）相对路径解析、含斜杠分支名私有仓图片鉴权内联与中文目录锚点解码
+ * - 完整还原网页版交互：代码块右上角悬浮复制按钮（绿色对勾反馈）、标题锚点链接图标点击复制直链、
+ *   #gh-dark-mode-only / #gh-light-mode-only 明暗双图、任务清单复选框、脚注、子目录相对路径与含斜杠分支私有仓图片内联
  * - 透明背景 + isScrollEnabled: false + ResizeObserver 测量真实 offsetHeight，展开/收起 <details> 双向精准自适应高度
  */
 
@@ -31,6 +32,104 @@ function encodeSlashPreserved(value: string): string {
     .filter((s) => s.length > 0)
     .map((s) => encodeURIComponent(safeDecode(s)))
     .join("/")
+}
+
+export interface ReadmeHeading {
+  level: number
+  id: string
+  text: string
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+}
+
+/** 从 GitHub 官方渲染的 README HTML 提取章节大纲（h1–h3），同时兼容新版同级兄弟 a.anchor 与旧版嵌套 a.anchor */
+export function extractReadmeHeadings(rawHtml: string): ReadmeHeading[] {
+  const html = String(rawHtml || "")
+  const results: ReadmeHeading[] = []
+  const re = /<h([1-3])\b([^>]*)>([\s\S]*?)<\/h\1>(?:\s*<a\b([^>]*)>[\s\S]*?<\/a>)?/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html)) !== null) {
+    const level = Number(m[1])
+    const attrs = m[2] || ""
+    const inner = m[3] || ""
+    const siblingAnchorAttrs = m[4] || ""
+    const siblingHref =
+      /\bclass=["'][^"']*\banchor\b/i.test(siblingAnchorAttrs)
+        ? siblingAnchorAttrs.match(/\bhref=["']#([^"']+)["']/i)?.[1]
+        : undefined
+    const siblingId =
+      /\bclass=["'][^"']*\banchor\b/i.test(siblingAnchorAttrs)
+        ? siblingAnchorAttrs.match(/\bid=["']([^"']+)["']/i)?.[1]
+        : undefined
+    const innerHref = inner.match(/<a\b[^>]*class=["'][^"']*\banchor\b[^"']*["'][^>]*href=["']#([^"']+)["']/i)?.[1]
+    const innerId = inner.match(/<a\b[^>]*id=["']([^"']+)["']/i)?.[1]
+    const headingId = attrs.match(/\bid=["']([^"']+)["']/i)?.[1]
+    const rawId = siblingHref || siblingId || innerHref || innerId || headingId || ""
+    const cleanId = safeDecode(rawId).replace(/^user-content-/i, "").trim()
+    const cleanText = decodeHtmlEntities(
+      inner
+        .replace(/<a\b[^>]*class=["'][^"']*\banchor\b[^"']*["'][^>]*>[\s\S]*?<\/a>/gi, "")
+        .replace(/<[^>]+>/g, "")
+    )
+      .replace(/\s+/g, " ")
+      .trim()
+    if (cleanText && cleanId) {
+      results.push({ level, id: cleanId, text: cleanText })
+      if (results.length >= 60) break
+    }
+  }
+  return results
+}
+
+/** 解析 GitHub 网页版 /blob/<ref>/<path>#<hash> 或 /tree/<ref>/<dir> 链接，支持含斜杠分支名 */
+export function parseGitHubBlobOrTreeUrl(
+  rawUrl: string,
+  knownFullName?: string,
+  knownBranch?: string
+): { kind: "blob" | "tree"; fullName: string; ref: string; path: string; anchor?: string } | null {
+  const match = String(rawUrl || "").trim().match(
+    /^https?:\/\/(?:www\.)?github\.com\/([^/?#\s]+\/[^/?#\s]+)\/(blob|tree)\/([^?#\s]+)(?:\?[^#]*)?(?:#(.*))?$/i
+  )
+  if (!match) return null
+  const fullName = `${safeDecode(match[1].split("/")[0])}/${safeDecode(match[1].split("/")[1])}`
+  const kind = match[2].toLowerCase() as "blob" | "tree"
+  const rest = match[3].replace(/^\/+|\/+$/g, "")
+  const anchor = match[4] ? safeDecode(match[4]).trim() : undefined
+  if (!rest) return null
+
+  const branch = (knownBranch || "").trim()
+  if (branch && (!knownFullName || fullName.toLowerCase() === knownFullName.toLowerCase())) {
+    const candidates = [encodeSlashPreserved(branch), encodeURIComponent(branch), branch]
+    for (const cand of candidates) {
+      if (cand && rest === cand && kind === "tree") {
+        return { kind, fullName, ref: branch, path: "", anchor }
+      }
+      if (cand && rest.startsWith(`${cand}/`)) {
+        const subPath = rest.slice(cand.length + 1).split("/").map(safeDecode).join("/")
+        return { kind, fullName, ref: branch, path: subPath, anchor }
+      }
+    }
+  }
+
+  const slash = rest.indexOf("/")
+  if (slash < 0) {
+    if (kind === "tree") return { kind, fullName, ref: safeDecode(rest), path: "", anchor }
+    return null
+  }
+  const ref = safeDecode(rest.slice(0, slash))
+  const subPath = rest.slice(slash + 1).split("/").map(safeDecode).join("/")
+  if (!ref || (kind === "blob" && !subPath)) return null
+  return { kind, fullName, ref, path: subPath, anchor }
 }
 
 /** 基于 README 所在路径（如 docs/README.md）解析并规范化仓库内相对路径（支持 ./ 与 ../） */
@@ -205,9 +304,14 @@ function generateCspNonce(): string {
   return out
 }
 
-/** 构建完整的 GitHub 风格自适应 HTML 文档（CSP Nonce 锁死脚本、浅色/深色 Primer CSS、表格自适应与双向高度同步） */
-export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspNonce()): string {
+/** 构建完整的 GitHub 风格自适应 HTML 文档（CSP Nonce 锁死脚本、浅色/深色 Primer CSS、表格自适应、代码块复制与双向高度同步） */
+export function buildGitHubReadmeDocument(
+  bodyHtml: string,
+  nonce = generateCspNonce(),
+  initialAnchor?: string
+): string {
   const safeNonce = nonce.replace(/[^A-Za-z0-9_-]/g, "") || "scriptgitReadmeNonce"
+  const safeAnchorJson = JSON.stringify(String(initialAnchor || "").trim())
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -224,6 +328,8 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
     --border-muted: rgba(209, 217, 224, 0.7);
     --bg-subtle: #f6f8fa;
     --bg-code: rgba(175, 184, 193, 0.22);
+    --copy-btn-bg: rgba(246, 248, 250, 0.94);
+    --anchor-flash: rgba(9, 105, 218, 0.14);
     --alert-note: #0969da;
     --alert-tip: #1a7f37;
     --alert-important: #8250df;
@@ -246,6 +352,8 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
       --border-muted: rgba(61, 68, 77, 0.7);
       --bg-subtle: rgba(255, 255, 255, 0.06);
       --bg-code: rgba(110, 118, 129, 0.32);
+      --copy-btn-bg: rgba(44, 46, 52, 0.92);
+      --anchor-flash: rgba(68, 147, 248, 0.22);
       --alert-note: #4493f8;
       --alert-tip: #3fb950;
       --alert-important: #ab7df8;
@@ -276,6 +384,14 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
     line-height: 1.62;
     word-wrap: break-word;
     -webkit-text-size-adjust: 100%;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  @media (prefers-color-scheme: light) {
+    img[src$="#gh-dark-mode-only"], a[href$="#gh-dark-mode-only"] { display: none !important; }
+  }
+  @media (prefers-color-scheme: dark) {
+    img[src$="#gh-light-mode-only"], a[href$="#gh-light-mode-only"] { display: none !important; }
   }
   #readme-root {
     display: flow-root;
@@ -287,11 +403,52 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
   #readme-root > *:first-child { margin-top: 0 !important; }
   .markdown-body > *:last-child,
   #readme-root > *:last-child { margin-bottom: 0 !important; }
-  .anchor, a.anchor, .octicon-link { display: none !important; }
-  .markdown-heading { margin-top: 22px; margin-bottom: 12px; }
+  .markdown-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 22px;
+    margin-bottom: 12px;
+  }
   .markdown-heading:first-child { margin-top: 0; }
+  .markdown-heading:has(> h1), .markdown-heading:has(> h2) {
+    padding-bottom: 0.3em;
+    border-bottom: 1px solid var(--border-muted);
+  }
+  .markdown-heading h1, .markdown-heading h2 {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
   .markdown-heading h1, .markdown-heading h2, .markdown-heading h3,
-  .markdown-heading h4, .markdown-heading h5, .markdown-heading h6 { margin: 0; }
+  .markdown-heading h4, .markdown-heading h5, .markdown-heading h6 {
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  a.anchor {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-muted);
+    opacity: 0.72;
+    padding: 2px 3px 2px 0;
+    margin-right: 4px;
+    vertical-align: middle;
+    text-decoration: none;
+    flex: 0 0 auto;
+  }
+  a.anchor:active { opacity: 1; color: var(--accent); }
+  a.anchor svg.octicon-link {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+    vertical-align: middle;
+  }
+  .anchor-highlight {
+    background-color: var(--anchor-flash);
+    border-radius: 6px;
+    transition: background-color 0.8s ease;
+  }
   h1, h2, h3, h4, h5, h6 {
     margin-top: 22px;
     margin-bottom: 12px;
@@ -325,8 +482,28 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
     margin-bottom: 12px;
     padding-left: 1.55em;
   }
+  ul.contains-task-list {
+    list-style: none;
+    padding-left: 0.25em;
+  }
+  li.task-list-item {
+    list-style: none;
+  }
   li { margin-bottom: 4px; }
   li > p { margin-bottom: 6px; }
+  dl { padding: 0; margin: 0 0 12px 0; }
+  dl dt { font-weight: 600; font-style: italic; margin-top: 12px; }
+  dl dd { padding: 0 14px; margin: 0 0 10px 0; }
+  del { opacity: 0.72; }
+  mark { background-color: rgba(255, 204, 0, 0.35); color: inherit; padding: 0.05em 0.2em; border-radius: 3px; }
+  video { max-width: 100%; height: auto; border-radius: 8px; margin: 4px 0 12px 0; }
+  section.footnotes {
+    margin-top: 20px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-muted);
+    font-size: 13px;
+    color: var(--fg-muted);
+  }
   img {
     max-width: 100%;
     height: auto;
@@ -342,6 +519,7 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     background-color: var(--bg-code);
     border-radius: 6px;
+    overflow-wrap: anywhere;
   }
   pre {
     margin: 0 0 14px 0;
@@ -362,6 +540,48 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
   }
   .highlight { margin-bottom: 14px; }
   .highlight pre { margin-bottom: 0; }
+  .code-block-wrap {
+    position: relative;
+    margin-bottom: 14px;
+  }
+  .code-block-wrap > pre {
+    margin-bottom: 0;
+    padding-right: 44px;
+  }
+  .code-copy-btn {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    border: 1px solid var(--border-muted);
+    background-color: var(--copy-btn-bg);
+    color: var(--fg-muted);
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  }
+  .code-copy-btn:active {
+    transform: scale(0.92);
+  }
+  .code-copy-btn.copied {
+    color: var(--alert-tip);
+    border-color: var(--alert-tip);
+  }
+  .code-copy-btn svg {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+    pointer-events: none;
+  }
   .pl-c { color: var(--pl-c); }
   .pl-k { color: var(--pl-k); }
   .pl-s, .pl-pds { color: var(--pl-s); }
@@ -471,6 +691,97 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
     wrap.appendChild(t);
   }
 
+  // 补全章节标题左侧链接图标（GitHub HTML API 的 a.anchor 内部为空 span.octicon-link，注入官方 Octicon link SVG）
+  var linkIconSvg = '<svg class="octicon-link" viewBox="0 0 16 16" aria-hidden="true"><path d="m7.775 3.275 1.25-1.25a3.5 3.5 0 1 1 4.95 4.95l-2.5 2.5a3.5 3.5 0 0 1-4.95 0 .751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018 1.998 1.998 0 0 0 2.83 0l2.5-2.5a2.002 2.002 0 0 0-2.83-2.83l-1.25 1.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042Zm-4.69 9.64a1.998 1.998 0 0 0 2.83 0l1.25-1.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042l-1.25 1.25a3.5 3.5 0 1 1-4.95-4.95l2.5-2.5a3.5 3.5 0 0 1 4.95 0 .751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018 1.998 1.998 0 0 0-2.83 0l-2.5 2.5a1.998 1.998 0 0 0 0 2.83Z"></path></svg>';
+  var anchors = Array.prototype.slice.call(root.querySelectorAll("a.anchor"));
+  for (var aIdx = 0; aIdx < anchors.length; aIdx++) {
+    var anc = anchors[aIdx];
+    if (!anc.querySelector("svg")) {
+      anc.innerHTML = linkIconSvg;
+    }
+    var headingBox = anc.closest ? anc.closest(".markdown-heading") : null;
+    if (headingBox && anc.parentElement === headingBox) {
+      headingBox.insertBefore(anc, headingBox.firstChild);
+    }
+  }
+
+  function locateAnchor(rawId) {
+    if (!rawId) return;
+    var decodedId = rawId;
+    try { decodedId = decodeURIComponent(rawId); } catch (e) {}
+    var el =
+      document.getElementById(decodedId) ||
+      document.getElementById("user-content-" + decodedId) ||
+      document.getElementById(rawId) ||
+      document.getElementById("user-content-" + rawId);
+    if (!el) return;
+    if (el.closest) {
+      var det = el.closest("details");
+      while (det) {
+        det.open = true;
+        det = det.parentElement && det.parentElement.closest ? det.parentElement.closest("details") : null;
+      }
+      postHeightNow();
+    }
+    var flashTarget = (el.closest && el.closest("h1,h2,h3,h4,h5,h6,.markdown-heading")) || el;
+    flashTarget.classList.add("anchor-highlight");
+    setTimeout(function () { flashTarget.classList.remove("anchor-highlight"); }, 1400);
+    if (flashTarget.scrollIntoView) {
+      try { flashTarget.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
+    }
+  }
+
+  var initialAnchor = ${safeAnchorJson};
+  if (initialAnchor) {
+    setTimeout(function () { locateAnchor(initialAnchor); }, 180);
+  }
+
+  // 为所有代码块（含 .highlight 与普通 <pre>）注入与 GitHub 网页版一致的右上角悬浮复制按钮
+  var copyIconSvg = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>';
+  var checkIconSvg = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"></path></svg>';
+  var pres = Array.prototype.slice.call(root.querySelectorAll("pre"));
+  for (var pIdx = 0; pIdx < pres.length; pIdx++) {
+    var preEl = pres[pIdx];
+    if (preEl.closest && preEl.closest(".code-block-wrap")) continue;
+    var parentEl = preEl.parentElement;
+    var holder = null;
+    if (parentEl && parentEl.classList && parentEl.classList.contains("highlight")) {
+      parentEl.classList.add("code-block-wrap");
+      holder = parentEl;
+    } else {
+      holder = document.createElement("div");
+      holder.className = "code-block-wrap";
+      preEl.parentNode.insertBefore(holder, preEl);
+      holder.appendChild(preEl);
+    }
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-copy-btn";
+    btn.setAttribute("aria-label", "复制代码");
+    btn.innerHTML = copyIconSvg;
+    (function (preNode, copyBtn, wrapNode) {
+      var resetTimer = null;
+      copyBtn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var clipOwner = wrapNode.closest ? wrapNode.closest("[data-snippet-clipboard-copy-content]") : null;
+        var rawCode = clipOwner ? clipOwner.getAttribute("data-snippet-clipboard-copy-content") : null;
+        if (rawCode == null) {
+          rawCode = (preNode.textContent || "").replace(/\\n$/, "");
+        }
+        try { window.webkit.messageHandlers.copyCode.postMessage(rawCode); } catch (e) {}
+        copyBtn.classList.add("copied");
+        copyBtn.innerHTML = checkIconSvg;
+        if (resetTimer) clearTimeout(resetTimer);
+        resetTimer = setTimeout(function () {
+          copyBtn.classList.remove("copied");
+          copyBtn.innerHTML = copyIconSvg;
+        }, 1800);
+      });
+    })(preEl, btn, holder);
+    holder.appendChild(btn);
+  }
+
   var lastH = 0;
   var timer = null;
   function postHeightNow() {
@@ -534,21 +845,14 @@ export function buildGitHubReadmeDocument(bodyHtml: string, nonce = generateCspN
       if (href.charAt(0) === "#") {
         ev.preventDefault();
         var rawId = href.slice(1);
-        var decodedId = rawId;
-        try { decodedId = decodeURIComponent(rawId); } catch (e) {}
-        var el =
-          document.getElementById(decodedId) ||
-          document.getElementById("user-content-" + decodedId) ||
-          document.getElementById(rawId) ||
-          document.getElementById("user-content-" + rawId);
-        if (el && el.closest) {
-          var det = el.closest("details");
-          while (det) {
-            det.open = true;
-            det = det.parentElement && det.parentElement.closest ? det.parentElement.closest("details") : null;
-          }
-          postHeightNow();
+        if (a.classList && a.classList.contains("anchor")) {
+          var cleanAnchor = rawId;
+          try { cleanAnchor = decodeURIComponent(rawId); } catch (e) {}
+          cleanAnchor = cleanAnchor.replace(/^user-content-/i, "");
+          try { window.webkit.messageHandlers.copyAnchor.postMessage(cleanAnchor); } catch (e) {}
+          return;
         }
+        locateAnchor(rawId);
         return;
       }
       ev.preventDefault();
@@ -602,17 +906,23 @@ export function GitHubReadmeWebView({
   fullName,
   branch,
   readmePath = "README.md",
+  initialAnchor,
   isPrivate = false,
   onImageTap,
   onLinkTap,
+  onCodeCopy,
+  onAnchorCopy,
 }: {
   html: string
   fullName: string
   branch: string
   readmePath?: string
+  initialAnchor?: string
   isPrivate?: boolean
   onImageTap?: (url: string) => void
   onLinkTap?: (url: string) => void
+  onCodeCopy?: (code: string) => void
+  onAnchorCopy?: (anchor: string) => void
 }) {
   const rewrittenHtml = useMemo(
     () => sanitizeAndRewriteReadmeHtml(html, fullName, branch, readmePath),
@@ -631,7 +941,7 @@ export function GitHubReadmeWebView({
           underPageBackgroundColor: "rgba(0,0,0,0)",
         },
       }),
-    [rewrittenHtml, isPrivate]
+    [rewrittenHtml, isPrivate, initialAnchor]
   )
 
   const [height, setHeight] = useState(220)
@@ -641,6 +951,10 @@ export function GitHubReadmeWebView({
   onImageTapRef.current = onImageTap
   const onLinkTapRef = useRef(onLinkTap)
   onLinkTapRef.current = onLinkTap
+  const onCodeCopyRef = useRef(onCodeCopy)
+  onCodeCopyRef.current = onCodeCopy
+  const onAnchorCopyRef = useRef(onAnchorCopy)
+  onAnchorCopyRef.current = onAnchorCopy
 
   async function startLoad() {
     if (disposedRef.current || loadedCtrlRef.current === controller) return
@@ -672,12 +986,34 @@ export function GitHubReadmeWebView({
         const url = String(val || "").trim()
         if (url) onLinkTapRef.current?.(url)
       })
+      await controller.addScriptMessageHandler("copyCode", (val: unknown) => {
+        if (disposedRef.current) return
+        const code = typeof val === "string" ? val : String(val ?? "")
+        if (!code) return
+        if (typeof Pasteboard !== "undefined" && typeof Pasteboard.setString === "function") {
+          void Pasteboard.setString(code)
+        }
+        onCodeCopyRef.current?.(code)
+      })
+      await controller.addScriptMessageHandler("copyAnchor", (val: unknown) => {
+        if (disposedRef.current) return
+        const anchor = String(val || "").trim()
+        if (!anchor) return
+        const isDefaultReadme = /^readme(?:\.[^/]+)?$/i.test(readmePath)
+        const shareUrl = isDefaultReadme
+          ? `https://github.com/${fullName}#${encodeURIComponent(anchor)}`
+          : `https://github.com/${fullName}/blob/${encodeSlashPreserved(branch || "HEAD")}/${resolveRepoRelativePath(readmePath, "").path}#${encodeURIComponent(anchor)}`
+        if (typeof Pasteboard !== "undefined" && typeof Pasteboard.setString === "function") {
+          void Pasteboard.setString(shareUrl)
+        }
+        onAnchorCopyRef.current?.(anchor)
+      })
       let bodyHtml = rewrittenHtml
       if (isPrivate) {
         bodyHtml = await inlinePrivateRepoImages(bodyHtml, fullName, branch, () => disposedRef.current)
       }
       if (disposedRef.current) return
-      await controller.loadHTML(buildGitHubReadmeDocument(bodyHtml), "about:blank")
+      await controller.loadHTML(buildGitHubReadmeDocument(bodyHtml, undefined, initialAnchor), "about:blank")
     } catch {
       // 忽略页面关闭时的加载中断
     }
