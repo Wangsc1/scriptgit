@@ -1544,87 +1544,88 @@ export function RepoDetailPage({
           <HStack alignment="center" spacing={8} padding={{ top: 2 }} frame={{ maxWidth: "infinity" }}>
             <Button
               buttonStyle="plain"
-              frame={{ minWidth: 0, maxWidth: "infinity" }}
+              frame={{ maxWidth: "infinity" }}
               action={() => void handleToggleStar()}
             >
-              <ZStack
+              <HStack
                 alignment="center"
-                frame={{ minWidth: 0, maxWidth: "infinity", height: 36 }}
+                spacing={0}
+                padding={{ horizontal: 6 }}
+                frame={{ maxWidth: "infinity", height: 36, alignment: "center" }}
+                background={
+                  <RoundedRectangle
+                    cornerRadius={11}
+                    fill={starred ? BADGE_BG.orange : BADGE_BG.pillIdle}
+                  />
+                }
                 overlay={
-                  <ZStack alignment="center">
-                    <RoundedRectangle
-                      cornerRadius={11}
-                      stroke={{
-                        shapeStyle: starred ? BADGE_BG.pillBorderStar : BADGE_BG.pillBorderIdle,
-                        strokeStyle: { lineWidth: 1 },
-                      }}
-                    />
-                    <HStack alignment="center" spacing={5} padding={{ horizontal: 6 }}>
-                      <Image
-                        systemName={starred ? "star.fill" : "star"}
-                        font={13}
-                        fontWeight="semibold"
-                        foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
-                      />
-                      <Text
-                        font={13}
-                        fontWeight="semibold"
-                        foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
-                        lineLimit={1}
-                        minimumScaleFactor={0.78}
-                      >
-                        {`${starred ? "已星标" : "Star"} · ${formatCompactCount(repo?.stargazersCount)}`}
-                      </Text>
-                    </HStack>
-                  </ZStack>
+                  <RoundedRectangle
+                    cornerRadius={11}
+                    stroke={{
+                      shapeStyle: starred ? BADGE_BG.pillBorderStar : BADGE_BG.pillBorderIdle,
+                      strokeStyle: { lineWidth: 1 },
+                    }}
+                  />
                 }
               >
-                <RoundedRectangle
-                  cornerRadius={11}
-                  fill={starred ? BADGE_BG.orange : BADGE_BG.pillIdle}
-                  frame={{ minWidth: 0, maxWidth: "infinity", height: 36 }}
-                />
-              </ZStack>
+                <Spacer minLength={0} />
+                <HStack alignment="center" spacing={5}>
+                  <Image
+                    systemName={starred ? "star.fill" : "star"}
+                    font={13}
+                    fontWeight="semibold"
+                    foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
+                  />
+                  <Text
+                    font={13}
+                    fontWeight="semibold"
+                    foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
+                    lineLimit={1}
+                    minimumScaleFactor={0.78}
+                  >
+                    {`${starred ? "已星标" : "Star"} · ${formatCompactCount(repo?.stargazersCount)}`}
+                  </Text>
+                </HStack>
+                <Spacer minLength={0} />
+              </HStack>
             </Button>
 
             <Button
               buttonStyle="plain"
-              frame={{ minWidth: 0, maxWidth: "infinity" }}
+              frame={{ maxWidth: "infinity" }}
               action={() => void handleForkRepo()}
             >
-              <ZStack
+              <HStack
                 alignment="center"
-                frame={{ minWidth: 0, maxWidth: "infinity", height: 36 }}
+                spacing={0}
+                padding={{ horizontal: 6 }}
+                frame={{ maxWidth: "infinity", height: 36, alignment: "center" }}
+                background={<RoundedRectangle cornerRadius={11} fill={BADGE_BG.pillIdle} />}
                 overlay={
-                  <ZStack alignment="center">
-                    <RoundedRectangle
-                      cornerRadius={11}
-                      stroke={{
-                        shapeStyle: BADGE_BG.pillBorderIdle,
-                        strokeStyle: { lineWidth: 1 },
-                      }}
-                    />
-                    <HStack alignment="center" spacing={5} padding={{ horizontal: 6 }}>
-                      <ForkIcon size={13} lightColor="#1c1c1e" darkColor="#f2f2f7" />
-                      <Text
-                        font={13}
-                        fontWeight="semibold"
-                        foregroundStyle={COLOR_LABEL}
-                        lineLimit={1}
-                        minimumScaleFactor={0.78}
-                      >
-                        {`Fork · ${formatCompactCount(repo?.forksCount)}`}
-                      </Text>
-                    </HStack>
-                  </ZStack>
+                  <RoundedRectangle
+                    cornerRadius={11}
+                    stroke={{
+                      shapeStyle: BADGE_BG.pillBorderIdle,
+                      strokeStyle: { lineWidth: 1 },
+                    }}
+                  />
                 }
               >
-                <RoundedRectangle
-                  cornerRadius={11}
-                  fill={BADGE_BG.pillIdle}
-                  frame={{ minWidth: 0, maxWidth: "infinity", height: 36 }}
-                />
-              </ZStack>
+                <Spacer minLength={0} />
+                <HStack alignment="center" spacing={5}>
+                  <ForkIcon size={13} lightColor="#1c1c1e" darkColor="#f2f2f7" />
+                  <Text
+                    font={13}
+                    fontWeight="semibold"
+                    foregroundStyle={COLOR_LABEL}
+                    lineLimit={1}
+                    minimumScaleFactor={0.78}
+                  >
+                    {`Fork · ${formatCompactCount(repo?.forksCount)}`}
+                  </Text>
+                </HStack>
+                <Spacer minLength={0} />
+              </HStack>
             </Button>
 
             {hasToken() ? (
