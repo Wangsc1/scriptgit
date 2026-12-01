@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.57')
+    assert.equal(pkg.version, '2.58')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1701,6 +1701,10 @@ async function main() {
       assert.ok(repoDetailSrc.includes('navTarget?.kind === "editor"') && !repoDetailSrc.includes('editingDoc ?'), 'RepoDetailPage pushes GitHubFileEditor in navigationDestination')
       assert.ok(mdDocSrc.includes('navTarget?.kind === "editor"') && !mdDocSrc.includes('editing ?'), 'RepoMarkdownDocPage pushes GitHubFileEditor in navigationDestination')
       assert.ok(intentSrc.includes('<GitHubWorkPage fullName={target.fullName} initialKind={0} onClose={dismiss} />'), 'intent.tsx passes onClose to GitHubWorkPage')
+      // h. GitHubFilesPage 文件夹与文件左滑均提供 Raw 链接按钮
+      const filesPageSrc = fs.readFileSync(path.join(root, 'pages/GitHubFilesPage.tsx'), 'utf8')
+      const rawBtnMatches = filesPageSrc.match(/title="Raw 链接"/g) || []
+      assert.equal(rawBtnMatches.length, 2, 'GitHubFilesPage provides Raw 链接 swipe action for both directories and files')
     }
   })
 

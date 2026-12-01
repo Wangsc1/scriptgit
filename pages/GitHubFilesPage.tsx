@@ -435,26 +435,47 @@ export function GitHubFilesPage({
             const isDir = entry.type === "dir"
             if (isDir) {
               return (
-                <NavigationLink
+                <HStack
                   key={entry.path}
-                  destination={
-                    <GitHubFilesPage
-                      fullName={fullName}
-                      initialBranch={branch}
-                      dirPath={entry.path}
-                      knownBranches={branches}
-                      canWrite={canWrite}
-                    />
-                  }
+                  alignment="center"
+                  trailingSwipeActions={{
+                    allowsFullSwipe: false,
+                    actions: [
+                      <Button
+                        title="Raw 链接"
+                        tint="systemBlue"
+                        action={async () => {
+                          try {
+                            await Pasteboard.setString(rawFileUrl(fullName, branch, entry.path))
+                            showToast("已复制 Raw 链接", "success")
+                          } catch (e: any) {
+                            showToast(String(e?.message || e), "error")
+                          }
+                        }}
+                      />,
+                    ],
+                  }}
                 >
-                  <HStack alignment="center" spacing={11} padding={{ vertical: 3 }}>
-                    <FileTypeIcon name={entry.name} isDir={true} />
-                    <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
-                      {entry.name}
-                    </Text>
-                    <Spacer />
-                  </HStack>
-                </NavigationLink>
+                  <NavigationLink
+                    destination={
+                      <GitHubFilesPage
+                        fullName={fullName}
+                        initialBranch={branch}
+                        dirPath={entry.path}
+                        knownBranches={branches}
+                        canWrite={canWrite}
+                      />
+                    }
+                  >
+                    <HStack alignment="center" spacing={11} padding={{ vertical: 3 }}>
+                      <FileTypeIcon name={entry.name} isDir={true} />
+                      <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                        {entry.name}
+                      </Text>
+                      <Spacer />
+                    </HStack>
+                  </NavigationLink>
+                </HStack>
               )
             }
 
@@ -473,8 +494,12 @@ export function GitHubFilesPage({
                       title="Raw 链接"
                       tint="systemBlue"
                       action={async () => {
-                        await Pasteboard.setString(rawFileUrl(fullName, branch, entry.path))
-                        showToast("已复制 Raw 链接", "success")
+                        try {
+                          await Pasteboard.setString(rawFileUrl(fullName, branch, entry.path))
+                          showToast("已复制 Raw 链接", "success")
+                        } catch (e: any) {
+                          showToast(String(e?.message || e), "error")
+                        }
                       }}
                     />,
                     ...(canWrite
