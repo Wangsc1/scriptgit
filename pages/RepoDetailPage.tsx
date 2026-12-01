@@ -1549,9 +1549,9 @@ export function RepoDetailPage({
             >
               <HStack
                 alignment="center"
-                spacing={6}
-                padding={{ horizontal: 10, vertical: 9 }}
-                frame={{ maxWidth: Infinity }}
+                spacing={5}
+                padding={{ horizontal: 6, vertical: 9 }}
+                frame={{ maxWidth: Infinity, alignment: "center" }}
                 background={
                   <RoundedRectangle
                     cornerRadius={11}
@@ -1568,7 +1568,6 @@ export function RepoDetailPage({
                   />
                 }
               >
-                <Spacer minLength={0} />
                 <Image
                   systemName={starred ? "star.fill" : "star"}
                   font={13}
@@ -1580,10 +1579,10 @@ export function RepoDetailPage({
                   fontWeight="semibold"
                   foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
                   lineLimit={1}
+                  minimumScaleFactor={0.78}
                 >
                   {`${starred ? "已星标" : "Star"} · ${formatCompactCount(repo?.stargazersCount)}`}
                 </Text>
-                <Spacer minLength={0} />
               </HStack>
             </Button>
 
@@ -1594,9 +1593,9 @@ export function RepoDetailPage({
             >
               <HStack
                 alignment="center"
-                spacing={6}
-                padding={{ horizontal: 10, vertical: 9 }}
-                frame={{ maxWidth: Infinity }}
+                spacing={5}
+                padding={{ horizontal: 6, vertical: 9 }}
+                frame={{ maxWidth: Infinity, alignment: "center" }}
                 background={<RoundedRectangle cornerRadius={11} fill={BADGE_BG.pillIdle} />}
                 overlay={
                   <RoundedRectangle
@@ -1608,12 +1607,16 @@ export function RepoDetailPage({
                   />
                 }
               >
-                <Spacer minLength={0} />
                 <ForkIcon size={13} lightColor="#1c1c1e" darkColor="#f2f2f7" />
-                <Text font={13} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                <Text
+                  font={13}
+                  fontWeight="semibold"
+                  foregroundStyle={COLOR_LABEL}
+                  lineLimit={1}
+                  minimumScaleFactor={0.78}
+                >
                   {`Fork · ${formatCompactCount(repo?.forksCount)}`}
                 </Text>
-                <Spacer minLength={0} />
               </HStack>
             </Button>
 
