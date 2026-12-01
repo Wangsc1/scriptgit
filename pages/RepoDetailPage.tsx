@@ -1625,7 +1625,7 @@ export function RepoDetailPage({
                 label={
                   <ZStack
                     alignment="center"
-                    frame={{ width: 38, height: 36 }}
+                    frame={{ width: 36, height: 36 }}
                     background={
                       <RoundedRectangle
                         cornerRadius={11}
