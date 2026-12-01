@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.47')
+    assert.equal(pkg.version, '2.48')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1495,7 +1495,7 @@ async function main() {
     assert.equal(fmt.formatCompactCount(60794), '60.8k')
     assert.equal(fmt.formatCompactCount(267312), '267.3k')
     assert.equal(fmt.formatCompactCount(1250000), '1.3m')
-    assert.ok(detailPageSrc.includes('minimumScaleFactor={0.78}') && detailPageSrc.includes('frame={{ maxWidth: "infinity", height: 36, alignment: "center" }}'), 'Star/Fork/Watch buttons share exact 36pt height, full-width infinity fill, and auto-scale to avoid ellipsis truncation')
+    assert.ok(detailPageSrc.includes('minimumScaleFactor={0.78}') && detailPageSrc.includes('frame={{ minWidth: 0, maxWidth: "infinity", height: 36 }}'), 'Star/Fork/Watch buttons lock identical 50/50 shape width and 36pt height via layout-neutral overlay')
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)
