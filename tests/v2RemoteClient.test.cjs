@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.37')
+    assert.equal(pkg.version, '2.38')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1364,6 +1364,37 @@ async function main() {
     const listIdx = formSheetSrc.indexOf('<List')
     const detentsIdx = formSheetSrc.indexOf('presentationDetents=')
     assert.ok(navIdx >= 0 && detentsIdx > navIdx && detentsIdx < listIdx, 'FormSheet places presentationDetents on root NavigationStack instead of inner List')
+
+    // (14) v2.38 README HTML <table> 画廊网格、纯文字 HTML 表格与 <picture> 明暗双图解析校验
+    const sampleGalleryHtml = `
+<table>
+  <tr>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/accounts-dark.webp"><img src="docs/images/accounts-light.webp" alt="账户"></picture><br><b>账户</b><br>权益与状态</td>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-dark.webp"><img src="docs/images/usage-light.webp" alt="用量"></picture><br><b>用量</b><br>请求与费用</td>
+    <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logs-dark.webp"><img src="docs/images/logs-light.webp" alt="日志"></picture><br><b>日志</b><br>请求与速度</td>
+  </tr>
+  <tr>
+    <td colspan="3"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp"><img src="docs/images/chat-light.webp" alt="API 试用页" width="100%"></picture><br><b>API 试用页</b><br>官网同款对话页</td>
+  </tr>
+</table>
+<table>
+  <tr><th>功能</th><th>状态</th></tr>
+  <tr><td>表格转换</td><td>支持</td></tr>
+</table>`
+    const parsedMd = ghUtil.githubMarkdownForDisplay(sampleGalleryHtml, 'Mag1cFall/AIStudio2API', 'main')
+    assert.equal(parsedMd.includes('<table'), false, 'No raw <table> tags remain in rendered markdown')
+    assert.equal(parsedMd.includes('<td'), false, 'No raw <td> tags remain in rendered markdown')
+    assert.ok(parsedMd.includes('| 功能 | 状态 |') && parsedMd.includes('| 表格转换 | 支持 |'), 'Text-only HTML table converts to standard GFM table')
+    const galleryBlocks = buildGitHubMarkdownListBlocks(sampleGalleryHtml, 'Mag1cFall/AIStudio2API', 'main')
+    const gRows = galleryBlocks.filter((b) => b.type === 'gallery')
+    assert.equal(gRows.length, 2, 'Image HTML table produces 2 structured gallery rows')
+    assert.equal(gRows[0].cells.length, 3)
+    assert.equal(gRows[0].cells[0].imageUrl, 'https://raw.githubusercontent.com/Mag1cFall/AIStudio2API/main/docs/images/accounts-light.webp')
+    assert.equal(gRows[0].cells[0].darkImageUrl, 'https://raw.githubusercontent.com/Mag1cFall/AIStudio2API/main/docs/images/accounts-dark.webp')
+    assert.equal(gRows[0].cells[0].title, '账户')
+    assert.equal(gRows[0].cells[0].subtitle, '权益与状态')
+    assert.equal(gRows[1].cells.length, 1)
+    assert.equal(gRows[1].cells[0].colspan, 3)
   })
 
   console.log(`\nALL ${passed} v2.0 remote client test suites PASSED`)

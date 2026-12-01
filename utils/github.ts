@@ -124,7 +124,7 @@ export function resolveGitHubContentUrl(
   return sanitizeDisplayUrl(base + path)
 }
 
-function extractImgMarkdown(tag: string): string {
+function extractImgMarkdown(tag: string, darkSrc?: string): string {
   const srcMatch = tag.match(/\bsrc=["']([^"']+)["']/i)
   if (!srcMatch) return ""
   const src = srcMatch[1]
@@ -132,10 +132,152 @@ function extractImgMarkdown(tag: string): string {
   const alt = altMatch ? altMatch[1] : ""
   const widthMatch = tag.match(/\bwidth=["']?(\d+)(?:px)?["']?/i)
   const widthNum = widthMatch ? Number(widthMatch[1]) : 0
+  const hints: string[] = []
   if (widthNum >= 24 && widthNum <= 280) {
-    return `![${alt}](${src} "w=${widthNum}")`
+    hints.push(`w=${widthNum}`)
+  }
+  if (darkSrc && darkSrc.trim()) {
+    hints.push(`dark=${darkSrc.trim()}`)
+  }
+  if (hints.length > 0) {
+    return `![${alt}](${src} "${hints.join(" ")}")`
   }
   return `![${alt}](${src})`
+}
+
+function convertPictureTag(block: string): string {
+  const imgMatch = block.match(/<img\b[^>]*\/?>/i)
+  if (!imgMatch) return ""
+  let darkSrc = ""
+  const sourceRe = /<source\b[^>]*>/gi
+  let sm: RegExpExecArray | null
+  while ((sm = sourceRe.exec(block)) !== null) {
+    const tag = sm[0]
+    if (/prefers-color-scheme\s*:\s*dark/i.test(tag)) {
+      const ss = tag.match(/\bsrcset=["']([^"']+)["']/i)
+      if (ss && ss[1]) {
+        darkSrc = ss[1].trim().split(/[\s,]+/)[0] || ""
+        break
+      }
+    }
+  }
+  return extractImgMarkdown(imgMatch[0], darkSrc || undefined)
+}
+
+export interface ParsedGalleryCell {
+  imageUrl?: string
+  darkImageUrl?: string
+  title?: string
+  subtitle?: string
+  colspan?: number
+}
+
+const CELL_IMG_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/
+
+function parseDarkHintFromTitle(title?: string): string | undefined {
+  if (!title) return undefined
+  const m = title.match(/\bdark=(\S+)/)
+  return m ? m[1] : undefined
+}
+
+function stripInlineMarkdownMarks(text: string): string {
+  return text
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .trim()
+}
+
+function convertHtmlTables(markdown: string): string {
+  // 匹配非嵌套的 HTML table（包含多列截图画廊与纯文字数据表）
+  const converted = markdown.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (_full, inner: string) => {
+    const rows: Array<Array<{ isHeader: boolean; colspan: number; content: string }>> = []
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi
+    let trMatch: RegExpExecArray | null
+    while ((trMatch = trRe.exec(inner)) !== null) {
+      const cells: Array<{ isHeader: boolean; colspan: number; content: string }> = []
+      const cellRe = /<(t[hd])\b([^>]*)>([\s\S]*?)<\/\1>/gi
+      let cm: RegExpExecArray | null
+      while ((cm = cellRe.exec(trMatch[1])) !== null) {
+        const isHeader = cm[1].toLowerCase() === "th"
+        const attrs = cm[2] || ""
+        const csMatch = attrs.match(/\bcolspan=["']?(\d+)["']?/i)
+        const colspan = csMatch ? Math.max(1, Number(csMatch[1])) : 1
+        const content = cm[3]
+          .replace(/<\/?(?:thead|tbody|tfoot|colgroup|col|caption)\b[^>]*>/gi, "")
+          .trim()
+        cells.push({ isHeader, colspan, content })
+      }
+      if (cells.length > 0) rows.push(cells)
+    }
+    if (rows.length === 0) return ""
+
+    const hasImage = rows.some((row) => row.some((c) => CELL_IMG_RE.test(c.content)))
+    if (hasImage) {
+      // 含图片的 HTML 表格：每行 <tr> 编码为独立画廊行标记，由 GitHubMarkdown 渲染为原生多列卡片网格
+      const outLines: string[] = []
+      for (const row of rows) {
+        const galleryCells: ParsedGalleryCell[] = row.map((cell) => {
+          const imgMatch = cell.content.match(CELL_IMG_RE)
+          const imageUrl = imgMatch ? imgMatch[2] : undefined
+          const darkImageUrl = imgMatch ? parseDarkHintFromTitle(imgMatch[3]) : undefined
+          const textOnly = cell.content
+            .replace(/\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)/g, "")
+            .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
+            .replace(/<[^>]+>/g, "")
+            .trim()
+          const textLines = textOnly
+            .split("\n")
+            .map((l) => l.trim())
+            .filter(Boolean)
+          let title: string | undefined
+          let subtitle: string | undefined
+          if (textLines.length === 1) {
+            title = stripInlineMarkdownMarks(textLines[0])
+          } else if (textLines.length >= 2) {
+            title = stripInlineMarkdownMarks(textLines[0])
+            subtitle = textLines.slice(1).map(stripInlineMarkdownMarks).join(" · ")
+          }
+          const item: ParsedGalleryCell = {}
+          if (imageUrl) item.imageUrl = imageUrl
+          if (darkImageUrl) item.darkImageUrl = darkImageUrl
+          if (title) item.title = title
+          if (subtitle) item.subtitle = subtitle
+          if (cell.colspan > 1) item.colspan = cell.colspan
+          return item
+        })
+        if (galleryCells.some((c) => c.imageUrl || c.title || c.subtitle)) {
+          outLines.push(`:::gh-gallery-row ${JSON.stringify(galleryCells)}`)
+        }
+      }
+      return outLines.length > 0 ? `\n\n${outLines.join("\n\n")}\n\n` : ""
+    }
+
+    // 纯文字 HTML 表格：转换为标准 GFM Markdown 表格交由原生 Markdown 渲染
+    const colCount = Math.max(...rows.map((r) => r.length))
+    if (colCount === 0) return ""
+    const formatRow = (row: Array<{ content: string }>) => {
+      const padded: string[] = []
+      for (let i = 0; i < colCount; i++) {
+        const raw = row[i]?.content ?? ""
+        const clean = raw
+          .replace(/<[^>]+>/g, "")
+          .replace(/\r?\n+/g, " ")
+          .replace(/\|/g, "\\|")
+          .trim()
+        padded.push(clean || " ")
+      }
+      return `| ${padded.join(" | ")} |`
+    }
+    const headerRow = formatRow(rows[0])
+    const sepRow = `| ${Array(colCount).fill("---").join(" | ")} |`
+    const bodyRows = rows.slice(1).map(formatRow)
+    return `\n\n${[headerRow, sepRow, ...bodyRows].join("\n")}\n\n`
+  })
+  // 清理任何未闭合或孤立残留的表格标签，防止裸露在屏幕上
+  return converted.replace(/<\/?(?:table|thead|tbody|tfoot|tr|td|th|colgroup|col|caption)\b[^>]*>/gi, "\n")
 }
 
 function dedentHtmlLines(markdown: string): string {
@@ -154,6 +296,7 @@ function dedentHtmlLines(markdown: string): string {
 function convertGitHubHtml(markdown: string): string {
   const converted = markdown
     .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<picture\b[^>]*>[\s\S]*?<\/picture>/gi, (block) => convertPictureTag(block))
     .replace(/<source\b[^>]*\/?>/gi, "")
     .replace(/<\/?(?:picture|center|section|article|header|footer|figure|figcaption|main|nav|small|sub|sup|mark|font)\b[^>]*>/gi, "")
     .replace(/<br\s*\/?>/gi, "\n")
@@ -211,9 +354,18 @@ export function githubMarkdownForDisplay(
   result = normalizeGitHubAlerts(convertGitHubHtml(result))
     .replace(
       /(!?)\[([^\]]*)\]\(([^)\s]+)(\s+["'][^"']*["'])?\)/g,
-      (_match, image: string, label: string, url: string, title = "") =>
-        `${image}[${label}](${resolveGitHubContentUrl(url, fullName, image === "!", ref)}${title})`
+      (_match, image: string, label: string, url: string, title = "") => {
+        const resolvedUrl = resolveGitHubContentUrl(url, fullName, image === "!", ref)
+        const resolvedTitle =
+          image === "!" && title
+            ? title.replace(/\bdark=([^\s"']+)/g, (_dm, darkUrl: string) =>
+                `dark=${resolveGitHubContentUrl(darkUrl, fullName, true, ref)}`
+              )
+            : title
+        return `${image}[${label}](${resolvedUrl}${resolvedTitle})`
+      }
     )
+  result = convertHtmlTables(result)
     .replace(/(^|[\s(])#(\d+)\b/g, `$1[#$2](https://github.com/${fullName}/issues/$2)`)
     .replace(/(^|[\s(])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![\w/-])/g, "$1[@$2](https://github.com/$2)")
     .replace(/\n{3,}/g, "\n\n")

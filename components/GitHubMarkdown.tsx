@@ -7,8 +7,20 @@
  * - 独立截图/配图支持圆角与点击全屏查看；代码块内部完全保护不被拆分
  */
 
-import { HStack, Image, Markdown, RoundedRectangle, Text, VStack, useMemo, type VirtualNode } from "scripting"
-import { githubMarkdownForDisplay } from "../utils/github"
+import {
+  HStack,
+  Image,
+  Markdown,
+  RoundedRectangle,
+  Text,
+  VStack,
+  useColorScheme,
+  useMemo,
+  type VirtualNode,
+} from "scripting"
+import { githubMarkdownForDisplay, type ParsedGalleryCell } from "../utils/github"
+import { CARD_BORDER, SOFT_BG } from "../constants/theme"
+import { COLOR_LABEL, COLOR_SECONDARY_LABEL } from "../constants/colors"
 
 const IMAGE_TOKEN_RE =
   /\[!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)\]\(([^)\s]+)\)|!\[([^\]]*)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/g
@@ -52,8 +64,9 @@ export interface ParsedBadge {
 
 export type MarkdownBlock =
   | { type: "markdown"; value: string }
-  | { type: "image"; url: string; widthHint?: number }
+  | { type: "image"; url: string; darkUrl?: string; widthHint?: number }
   | { type: "badges"; items: ParsedBadge[] }
+  | { type: "gallery"; cells: ParsedGalleryCell[] }
 
 function isBadgeUrl(url: string): boolean {
   return BADGE_URL_RE.test(url)
@@ -143,6 +156,14 @@ function parseWidthHint(title?: string): number | undefined {
   const n = Number(m[1])
   return Number.isFinite(n) && n >= 24 && n <= 280 ? n : undefined
 }
+
+function parseDarkUrlHint(title?: string): string | undefined {
+  if (!title) return undefined
+  const m = title.match(/\bdark=(\S+)/)
+  return m ? m[1] : undefined
+}
+
+const GALLERY_ROW_PREFIX = ":::gh-gallery-row "
 
 function extractBadgesFromLine(line: string): ParsedBadge[] | null {
   const trimmed = line.trim()
@@ -277,6 +298,21 @@ export function splitMarkdownBlocks(markdown: string, splitLongText = false): Ma
     }
 
     if (!activeFence) {
+      const trimmedLine = line.trim()
+      if (trimmedLine.startsWith(GALLERY_ROW_PREFIX)) {
+        try {
+          const parsed = JSON.parse(trimmedLine.slice(GALLERY_ROW_PREFIX.length))
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            flushBadges()
+            flushText()
+            blocks.push({ type: "gallery", cells: parsed as ParsedGalleryCell[] })
+            continue
+          }
+        } catch {
+          // 忽略无法解析的画廊标记
+        }
+      }
+
       const badges = extractBadgesFromLine(line)
       if (badges) {
         flushText()
@@ -294,7 +330,12 @@ export function splitMarkdownBlocks(markdown: string, splitLongText = false): Ma
       const title = imgMatch ? imgMatch[3] || imgMatch[6] : undefined
       if (url && !isBadgeUrl(url)) {
         flushText()
-        blocks.push({ type: "image", url, widthHint: parseWidthHint(title) })
+        blocks.push({
+          type: "image",
+          url,
+          darkUrl: parseDarkUrlHint(title),
+          widthHint: parseWidthHint(title),
+        })
         continue
       }
     }
@@ -377,41 +418,136 @@ function BadgeGroup({ items }: { items: ParsedBadge[] }) {
 
 function MarkdownImage({
   url,
+  darkUrl,
   widthHint,
   onTap,
 }: {
   url: string
+  darkUrl?: string
   widthHint?: number
   onTap?: (url: string) => void
 }) {
+  const scheme = useColorScheme()
+  const activeUrl = scheme === "dark" && darkUrl ? darkUrl : url
   if (widthHint) {
     const cornerRadius = widthHint <= 150 ? Math.round(widthHint * 0.22) : 12
     return (
       <HStack alignment="center" frame={{ maxWidth: "infinity", alignment: "center" }}>
         <Image
-          imageUrl={url}
+          imageUrl={activeUrl}
           resizable={true}
           scaleToFit={true}
           aspectRatio={{ value: null, contentMode: "fit" }}
           frame={{ width: widthHint, height: widthHint }}
           clipShape={{ type: "rect", cornerRadius, style: "continuous" }}
           placeholder={<></>}
-          onTapGesture={onTap ? () => onTap(url) : undefined}
+          onTapGesture={onTap ? () => onTap(activeUrl) : undefined}
         />
       </HStack>
     )
   }
   return (
     <Image
-      imageUrl={url}
+      imageUrl={activeUrl}
       resizable={true}
       scaleToFit={true}
       aspectRatio={{ value: null, contentMode: "fit" }}
       clipShape={{ type: "rect", cornerRadius: 8, style: "continuous" }}
       frame={{ maxWidth: "infinity", maxHeight: 320, alignment: "center" }}
       placeholder={<></>}
-      onTapGesture={onTap ? () => onTap(url) : undefined}
+      onTapGesture={onTap ? () => onTap(activeUrl) : undefined}
     />
+  )
+}
+
+function GalleryRowView({
+  cells,
+  onImageTap,
+}: {
+  cells: ParsedGalleryCell[]
+  onImageTap?: (url: string) => void
+}) {
+  const scheme = useColorScheme()
+  // 单行超过 3 列时自动按每行 2 列折行，保证手机窄屏不挤压
+  const rows: ParsedGalleryCell[][] = []
+  if (cells.length <= 3) {
+    rows.push(cells)
+  } else {
+    for (let i = 0; i < cells.length; i += 2) {
+      rows.push(cells.slice(i, i + 2))
+    }
+  }
+  return (
+    <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+      {rows.map((row, rowIdx) => {
+        const isSingleWide = row.length === 1
+        return (
+          <HStack
+            key={`gr-${rowIdx}`}
+            alignment="top"
+            spacing={8}
+            frame={{ maxWidth: "infinity", alignment: "top" }}
+          >
+            {row.map((cell, cellIdx) => {
+              const activeImg =
+                scheme === "dark" && cell.darkImageUrl ? cell.darkImageUrl : cell.imageUrl
+              return (
+                <VStack
+                  key={`gc-${rowIdx}-${cellIdx}`}
+                  alignment="leading"
+                  spacing={6}
+                  padding={isSingleWide ? 10 : 8}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.tile} />}
+                  overlay={
+                    <RoundedRectangle
+                      cornerRadius={10}
+                      stroke={{ shapeStyle: CARD_BORDER.subtle, strokeStyle: { lineWidth: 0.8 } }}
+                    />
+                  }
+                >
+                  {activeImg ? (
+                    <Image
+                      imageUrl={activeImg}
+                      resizable={true}
+                      scaleToFit={true}
+                      aspectRatio={{ value: null, contentMode: "fit" }}
+                      clipShape={{ type: "rect", cornerRadius: 6, style: "continuous" }}
+                      frame={{
+                        maxWidth: "infinity",
+                        maxHeight: isSingleWide ? 260 : row.length === 2 ? 150 : 105,
+                        alignment: "center",
+                      }}
+                      placeholder={<></>}
+                      onTapGesture={onImageTap ? () => onImageTap(activeImg) : undefined}
+                    />
+                  ) : null}
+                  {cell.title ? (
+                    <Text
+                      font={isSingleWide ? 14 : 12}
+                      fontWeight="semibold"
+                      foregroundStyle={COLOR_LABEL}
+                      lineLimit={2}
+                    >
+                      {cell.title}
+                    </Text>
+                  ) : null}
+                  {cell.subtitle ? (
+                    <Text
+                      font={isSingleWide ? 12 : 11}
+                      foregroundStyle={COLOR_SECONDARY_LABEL}
+                      lineLimit={3}
+                    >
+                      {cell.subtitle}
+                    </Text>
+                  ) : null}
+                </VStack>
+              )
+            })}
+          </HStack>
+        )
+      })}
+    </VStack>
   )
 }
 
@@ -424,11 +560,15 @@ function renderMarkdownBlock(
   if (block.type === "badges") {
     return <BadgeGroup key={`badges-${index}`} items={block.items} />
   }
+  if (block.type === "gallery") {
+    return <GalleryRowView key={`gallery-${index}`} cells={block.cells} onImageTap={onImageTap} />
+  }
   if (block.type === "image") {
     return (
       <MarkdownImage
         key={`img-${index}`}
         url={block.url}
+        darkUrl={block.darkUrl}
         widthHint={block.widthHint}
         onTap={onImageTap}
       />
