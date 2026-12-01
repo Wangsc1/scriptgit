@@ -42,6 +42,11 @@ import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { parseGitHubShareInput, type GitHubRouteTarget } from "../utils/githubUrlRouter"
+import {
+  downloadAndPresentFile,
+  extractDownloadFilename,
+  isDirectDownloadUrl,
+} from "../services/fileDownloader"
 import { GitHubFileEditor } from "./GitHubFileEditor"
 import { GitHubFilesPage } from "./GitHubFilesPage"
 import { GitHubItemDetailPage } from "./GitHubItemDetailPage"
@@ -256,6 +261,25 @@ export function RepoMarkdownDocPage({
       const addr = clean.replace(/^mailto:/i, "").split("?")[0]
       void Pasteboard.setString(addr)
       showToast(`已复制邮箱 ${addr}`, "success")
+      return
+    }
+    if (isDirectDownloadUrl(clean)) {
+      const dlName = extractDownloadFilename(clean)
+      setBusyMessage(`正在下载 ${dlName}…`)
+      try {
+        await downloadAndPresentFile(clean, {
+          filename: dlName,
+          onProgress: (p) => {
+            if (!aliveRef.current) return
+            const pct = Math.round(p * 100)
+            setBusyMessage(pct > 0 && pct < 100 ? `正在下载 ${dlName} (${pct}%)…` : `正在下载 ${dlName}…`)
+          },
+        })
+      } catch (e: any) {
+        if (aliveRef.current) showToast("下载失败：" + String(e?.message || e), "error")
+      } finally {
+        if (aliveRef.current) setBusyMessage(null)
+      }
       return
     }
     const blobOrTree = parseGitHubBlobOrTreeUrl(clean, fullName, branch)

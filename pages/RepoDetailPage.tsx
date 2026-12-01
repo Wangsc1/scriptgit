@@ -80,6 +80,11 @@ import {
 import { canAdminRepo, canWriteRepo } from "../utils/github"
 import { formatCompactCount, packTopicRows } from "../utils/format"
 import { parseGitHubShareInput, type GitHubRouteTarget } from "../utils/githubUrlRouter"
+import {
+  downloadAndPresentFile,
+  extractDownloadFilename,
+  isDirectDownloadUrl,
+} from "../services/fileDownloader"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
@@ -1241,6 +1246,27 @@ export function RepoDetailPage({
       return
     }
     if (!/^https?:\/\//i.test(clean)) return
+
+    // 直链文件下载（如 .apk / .zip / .ipa / .pdf / Releases 资产）：在 App 内带进度下载并调起系统保存面板，不跳转 Safari
+    if (isDirectDownloadUrl(clean)) {
+      const fileName = extractDownloadFilename(clean)
+      setBusyMessage(`正在下载 ${fileName}…`)
+      try {
+        await downloadAndPresentFile(clean, {
+          filename: fileName,
+          onProgress: (p) => {
+            if (!aliveRef.current) return
+            const pct = Math.round(p * 100)
+            setBusyMessage(pct > 0 && pct < 100 ? `正在下载 ${fileName} (${pct}%)…` : `正在下载 ${fileName}…`)
+          },
+        })
+      } catch (e: any) {
+        if (aliveRef.current) showToast("下载失败：" + String(e?.message || e), "error")
+      } finally {
+        if (aliveRef.current) setBusyMessage(null)
+      }
+      return
+    }
 
     // 优先识别 GitHub 仓内 /blob/ 文件与 /tree/ 目录链接（Markdown 文档原生阅读，代码文件原生打开）
     const blobOrTree = parseGitHubBlobOrTreeUrl(clean, fullName, readmeBranch)

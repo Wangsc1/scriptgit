@@ -614,9 +614,14 @@ export function buildGitHubReadmeDocument(
   table {
     border-spacing: 0;
     border-collapse: collapse;
+    width: 100%;
+    max-width: 100%;
+    margin-bottom: 14px;
+  }
+  table.wide-data-table {
     min-width: 100%;
     width: max-content;
-    margin-bottom: 14px;
+    max-width: none;
   }
   table.layout-grid-table {
     width: 100%;
@@ -629,6 +634,13 @@ export function buildGitHubReadmeDocument(
     border: 1px solid var(--border);
     vertical-align: top;
     text-align: left;
+    overflow-wrap: break-word;
+    word-break: break-word;
+  }
+  table.compact-two-col th:first-child,
+  table.compact-two-col td:first-child {
+    width: 34%;
+    white-space: normal;
   }
   table th {
     font-weight: 600;
@@ -688,17 +700,23 @@ export function buildGitHubReadmeDocument(
 </style>
 </head>
 <body>
-<div id="readme-root">${bodyHtml}</div>
+<div id="readme-root"${initialAnchor && scrollable ? ' style="visibility:hidden"' : ""}>${bodyHtml}</div>
 <script nonce="${safeNonce}">
 (function () {
   var root = document.getElementById("readme-root");
-  // 仅包裹最外层 table，保护嵌套子表格；百分比宽度排版表等分铺满，普通多列数据表支持流畅横滑
+  // 仅包裹最外层 table，保护嵌套子表格；2–3 列表格默认 100% 宽度自然换行不截断文字，≥4 列宽数据表启用横滑
   var tables = Array.prototype.slice.call(root.querySelectorAll("table"));
   for (var i = 0; i < tables.length; i++) {
     var t = tables[i];
     if (t.parentElement && t.parentElement.closest && t.parentElement.closest("table")) continue;
+    var firstRow = t.querySelector("tr");
+    var colCount = firstRow ? firstRow.children.length : 0;
     if (t.querySelector("td[width*='%'], th[width*='%'], td[colspan]")) {
       t.classList.add("layout-grid-table");
+    } else if (colCount >= 4) {
+      t.classList.add("wide-data-table");
+    } else if (colCount === 2) {
+      t.classList.add("compact-two-col");
     }
     if (t.parentElement && t.parentElement.classList && t.parentElement.classList.contains("table-wrap")) continue;
     var wrap = document.createElement("div");
@@ -741,10 +759,10 @@ export function buildGitHubReadmeDocument(
     return null;
   }
 
-  function locateAnchor(rawId) {
-    if (!rawId) return;
+  function locateAnchor(rawId, instant) {
+    if (!rawId) return false;
     var el = findAnchorElement(rawId);
-    if (!el) return;
+    if (!el) return false;
     if (el.closest) {
       var det = el.closest("details");
       while (det) {
@@ -754,18 +772,46 @@ export function buildGitHubReadmeDocument(
       postHeightNow();
     }
     var flashTarget = (el.closest && el.closest("h1,h2,h3,h4,h5,h6,.markdown-heading")) || el;
-    flashTarget.classList.add("anchor-highlight");
-    setTimeout(function () { flashTarget.classList.remove("anchor-highlight"); }, 1500);
-    if (flashTarget.scrollIntoView) {
+    if (instant) {
+      var rect = flashTarget.getBoundingClientRect();
+      var targetTop = Math.max(0, (window.pageYOffset || document.documentElement.scrollTop || 0) + rect.top - 10);
+      window.scrollTo(0, targetTop);
+      if (document.documentElement) document.documentElement.scrollTop = targetTop;
+      if (document.body) document.body.scrollTop = targetTop;
+    } else if (flashTarget.scrollIntoView) {
       try { flashTarget.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
     }
+    flashTarget.classList.add("anchor-highlight");
+    setTimeout(function () { flashTarget.classList.remove("anchor-highlight"); }, 1500);
+    return true;
   }
   window.__scriptgitLocateAnchor = locateAnchor;
 
   var initialAnchor = ${safeAnchorJson};
-  if (initialAnchor) {
-    setTimeout(function () { locateAnchor(initialAnchor); }, 180);
-    setTimeout(function () { locateAnchor(initialAnchor); }, 550);
+  var userInteracted = false;
+  if (isScrollable && initialAnchor) {
+    var markInteracted = function () { userInteracted = true; };
+    window.addEventListener("touchstart", markInteracted, { passive: true, once: true });
+    window.addEventListener("wheel", markInteracted, { passive: true, once: true });
+    // 首帧完成布局并瞬间定位到目标章节后再显形，彻底消除先闪顶部再往下滚的跳动
+    locateAnchor(initialAnchor, true);
+    requestAnimationFrame(function () {
+      if (!userInteracted) locateAnchor(initialAnchor, true);
+      root.style.visibility = "visible";
+    });
+    setTimeout(function () { root.style.visibility = "visible"; }, 250);
+    // 上方大图加载完成后若用户尚未手动滚动，静默瞬间锁回目标章节不漂移
+    var relockOnMedia = function () {
+      if (!userInteracted) locateAnchor(initialAnchor, true);
+    };
+    window.addEventListener("load", relockOnMedia);
+    var initImgs = root.querySelectorAll("img");
+    for (var ii = 0; ii < initImgs.length; ii++) {
+      initImgs[ii].addEventListener("load", relockOnMedia);
+    }
+    setTimeout(function () { userInteracted = true; }, 2200);
+  } else {
+    root.style.visibility = "visible";
   }
 
   // 为所有代码块（含 .highlight 与普通 <pre>）注入与 GitHub 网页版一致的右上角悬浮复制按钮

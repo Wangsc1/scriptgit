@@ -33,12 +33,14 @@ import { getVerifiedUser, hasToken } from "../services/authStore"
 import { getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
 import { AvatarView } from "../components/AvatarView"
+import { BusyOverlay } from "../components/BusyOverlay"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
 import { GitHubMarkdown } from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
+import { downloadAndPresentFile } from "../services/fileDownloader"
 import { formatBytes, relativeTime } from "../utils/format"
 import {
   COLOR_ACCENT,
@@ -80,6 +82,7 @@ export function ReleasesPage({
   const [releases, setReleases] = useState<GitHubRelease[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [previewImage, setPreviewImage] = useState<string | null>(null)
   const [resolvedCanWrite, setResolvedCanWrite] = useState<boolean>(() => {
     if (canWrite !== undefined) return canWrite
@@ -253,6 +256,11 @@ export function ReleasesPage({
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
       refreshable={load}
+      overlay={
+        busyMessage
+          ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> }
+          : undefined
+      }
       toolbar={{
         topBarLeading: onClose ? (
           <Button action={onClose}>
@@ -407,8 +415,35 @@ export function ReleasesPage({
               <Button
                 key={asset.id}
                 action={async () => {
-                  await Pasteboard.setString(asset.browserDownloadUrl)
-                  showToast(`已复制 ${asset.name} 下载链接`, "success")
+                  if (busyMessage) return
+                  setBusyMessage(`正在下载 ${asset.name}…`)
+                  try {
+                    await downloadAndPresentFile(asset.browserDownloadUrl, {
+                      filename: asset.name,
+                      onProgress: (p) => {
+                        if (!aliveRef.current) return
+                        const pct = Math.round(p * 100)
+                        setBusyMessage(pct > 0 && pct < 100 ? `正在下载 ${asset.name} (${pct}%)…` : `正在下载 ${asset.name}…`)
+                      },
+                    })
+                  } catch (e: any) {
+                    if (aliveRef.current) showToast("下载失败：" + String(e?.message || e), "error")
+                  } finally {
+                    if (aliveRef.current) setBusyMessage(null)
+                  }
+                }}
+                trailingSwipeActions={{
+                  allowsFullSwipe: false,
+                  actions: [
+                    <Button
+                      title="复制链接"
+                      tint="systemBlue"
+                      action={async () => {
+                        await Pasteboard.setString(asset.browserDownloadUrl)
+                        showToast(`已复制 ${asset.name} 下载链接`, "success")
+                      }}
+                    />,
+                  ],
                 }}
               >
                 <HStack alignment="center" spacing={8}>
@@ -420,7 +455,7 @@ export function ReleasesPage({
                     </Text>
                   </VStack>
                   <Spacer />
-                  <Image systemName="doc.on.doc" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                  <Image systemName="arrow.down.circle" font={14} foregroundStyle={COLOR_ACCENT} />
                 </HStack>
               </Button>
             ))}
