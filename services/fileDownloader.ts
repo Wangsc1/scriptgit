@@ -160,3 +160,32 @@ export async function downloadAndPresentFile(
     }
   }
 }
+
+/** 将内存中的 UTF-8 文本或 Base64 字节写入临时文件并弹出 iOS 系统原生保存/分享面板（完成后自动清理） */
+export async function presentLocalFilePayload(
+  filename: string,
+  payload: { text: string } | { base64: string }
+): Promise<{ filename: string }> {
+  const safeName = sanitizeDownloadFilename(filename)
+  const tmpDir = FileManager.temporaryDirectory
+  const uniquePrefix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`
+  const filepath = `${tmpDir}/${uniquePrefix}-${safeName}`
+  try {
+    const data =
+      "text" in payload
+        ? Data.fromRawString(payload.text, "utf-8")
+        : Data.fromBase64String(payload.base64.replace(/\s/g, ""))
+    if (!data) throw new Error("无法编码待保存的文件内容")
+    FileManager.writeAsDataSync(filepath, data)
+    await ShareSheet.present([filepath])
+    return { filename: safeName }
+  } finally {
+    try {
+      if (FileManager.existsSync(filepath)) {
+        FileManager.removeSync(filepath)
+      }
+    } catch {
+      // 忽略临时文件清理异常
+    }
+  }
+}

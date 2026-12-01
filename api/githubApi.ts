@@ -1043,10 +1043,14 @@ export const REMOTE_TEXT_LIMIT = 512 * 1024
 export interface GitHubContentEntry {
   name: string
   path: string
-  type: string
+  type: "file" | "dir" | "symlink" | "submodule" | string
   sha: string
   size: number
   lastModified?: string
+  target?: string
+  submoduleGitUrl?: string
+  downloadUrl?: string
+  htmlUrl?: string
 }
 
 /** 批量补充每个文件的最后提交日期；目录/子模块跳过，失败不阻断列表。 */
@@ -1143,10 +1147,241 @@ export async function probeRepoFileSha(
 export async function listRepoContents(fullName: string, branch: string, path = ""): Promise<GitHubContentEntry[]> {
   const data = await readContents(fullName, branch, path)
   if (!Array.isArray(data)) throw new Error("该路径不是目录")
-  const entries: GitHubContentEntry[] = data.map((item: any) => ({ name: String(item.name), path: String(item.path), type: String(item.type), sha: String(item.sha), size: Number(item.size || 0) }))
-    .sort((a, b) => (a.type === "dir" ? 0 : 1) - (b.type === "dir" ? 0 : 1) || a.name.localeCompare(b.name))
+  const rank = (t: string) => (t === "dir" ? 0 : t === "submodule" ? 1 : 2)
+  const entries: GitHubContentEntry[] = data
+    .map((item: any): GitHubContentEntry => ({
+      name: String(item.name),
+      path: String(item.path),
+      type: String(item.type || "file"),
+      sha: String(item.sha || ""),
+      size: Number(item.size || 0),
+      target: typeof item.target === "string" && item.target ? item.target : undefined,
+      submoduleGitUrl:
+        typeof item.submodule_git_url === "string" && item.submodule_git_url
+          ? item.submodule_git_url
+          : undefined,
+      downloadUrl:
+        typeof item.download_url === "string" && /^https?:\/\//i.test(item.download_url)
+          ? item.download_url
+          : undefined,
+      htmlUrl:
+        typeof item.html_url === "string" && /^https?:\/\//i.test(item.html_url)
+          ? item.html_url
+          : undefined,
+    }))
+    .sort((a, b) => rank(a.type) - rank(b.type) || a.name.localeCompare(b.name))
   await enrichLastModified(fullName, branch, entries)
   return entries
+}
+
+/** 探测单路径内容元信息（用于解析符号链接目标究竟是文件还是目录） */
+export async function inspectRepoContentEntry(
+  fullName: string,
+  ref: string,
+  path: string
+): Promise<{ isDir: boolean; entry?: GitHubContentEntry }> {
+  const data = await readContents(fullName, ref, path)
+  if (Array.isArray(data)) {
+    return { isDir: true }
+  }
+  return {
+    isDir: false,
+    entry: {
+      name: String(data?.name || path.split("/").pop() || path),
+      path: String(data?.path || path),
+      type: String(data?.type || "file"),
+      sha: String(data?.sha || ""),
+      size: Number(data?.size || 0),
+      target: typeof data?.target === "string" ? data.target : undefined,
+      submoduleGitUrl: typeof data?.submodule_git_url === "string" ? data.submodule_git_url : undefined,
+      downloadUrl: typeof data?.download_url === "string" ? data.download_url : undefined,
+      htmlUrl: typeof data?.html_url === "string" ? data.html_url : undefined,
+    },
+  }
+}
+
+/** 解析当前分支/Tag 源码 ZIP 打包下载直链（兼容私有仓库：通过 zipball API 换取免鉴权 302 签名地址，绝不跨域透传 Token） */
+export async function resolveRepoArchiveDownload(
+  fullName: string,
+  ref: string
+): Promise<{ url: string; headers: Record<string, string>; filename: string }> {
+  const encodedRepo = encodeRepo(fullName)
+  const cleanRef = String(ref || "").trim()
+  const refSeg = cleanRef ? `/${encodeGitRefPath(cleanRef)}` : ""
+  const repoShort = fullName.split("/")[1] || "repo"
+  const safeRefName = (cleanRef || "archive").replace(/[^A-Za-z0-9._-]+/g, "-")
+  const filename = `${repoShort}-${safeRefName}.zip`
+  const apiUrl = `${API_BASE}/repos/${encodedRepo}/zipball${refSeg}`
+  const token = getToken()
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch(apiUrl, {
+    redirect: "manual",
+    headers,
+    timeout: 20,
+    debugLabel: "scriptgit repo zipball redirect",
+  })
+  if (res.status >= 300 && res.status < 400) {
+    const location = readRedirectLocation(res)
+    if (location && /^https:\/\//i.test(location)) {
+      return { url: location, headers: {}, filename }
+    }
+  }
+  if (!res.ok) {
+    throw new Error(`获取源码压缩包链接失败：HTTP ${res.status}`)
+  }
+  const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : ""
+  if (finalUrl) {
+    return { url: finalUrl, headers: {}, filename }
+  }
+  return {
+    url: `https://codeload.github.com/${encodedRepo}/zip/${cleanRef ? encodeGitRefPath(cleanRef) : "HEAD"}`,
+    headers: {},
+    filename,
+  }
+}
+
+/** 解析单文件下载载荷（兼容公开/私有仓及大文件：优先返回免鉴权 download_url，回退 Base64 内容） */
+export async function resolveRepoFileDownload(
+  fullName: string,
+  ref: string,
+  path: string
+): Promise<{ kind: "url"; url: string; filename: string } | { kind: "base64"; base64: string; filename: string }> {
+  const data = await readContents(fullName, ref, path)
+  if (!data || Array.isArray(data) || data.type !== "file") {
+    throw new Error("目标不是可下载的普通文件")
+  }
+  const filename = String(data.name || path.split("/").pop() || "file.bin")
+  if (typeof data.download_url === "string" && /^https?:\/\//i.test(data.download_url)) {
+    return { kind: "url", url: data.download_url, filename }
+  }
+  let base64 = typeof data.content === "string" ? data.content.replace(/\s/g, "") : ""
+  if (!base64 && typeof data.sha === "string" && data.sha) {
+    const blob = await ghFetch(
+      `/repos/${encodeRepo(fullName)}/git/blobs/${encodeURIComponent(data.sha)}`,
+      { requireToken: false }
+    )
+    if (blob && typeof blob.content === "string") {
+      base64 = blob.content.replace(/\s/g, "")
+    }
+  }
+  if (!base64) throw new Error("无法获取文件下载内容")
+  return { kind: "base64", base64, filename }
+}
+
+/** 通过 GraphQL 拉取单文件的逐行 Blame 归属（作者、提交 SHA、提交信息与行号范围；需要 Token） */
+export async function getRepoFileBlame(
+  fullName: string,
+  ref: string,
+  path: string
+): Promise<import("../types/github").GitHubBlameRange[]> {
+  if (!getToken()) throw new Error("查看逐行 Blame 需要先配置 GitHub Token")
+  const [owner, name] = encodeRepo(fullName).split("/").map(decodeURIComponent)
+  const expr = String(ref || "HEAD").trim()
+  const cleanPath = String(path || "").replace(/^\/+/, "")
+  if (!cleanPath) throw new Error("文件路径不能为空")
+  const resp = await githubFetch(GRAPHQL_URL, {
+    method: "POST",
+    body: {
+      query: `query($owner: String!, $name: String!, $expr: String!, $path: String!) {
+        repository(owner: $owner, name: $name) {
+          object(expression: $expr) {
+            ... on Commit {
+              blame(path: $path) {
+                ranges {
+                  startingLine
+                  endingLine
+                  commit {
+                    oid
+                    messageHeadline
+                    committedDate
+                    author {
+                      name
+                      user { login avatarUrl }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }`,
+      variables: { owner, name, expr, path: cleanPath },
+    },
+  })
+  if (Array.isArray(resp?.errors) && resp.errors.length > 0 && !resp?.data?.repository) {
+    throw new Error(String(resp.errors[0]?.message || "读取 Blame 失败"))
+  }
+  const ranges = resp?.data?.repository?.object?.blame?.ranges
+  if (!Array.isArray(ranges)) return []
+  return ranges.map((r: any) => ({
+    startingLine: Number(r?.startingLine || 1),
+    endingLine: Number(r?.endingLine || r?.startingLine || 1),
+    sha: String(r?.commit?.oid || ""),
+    messageHeadline: String(r?.commit?.messageHeadline || ""),
+    authorName: String(r?.commit?.author?.name || r?.commit?.author?.user?.login || "未知作者"),
+    authorLogin: r?.commit?.author?.user?.login ? String(r.commit.author.user.login) : undefined,
+    authorAvatarUrl: r?.commit?.author?.user?.avatarUrl ? String(r.commit.author.user.avatarUrl) : undefined,
+    committedDate: String(r?.commit?.committedDate || ""),
+  }))
+}
+
+/** 将文件改动提交到新建分支并自动发起 Pull Request（用于受保护分支或代码审查流程） */
+export async function commitRepoFileToNewBranchAndPr(
+  fullName: string,
+  input: {
+    baseBranch: string
+    newBranch: string
+    path: string
+    sha?: string
+    isNew: boolean
+    text: string
+    commitMessage: string
+    prTitle?: string
+    prBody?: string
+  }
+): Promise<{ branchName: string; pullRequest: GitHubIssueItem }> {
+  const baseBranch = input.baseBranch.trim()
+  const newBranch = input.newBranch.trim().replace(/^refs\/heads\//, "")
+  if (!baseBranch || !newBranch) throw new Error("请填写源分支与新分支名称")
+  if (baseBranch === newBranch) throw new Error("新分支名称不能与当前分支相同")
+  // 1. 获取基准分支最新 Commit SHA
+  const refData = await ghFetch(
+    `/repos/${encodeRepo(fullName)}/git/ref/heads/${encodeGitRefPath(baseBranch)}`
+  )
+  const baseSha = String(refData?.object?.sha || "")
+  if (!baseSha) throw new Error(`无法读取基准分支「${baseBranch}」的最新提交 SHA`)
+  // 2. 创建新分支
+  await createRepoBranch(fullName, newBranch, baseSha)
+  // 3. 在新分支上提交文件改动
+  if (input.isNew) {
+    await createRepoTextFile(fullName, {
+      path: input.path,
+      branch: newBranch,
+      text: input.text,
+      message: input.commitMessage,
+    })
+  } else {
+    const fileSha = input.sha || (await probeRepoFileSha(fullName, newBranch, input.path)) || ""
+    await saveRepoTextFile(fullName, {
+      path: input.path,
+      branch: newBranch,
+      sha: fileSha,
+      text: input.text,
+      message: input.commitMessage,
+    })
+  }
+  // 4. 创建指向原分支的 Pull Request
+  const pullRequest = await createPullRequest(fullName, {
+    title: (input.prTitle || "").trim() || input.commitMessage.trim(),
+    body: input.prBody?.trim() || `通过 scriptgit 编辑 \`${input.path}\` 发起的改动。`,
+    head: newBranch,
+    base: baseBranch,
+  })
+  return { branchName: newBranch, pullRequest }
 }
 
 export async function loadRepoTextFile(fullName: string, branch: string, path: string): Promise<import("../services/githubFileSession").RemoteTextFile> {

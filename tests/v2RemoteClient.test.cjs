@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.59')
+    assert.equal(pkg.version, '2.60')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -1710,7 +1710,29 @@ async function main() {
       assert.throws(() => rawUtilMod.repoTreeUrl('Wangsc1/scriptgit', 'main', '../secret'))
       const filesPageSrc = fs.readFileSync(path.join(root, 'pages/GitHubFilesPage.tsx'), 'utf8')
       assert.ok(filesPageSrc.includes('title="目录链接"') && filesPageSrc.includes('repoTreeUrl(fullName, branch, entry.path)'), 'Directories copy GitHub /tree/ URL instead of 404 raw URL')
-      assert.ok(filesPageSrc.includes('title="Raw 链接"') && filesPageSrc.includes('rawFileUrl(fullName, branch, entry.path)'), 'Files retain Raw 链接 swipe action')
+      assert.ok(filesPageSrc.includes('title={isTagRef ? "文件链接" : "Raw 链接"}') && filesPageSrc.includes('rawFileUrl(fullName, branch, entry.path)'), 'Files retain Raw 链接 swipe action and switch to 文件链接 on Tag snapshot')
+
+      // (25) v2.60 代码与文件页对比网页版全部 8 项新能力回归断言
+      // 1) repoBlobUrl & resolveSymlinkTarget
+      assert.equal(
+        rawUtilMod.repoBlobUrl('Wangsc1/scriptgit', 'feat/v2', 'pages/GitHubFilesPage.tsx'),
+        'https://github.com/Wangsc1/scriptgit/blob/feat/v2/pages/GitHubFilesPage.tsx'
+      )
+      assert.equal(rawUtilMod.resolveSymlinkTarget('docs/guide/ref.md', '../README.md'), 'docs/README.md')
+      assert.equal(rawUtilMod.resolveSymlinkTarget('docs/ref.md', '../../outside.txt'), null, 'symlink escaping repo root is rejected')
+      // 2) GitHubFilesPage 覆盖 Markdown 渲染预览、二进制/ZIP 下载、Tag 浏览、目录历史、子目录 README、Submodule 与 Symlink
+      assert.ok(filesPageSrc.includes('InlineMarkdownViewerPage') && filesPageSrc.includes('MD_EXT_RE.test(entry.path)'), 'FilesPage opens .md in rendered preview')
+      assert.ok(filesPageSrc.includes('handleDownloadArchive') && filesPageSrc.includes('handleDownloadFile'), 'FilesPage supports ZIP archive and single-file download')
+      assert.ok(filesPageSrc.includes('listRepoTags') && filesPageSrc.includes('tag:${t.name}'), 'FilesPage supports Tag read-only snapshot browsing')
+      assert.ok(filesPageSrc.includes('查看当前目录历史') && filesPageSrc.includes('dirReadme'), 'FilesPage supports directory history and subdirectory README rendering')
+      assert.ok(filesPageSrc.includes('entry.type === "submodule"') && filesPageSrc.includes('entry.type === "symlink"'), 'FilesPage handles submodules and symlinks')
+      // 3) GitHubFileEditor 覆盖快捷菜单、查找/跳行、逐行 Blame 视图与新分支提 PR
+      const editorPageSrc = fs.readFileSync(path.join(root, 'pages/GitHubFileEditor.tsx'), 'utf8')
+      assert.ok(editorPageSrc.includes('查找 / 跳转行号') && editorPageSrc.includes('逐行 Blame 追溯') && editorPageSrc.includes('复制全部代码') && editorPageSrc.includes('下载保存文件'), 'Editor toolbar menu exposes find/jump, blame, copy, and download')
+      assert.ok(editorPageSrc.includes('提交到新分支并发起 PR') && editorPageSrc.includes('commitRepoFileToNewBranchAndPr'), 'Editor supports committing to a new branch and opening a PR')
+      const localEdSrc = fs.readFileSync(path.join(root, 'services/localCodeEditor.ts'), 'utf8')
+      assert.ok(localEdSrc.includes('jumpToLine') && localEdSrc.includes('findText'), 'localCodeEditor exposes jumpToLine and findText')
+      assert.equal(fs.existsSync(path.join(root, 'pages/FileBlamePage.tsx')), true, 'FileBlamePage exists')
     }
   })
 

@@ -20,6 +20,14 @@ export interface LocalCodeEditorController {
   subscribe(listener: () => void): () => void
   attachBack(handler?: () => void | Promise<void>): () => void
   setDark(dark: boolean): void
+  jumpToLine(lineNo: number): Promise<{ line: number; totalLines: number } | null>
+  findText(query: string, fromOffset?: number): Promise<{
+    found: boolean
+    line: number
+    matchIndex: number
+    totalMatches: number
+    nextFrom: number
+  } | null>
 }
 
 /** Safe in both inline HTML script data and native evaluateJavaScript arguments. */
@@ -56,6 +64,50 @@ window.addEventListener("unhandledrejection",function(event){window.__localCodeE
 </script><script>try{${bundle}
 if(!window.__localCodeEditor || !document.querySelector(".cm-content"))throw new Error("编辑器未完成初始化");
 window.__localCodeEditorBootstrap.ready=true;document.getElementById("editor-status").hidden=true;
+window.__localCodeEditorNav={
+  getView:function(){var el=document.querySelector(".cm-content");return el&&el.cmView&&el.cmView.view?el.cmView.view:null},
+  jumpToLine:function(lineNo){
+    var n=Math.max(1,Math.floor(Number(lineNo)||1));
+    var view=this.getView();
+    if(view&&view.state&&view.state.doc){
+      var total=view.state.doc.lines||1;
+      var clamped=Math.min(total,n);
+      var line=view.state.doc.line(clamped);
+      view.dispatch({selection:{anchor:line.from,head:line.to},scrollIntoView:true});
+      return {line:clamped,totalLines:total};
+    }
+    var scroller=document.querySelector(".cm-scroller");
+    var lines=(window.__localCodeEditor.read().content||"").split("\\n");
+    var clamped2=Math.min(Math.max(1,lines.length),n);
+    if(scroller){scroller.scrollTop=Math.max(0,(clamped2-1)*20)}
+    return {line:clamped2,totalLines:lines.length};
+  },
+  findText:function(query,fromOffset){
+    var q=String(query||"");
+    if(!q)return {found:false,line:0,matchIndex:0,totalMatches:0,nextFrom:0};
+    var view=this.getView();
+    var text=view&&view.state&&view.state.doc?view.state.doc.toString():(window.__localCodeEditor.read().content||"");
+    var lower=text.toLowerCase(),ql=q.toLowerCase();
+    var hits=[],pos=0;
+    while(pos<=lower.length){
+      var idx=lower.indexOf(ql,pos);
+      if(idx<0)break;
+      hits.push(idx);
+      pos=idx+Math.max(1,ql.length);
+      if(hits.length>=2000)break;
+    }
+    if(hits.length===0)return {found:false,line:0,matchIndex:0,totalMatches:0,nextFrom:0};
+    var start=Math.max(0,Math.floor(Number(fromOffset)||0));
+    var pickIdx=0;
+    for(var i=0;i<hits.length;i++){if(hits[i]>=start){pickIdx=i;break}}
+    var offset=hits[pickIdx];
+    var lineNum=text.slice(0,offset).split("\\n").length;
+    if(view&&view.dispatch){
+      view.dispatch({selection:{anchor:offset,head:offset+q.length},scrollIntoView:true});
+    }
+    return {found:true,line:lineNum,matchIndex:pickIdx+1,totalMatches:hits.length,nextFrom:offset+Math.max(1,q.length)};
+  }
+};
 }catch(error){window.__localCodeEditorFailure(error)}</script></body></html>`
 }
 function timed<T>(promise: Promise<T>, label: string, milliseconds = 8000): Promise<T> {
@@ -232,6 +284,32 @@ export function createLocalCodeEditorController(options: {content: string; ext: 
     setDark(value) {
       dark = value
       if (everActivated && alive()) void evaluate(`window.__localCodeEditor.setTheme(${value}); return true`).catch(fail)
+    },
+    async jumpToLine(lineNo) {
+      if (!alive() || !activationVerified) return null
+      try {
+        return await evaluate<{ line: number; totalLines: number } | null>(
+          `return window.__localCodeEditorNav ? window.__localCodeEditorNav.jumpToLine(${Math.floor(Number(lineNo) || 1)}) : null`
+        )
+      } catch {
+        return null
+      }
+    },
+    async findText(query, fromOffset = 0) {
+      if (!alive() || !activationVerified) return null
+      try {
+        return await evaluate<{
+          found: boolean
+          line: number
+          matchIndex: number
+          totalMatches: number
+          nextFrom: number
+        } | null>(
+          `return window.__localCodeEditorNav ? window.__localCodeEditorNav.findText(${encodeLocalEditorValue(query)}, ${Math.max(0, Math.floor(Number(fromOffset) || 0))}) : null`
+        )
+      } catch {
+        return null
+      }
     },
     dispose() {
       if (!alive()) return

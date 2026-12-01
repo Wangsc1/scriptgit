@@ -1,10 +1,13 @@
 /**
- * pages/GitHubFilesPage.tsx - 远端代码文件浏览与管理（v2.6）
+ * pages/GitHubFilesPage.tsx - 远端代码文件浏览与管理（v2.60）
  *
- * - 每个文件夹通过原生 NavigationLink 推入新页面，原生左上角返回按钮与左边缘右滑手势逐级返回父目录，
- *   完整保留上一级目录列表与滚动位置
- * - 根目录支持切换分支；任意目录支持新建文本文件、上传本地文件/照片、重命名与删除文件、复制 Raw 链接、
- *   图片全屏预览与 CodeMirror 在线编辑直接提交
+ * 完整对齐 GitHub 网页版代码浏览与管理体验：
+ * - 根目录支持切换「分支」与「Tag（只读快照）」、全仓搜文件名与代码、一键下载当前分支/Tag 源码 ZIP
+ * - 任意目录支持查看目录提交历史、复制目录路径/目录链接、新建文本文件、上传本地文件/照片
+ * - 子目录含 README.md 时在列表底部自动渲染目录说明文档（支持图片预览与目录大纲）
+ * - 点击 .md 文档默认沉浸式渲染预览（带目录大纲与一键切源码编辑）；图片全屏查看；二进制安装包/压缩包直接 App 内下载保存
+ * - 识别 Git Submodule（子模块直达源码浏览）与 Symlink（符号链接自动解析目标文件或目录）
+ * - 文件夹左滑支持复制 GitHub /tree/ 目录链接与相对路径；文件左滑支持 Raw 链接、下载保存、重命名与删除
  */
 
 import {
@@ -21,68 +24,424 @@ import {
   Text,
   VStack,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "scripting"
 import {
   deleteRepoFile,
-  listRepoBranches,
+  getRepoFileHtml,
+  inspectRepoContentEntry,
+  listRepoBranchDetails,
   listRepoContents,
+  listRepoTags,
   loadRepoImageDataUrl,
   loadRepoTextFile,
   probeRepoFileSha,
   renameRepoFile,
+  resolveRepoArchiveDownload,
+  resolveRepoFileDownload,
   uploadRepoBinaryFile,
   type GitHubContentEntry,
 } from "../api/githubApi"
+import type { GitHubBranch, GitHubTag } from "../types/github"
 import type { RemoteTextFile } from "../services/githubFileSession"
+import { getRepoSnapshot } from "../services/detailCache"
+import {
+  downloadAndPresentFile,
+  isDirectDownloadUrl,
+  presentLocalFilePayload,
+} from "../services/fileDownloader"
 import { BusyOverlay } from "../components/BusyOverlay"
+import {
+  GitHubReadmeWebView,
+  extractReadmeHeadings,
+  parseRawGitHubRepoUrl,
+} from "../components/GitHubReadmeWebView"
 import { ImageViewer } from "../components/ImageViewer"
 import { FileTypeIcon } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFileEditor } from "./GitHubFileEditor"
+import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { RepoCodeSearchPage } from "./RepoCodeSearchPage"
-import { rawFileUrl, repoTreeUrl } from "../utils/rawFileUrl"
+import { githubRepoFromRemoteUrl } from "../utils/github"
+import { rawFileUrl, repoBlobUrl, repoTreeUrl, resolveSymlinkTarget } from "../utils/rawFileUrl"
 import { formatBytes, formatISODate } from "../utils/format"
 import {
   COLOR_ACCENT,
+  COLOR_BG,
   COLOR_LABEL,
+  COLOR_ORANGE,
+  COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|ico|svg|hei[cf]|tiff?|avif)$/i
+const MD_EXT_RE = /\.(md|markdown|mdown|mkd)$/i
+const DIR_README_RE = /^readme(?:\.(?:md|markdown|mdown|mkd))?$/i
+
+/** 轻量内置 Markdown 文档阅读页（零循环依赖，复用 GitHubReadmeWebView 并支持一键切换源码编辑） */
+function InlineMarkdownViewerPage({
+  fullName,
+  branch,
+  filePath,
+  preloadedHtml,
+  initialAnchor,
+  isPrivate,
+  canWrite,
+  isProtectedBranch,
+  isTagRef,
+  onSaved,
+}: {
+  fullName: string
+  branch: string
+  filePath: string
+  preloadedHtml?: string
+  initialAnchor?: string
+  isPrivate: boolean
+  canWrite: boolean
+  isProtectedBranch: boolean
+  isTagRef: boolean
+  onSaved?: () => void
+}) {
+  const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
+  const [html, setHtml] = useState<string | null>(preloadedHtml ?? null)
+  const [loading, setLoading] = useState(!preloadedHtml)
+  const [error, setError] = useState<string | null>(null)
+  const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
+  const [scrollRequest, setScrollRequest] = useState<{ anchor: string; seq: number } | null>(null)
+  const [editorTarget, setEditorTarget] = useState<{ file: RemoteTextFile; readOnly: boolean } | null>(null)
+
+  const aliveRef = useRef(true)
+  const seqRef = useRef(0)
+  const previewSeqRef = useRef(0)
+  const scrollSeqRef = useRef(0)
+
+  const fileName = filePath.split("/").pop() || filePath
+  const headings = useMemo(() => (html ? extractReadmeHeadings(html) : []), [html])
+
+  async function loadHtml() {
+    const seq = ++seqRef.current
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await getRepoFileHtml(fullName, branch, filePath)
+      if (!aliveRef.current || seq !== seqRef.current) return
+      setHtml(res.html)
+    } catch (e: any) {
+      if (aliveRef.current && seq === seqRef.current) {
+        setError(String(e?.message || e || "文档读取失败"))
+      }
+    } finally {
+      if (aliveRef.current && seq === seqRef.current) setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    aliveRef.current = true
+    if (preloadedHtml) {
+      setHtml(preloadedHtml)
+      setLoading(false)
+    } else {
+      void loadHtml()
+    }
+    return () => {
+      aliveRef.current = false
+      seqRef.current++
+    }
+  }, [fullName, branch, filePath, preloadedHtml])
+
+  async function openSourceEditor(readOnlyOverride: boolean) {
+    setBusyMessage(`正在读取 ${fileName}…`)
+    try {
+      const loaded = await loadRepoTextFile(fullName, branch, filePath)
+      if (!aliveRef.current) return
+      setEditorTarget({ file: loaded, readOnly: readOnlyOverride })
+    } catch (e: any) {
+      if (aliveRef.current) showToast("读取源码失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleTapImage(url: string) {
+    const clean = String(url || "").trim()
+    if (!clean) return
+    if (isPrivate) {
+      const parsedRaw = parseRawGitHubRepoUrl(clean, fullName, branch)
+      if (parsedRaw) {
+        setBusyMessage("正在加载图片…")
+        try {
+          const dataUrl = await loadRepoImageDataUrl(fullName, parsedRaw.ref || branch, parsedRaw.path)
+          if (aliveRef.current) {
+            setBusyMessage(null)
+            setPreviewImage({ id: ++previewSeqRef.current, url: dataUrl })
+          }
+          return
+        } catch {
+          if (aliveRef.current) setBusyMessage(null)
+        }
+      }
+    }
+    setPreviewImage({ id: ++previewSeqRef.current, url: clean })
+  }
+
+  async function handleTapLink(url: string) {
+    const clean = String(url || "").trim()
+    if (!clean || clean === "#") return
+    if (/^mailto:/i.test(clean)) {
+      const addr = clean.replace(/^mailto:/i, "").split("?")[0]
+      void Pasteboard.setString(addr)
+      showToast(`已复制邮箱 ${addr}`, "success")
+      return
+    }
+    if (isDirectDownloadUrl(clean)) {
+      const dlName = clean.split(/[?#]/)[0].split("/").pop() || "download.bin"
+      setBusyMessage(`正在下载 ${dlName}…`)
+      try {
+        await downloadAndPresentFile(clean, {
+          filename: dlName,
+          onProgress: (p) => {
+            if (!aliveRef.current) return
+            const pct = Math.round(p * 100)
+            setBusyMessage(pct > 0 && pct < 100 ? `正在下载 ${dlName} (${pct}%)…` : `正在下载 ${dlName}…`)
+          },
+        })
+      } catch (e: any) {
+        if (aliveRef.current) showToast("下载失败：" + String(e?.message || e), "error")
+      } finally {
+        if (aliveRef.current) setBusyMessage(null)
+      }
+      return
+    }
+    if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+      void Safari.openURL(clean)
+    }
+  }
+
+  return (
+    <VStack
+      spacing={0}
+      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+      background={COLOR_BG}
+      navigationTitle={fileName}
+      navigationBarTitleDisplayMode="inline"
+      tabBarVisibility="hidden"
+      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
+      toast={
+        toastState
+          ? {
+              isPresented: toastPresented,
+              onChanged: handleToastChanged,
+              content: toastContent(toastState.message, toastState.type),
+              duration: toastState.duration,
+              position: "top",
+            }
+          : undefined
+      }
+      navigationDestination={{
+        isPresented: editorTarget !== null,
+        onChanged: (presented: boolean) => { if (!presented) setEditorTarget(null) },
+        content: editorTarget ? (
+          <GitHubFileEditor
+            key={`md-src-${filePath}-${editorTarget.file.sha}-${editorTarget.readOnly}`}
+            fullName={fullName}
+            branch={branch}
+            file={editorTarget.file}
+            readOnly={editorTarget.readOnly}
+            isProtectedBranch={isProtectedBranch}
+            isTagRef={isTagRef}
+            onClose={() => setEditorTarget(null)}
+            onSaved={() => {
+              void loadHtml()
+              onSaved?.()
+            }}
+          />
+        ) : <Text />,
+      }}
+      fullScreenCover={{
+        isPresented: previewImage !== null,
+        onChanged: (presented: boolean) => { if (!presented) setPreviewImage(null) },
+        content: previewImage ? (
+          <ImageViewer
+            key={previewImage.id}
+            sessionId={previewImage.id}
+            url={previewImage.url}
+            onClose={() => setPreviewImage(null)}
+          />
+        ) : <></>,
+      }}
+      toolbar={{
+        topBarTrailing: (
+          <HStack alignment="center" spacing={12}>
+            {headings.length > 0 ? (
+              <Menu label={<Image systemName="list.bullet" font={16} foregroundStyle={COLOR_LABEL} />}>
+                {headings.map((h, idx) => (
+                  <Button
+                    key={`${h.id}-${idx}`}
+                    title={`${h.level === 2 ? "  " : h.level === 3 ? "    " : ""}${h.text}`}
+                    action={() => setScrollRequest({ anchor: h.id, seq: ++scrollSeqRef.current })}
+                  />
+                ))}
+              </Menu>
+            ) : null}
+            <Menu label={<Image systemName="ellipsis.circle" font={16} foregroundStyle={COLOR_LABEL} />}>
+              {canWrite && !isTagRef ? (
+                <Button title="编辑源码" systemImage="pencil" action={() => void openSourceEditor(false)} />
+              ) : null}
+              <Button title="查看源码" systemImage="doc.plaintext" action={() => void openSourceEditor(true)} />
+              <Button
+                title="复制相对路径"
+                systemImage="folder"
+                action={async () => {
+                  await Pasteboard.setString(filePath)
+                  showToast("已复制文件路径", "success")
+                }}
+              />
+              <Button
+                title="复制文件链接"
+                systemImage="link"
+                action={async () => {
+                  try {
+                    await Pasteboard.setString(repoBlobUrl(fullName, branch, filePath))
+                    showToast("已复制文件链接", "success")
+                  } catch (e: any) {
+                    showToast(String(e?.message || e), "error")
+                  }
+                }}
+              />
+              {!isTagRef ? (
+                <Button
+                  title="复制 Raw 链接"
+                  systemImage="link.badge.plus"
+                  action={async () => {
+                    try {
+                      await Pasteboard.setString(rawFileUrl(fullName, branch, filePath))
+                      showToast("已复制 Raw 链接", "success")
+                    } catch (e: any) {
+                      showToast(String(e?.message || e), "error")
+                    }
+                  }}
+                />
+              ) : null}
+              <Button title="刷新文档" systemImage="arrow.clockwise" action={() => void loadHtml()} />
+              <Button
+                title="在浏览器中打开"
+                systemImage="safari"
+                action={() => {
+                  try {
+                    const url = repoBlobUrl(fullName, branch, filePath)
+                    if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+                      void Safari.openURL(url)
+                    }
+                  } catch (e: any) {
+                    showToast(String(e?.message || e), "error")
+                  }
+                }}
+              />
+            </Menu>
+          </HStack>
+        ),
+      }}
+    >
+      {loading && !html ? (
+        <VStack alignment="center" spacing={10} padding={24} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <Spacer />
+          <ProgressView />
+          <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在渲染 {fileName}…</Text>
+          <Spacer />
+        </VStack>
+      ) : html ? (
+        <GitHubReadmeWebView
+          html={html}
+          fullName={fullName}
+          branch={branch}
+          readmePath={filePath}
+          initialAnchor={initialAnchor}
+          scrollable={true}
+          scrollRequest={scrollRequest}
+          isPrivate={isPrivate}
+          onImageTap={(url) => void handleTapImage(url)}
+          onLinkTap={(url) => void handleTapLink(url)}
+          onCodeCopy={() => showToast("已复制代码", "success")}
+          onAnchorCopy={() => showToast("已复制章节链接", "success")}
+        />
+      ) : error ? (
+        <VStack alignment="center" spacing={10} padding={24} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <Spacer />
+          <Text font={14} foregroundStyle={COLOR_RED}>读取失败：{error}</Text>
+          <Button title="重新加载" buttonStyle="bordered" action={() => void loadHtml()} />
+          <Spacer />
+        </VStack>
+      ) : (
+        <VStack alignment="center" padding={24} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <Spacer />
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>文档为空</Text>
+          <Spacer />
+        </VStack>
+      )}
+    </VStack>
+  )
+}
 
 export function GitHubFilesPage({
   fullName,
   initialBranch = "",
   dirPath = "",
   knownBranches,
+  knownProtectedBranches,
+  isTagRef: initialIsTagRef = false,
   canWrite = true,
 }: {
   fullName: string
   initialBranch?: string
   dirPath?: string
   knownBranches?: string[]
+  knownProtectedBranches?: string[]
+  isTagRef?: boolean
   canWrite?: boolean
 }) {
   const isRoot = !dirPath
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [branches, setBranches] = useState<string[]>(() => knownBranches ?? [])
+  const [protectedBranches, setProtectedBranches] = useState<string[]>(() => knownProtectedBranches ?? [])
+  const [tags, setTags] = useState<GitHubTag[]>([])
   const [branch, setBranch] = useState(initialBranch)
+  const [isTagRef, setIsTagRef] = useState(initialIsTagRef)
   const [entries, setEntries] = useState<GitHubContentEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [editing, setEditing] = useState<{ file: RemoteTextFile; isNew: boolean } | null>(null)
+  const [dirReadme, setDirReadme] = useState<{ path: string; html: string } | null>(null)
+  const [dirReadmeLoading, setDirReadmeLoading] = useState(false)
+
+  const [navTarget, setNavTarget] = useState<
+    | { kind: "editor"; navId: number; file: RemoteTextFile; isNew: boolean; readOnly: boolean }
+    | { kind: "markdown"; navId: number; filePath: string; preloadedHtml?: string; anchor?: string }
+    | { kind: "history"; dirPath?: string }
+    | { kind: "dir"; navId: number; targetFullName: string; targetBranch: string; targetDir: string; targetCanWrite: boolean; targetIsTag: boolean }
+    | null
+  >(null)
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
   const previewSeqRef = useRef(0)
+  const navSeqRef = useRef(0)
 
   const aliveRef = useRef(true)
   const reqRef = useRef(0)
+  const readmeReqRef = useRef(0)
   const branchRef = useRef(branch)
   branchRef.current = branch
+
+  const effectiveCanWrite = canWrite && !isTagRef
+  const isPrivateRepo = Boolean(getRepoSnapshot(fullName)?.repo?.private)
+  const isProtectedCurrent = !isTagRef && protectedBranches.includes(branch)
+  const dirReadmeHeadings = useMemo(
+    () => (dirReadme?.html ? extractReadmeHeadings(dirReadme.html) : []),
+    [dirReadme?.html]
+  )
 
   useEffect(() => {
     aliveRef.current = true
@@ -90,26 +449,66 @@ export function GitHubFilesPage({
     return () => {
       aliveRef.current = false
       reqRef.current++
+      readmeReqRef.current++
     }
   }, [fullName, dirPath])
+
+  async function loadDirReadmeIfAny(targetRef: string, list: GitHubContentEntry[]) {
+    if (isRoot) {
+      setDirReadme(null)
+      return
+    }
+    const readmeEntry = list.find((e) => e.type === "file" && DIR_README_RE.test(e.name))
+    if (!readmeEntry) {
+      setDirReadme(null)
+      return
+    }
+    const rSeq = ++readmeReqRef.current
+    setDirReadmeLoading(true)
+    try {
+      const res = await getRepoFileHtml(fullName, targetRef, readmeEntry.path)
+      if (!aliveRef.current || rSeq !== readmeReqRef.current) return
+      setDirReadme({ path: res.path, html: res.html })
+    } catch {
+      if (aliveRef.current && rSeq === readmeReqRef.current) setDirReadme(null)
+    } finally {
+      if (aliveRef.current && rSeq === readmeReqRef.current) setDirReadmeLoading(false)
+    }
+  }
 
   async function initLoad() {
     const seq = ++reqRef.current
     setLoading(true)
     setError(null)
+    setDirReadme(null)
     try {
       let targetBranch = initialBranch || branchRef.current
       if (isRoot) {
-        const names = await listRepoBranches(fullName)
+        const [branchRes, tagRes] = await Promise.allSettled([
+          listRepoBranchDetails(fullName),
+          listRepoTags(fullName, 1, 50),
+        ])
         if (!aliveRef.current || seq !== reqRef.current) return
+        const branchDetails: GitHubBranch[] = branchRes.status === "fulfilled" ? branchRes.value : []
+        const names = branchDetails.map((b) => b.name)
+        const protectedNames = branchDetails.filter((b) => b.protected).map((b) => b.name)
+        const tagList = tagRes.status === "fulfilled" ? tagRes.value.tags : []
         setBranches(names)
-        if (names.length === 0) {
+        setProtectedBranches(protectedNames)
+        setTags(tagList)
+        if (names.length === 0 && tagList.length === 0) {
           setBranch("")
           setEntries([])
           setError("仓库暂无分支或尚未初始化文件。")
           return
         }
-        targetBranch = targetBranch && names.includes(targetBranch) ? targetBranch : names[0]
+        if (initialIsTagRef && targetBranch && tagList.some((t) => t.name === targetBranch)) {
+          setIsTagRef(true)
+        } else {
+          targetBranch = targetBranch && names.includes(targetBranch) ? targetBranch : names[0] || tagList[0]?.name || ""
+          const resolvedIsTag = names.length === 0 && tagList.some((t) => t.name === targetBranch)
+          setIsTagRef(resolvedIsTag)
+        }
         setBranch(targetBranch)
       }
       if (!targetBranch) {
@@ -119,6 +518,7 @@ export function GitHubFilesPage({
       const list = await listRepoContents(fullName, targetBranch, dirPath)
       if (!aliveRef.current || seq !== reqRef.current) return
       setEntries(list)
+      void loadDirReadmeIfAny(targetBranch, list)
     } catch (e: any) {
       if (aliveRef.current && seq === reqRef.current) setError(String(e?.message || e))
     } finally {
@@ -126,7 +526,7 @@ export function GitHubFilesPage({
     }
   }
 
-  async function reloadDir(nextBranch = branchRef.current, silent = false) {
+  async function reloadDir(nextBranch = branchRef.current, silent = false, nextIsTag = isTagRef) {
     if (!nextBranch) return
     const seq = ++reqRef.current
     if (!silent) setLoading(true)
@@ -135,11 +535,88 @@ export function GitHubFilesPage({
       const list = await listRepoContents(fullName, nextBranch, dirPath)
       if (!aliveRef.current || seq !== reqRef.current) return
       setBranch(nextBranch)
+      setIsTagRef(nextIsTag)
       setEntries(list)
+      void loadDirReadmeIfAny(nextBranch, list)
     } catch (e: any) {
       if (aliveRef.current && seq === reqRef.current) setError(String(e?.message || e))
     } finally {
       if (aliveRef.current && seq === reqRef.current) setLoading(false)
+    }
+  }
+
+  async function handleDownloadArchive() {
+    if (!branch || busyMessage) return
+    setBusyMessage(`正在准备 ${branch} 源码压缩包…`)
+    try {
+      const resolved = await resolveRepoArchiveDownload(fullName, branch)
+      if (!aliveRef.current) return
+      await downloadAndPresentFile(resolved.url, {
+        filename: resolved.filename,
+        headers: resolved.headers,
+        onProgress: (p) => {
+          if (!aliveRef.current) return
+          const pct = Math.round(p * 100)
+          setBusyMessage(
+            pct > 0 && pct < 100
+              ? `正在下载 ${resolved.filename} (${pct}%)…`
+              : `正在下载 ${resolved.filename}…`
+          )
+        },
+      })
+    } catch (e: any) {
+      if (aliveRef.current) showToast("下载源码包失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function handleDownloadFile(entry: GitHubContentEntry) {
+    if (!branch || busyMessage) return
+    setBusyMessage(`正在下载 ${entry.name}…`)
+    try {
+      const resolved = await resolveRepoFileDownload(fullName, branch, entry.path)
+      if (!aliveRef.current) return
+      if (resolved.kind === "url") {
+        await downloadAndPresentFile(resolved.url, {
+          filename: resolved.filename,
+          onProgress: (p) => {
+            if (!aliveRef.current) return
+            const pct = Math.round(p * 100)
+            setBusyMessage(
+              pct > 0 && pct < 100
+                ? `正在下载 ${resolved.filename} (${pct}%)…`
+                : `正在下载 ${resolved.filename}…`
+            )
+          },
+        })
+      } else {
+        await presentLocalFilePayload(resolved.filename, { base64: resolved.base64 })
+      }
+    } catch (e: any) {
+      if (aliveRef.current) showToast("下载失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
+
+  async function openTextFileInEditor(filePath: string, readOnlyOverride?: boolean) {
+    const labelName = filePath.split("/").pop() || filePath
+    setBusyMessage(`正在读取 ${labelName}…`)
+    try {
+      const loaded = await loadRepoTextFile(fullName, branch, filePath)
+      if (!aliveRef.current) return
+      setNavTarget({
+        kind: "editor",
+        navId: ++navSeqRef.current,
+        file: loaded,
+        isNew: false,
+        readOnly: readOnlyOverride ?? !effectiveCanWrite,
+      })
+    } catch (e: any) {
+      if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
     }
   }
 
@@ -160,19 +637,81 @@ export function GitHubFilesPage({
       }
       return
     }
-    setBusyMessage(`正在读取 ${entry.name}…`)
+    // Markdown 文件默认以原生图文渲染页打开（页内可随时点右上角编辑源码）
+    if (MD_EXT_RE.test(entry.path)) {
+      setNavTarget({
+        kind: "markdown",
+        navId: ++navSeqRef.current,
+        filePath: entry.path,
+      })
+      return
+    }
+    // 常见二进制安装包/压缩包/PDF/音视频文件直接走 App 内原生下载保存，不再强行当文本打开
+    if (isDirectDownloadUrl(`https://example.invalid/${entry.name}`)) {
+      await handleDownloadFile(entry)
+      return
+    }
+    await openTextFileInEditor(entry.path)
+  }
+
+  async function handleTapSubmodule(entry: GitHubContentEntry) {
+    const gitUrl = entry.submoduleGitUrl || entry.htmlUrl || ""
+    const subRepo = githubRepoFromRemoteUrl(gitUrl)
+    if (subRepo) {
+      setNavTarget({
+        kind: "dir",
+        navId: ++navSeqRef.current,
+        targetFullName: subRepo,
+        targetBranch: "",
+        targetDir: "",
+        targetCanWrite: false,
+        targetIsTag: false,
+      })
+      return
+    }
+    if (gitUrl) {
+      await Pasteboard.setString(gitUrl)
+      showToast(`已复制子模块地址：${entry.name}`, "info")
+    } else {
+      showToast("未提供子模块源地址", "warning")
+    }
+  }
+
+  async function handleTapSymlink(entry: GitHubContentEntry) {
+    const targetRaw = entry.target || ""
+    const resolvedPath = resolveSymlinkTarget(entry.path, targetRaw)
+    if (!resolvedPath) {
+      showToast(`符号链接目标「${targetRaw || "未知"}」超出仓库目录范围`, "warning")
+      return
+    }
+    setBusyMessage(`正在解析符号链接 → ${resolvedPath}…`)
     try {
-      const loaded = await loadRepoTextFile(fullName, branch, entry.path)
-      if (aliveRef.current) setEditing({ file: loaded, isNew: false })
+      const probed = await inspectRepoContentEntry(fullName, branch, resolvedPath)
+      if (!aliveRef.current) return
+      setBusyMessage(null)
+      if (probed.isDir) {
+        setNavTarget({
+          kind: "dir",
+          navId: ++navSeqRef.current,
+          targetFullName: fullName,
+          targetBranch: branch,
+          targetDir: resolvedPath,
+          targetCanWrite: effectiveCanWrite,
+          targetIsTag: isTagRef,
+        })
+      } else if (probed.entry) {
+        await handleTapFile(probed.entry)
+      }
     } catch (e: any) {
-      if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
-    } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (aliveRef.current) {
+        setBusyMessage(null)
+        showToast("解析符号链接失败：" + String(e?.message || e), "error")
+      }
     }
   }
 
   async function handleCreateNewFile() {
-    if (!branch) return
+    if (!branch || !effectiveCanWrite) return
     const name = await Dialog.prompt({
       title: "新建远端文件",
       message: dirPath ? `将创建在 ${dirPath}/ 目录下` : "可输入文件名或含子目录的路径（如 docs/note.md）",
@@ -187,14 +726,17 @@ export function GitHubFilesPage({
       showToast(`「${clean}」已存在，请直接点击该文件编辑`, "warning")
       return
     }
-    setEditing({
+    setNavTarget({
+      kind: "editor",
+      navId: ++navSeqRef.current,
       file: { path: targetPath, sha: "", text: "" },
       isNew: true,
+      readOnly: false,
     })
   }
 
   async function handleUploadFile(fromPhotos: boolean) {
-    if (!branch) return
+    if (!branch || !effectiveCanWrite) return
     try {
       let base64 = ""
       let filename = ""
@@ -227,7 +769,6 @@ export function GitHubFilesPage({
       }
       const targetPath = dirPath ? `${dirPath}/${filename}` : filename
 
-      // 检测是否与远端已有文件同名：存在时询问确认并附带原文件 SHA 以免触发 422
       let existingSha = entries.find((e) => e.type === "file" && e.path === targetPath)?.sha || null
       if (!existingSha && filename.includes("/")) {
         existingSha = await probeRepoFileSha(fullName, branch, targetPath)
@@ -322,6 +863,7 @@ export function GitHubFilesPage({
   }
 
   const folderTitle = isRoot ? "代码与文件" : dirPath.split("/").pop() || dirPath
+  const refPickerValue = isTagRef ? `tag:${branch}` : `branch:${branch}`
 
   return (
     <List
@@ -342,20 +884,57 @@ export function GitHubFilesPage({
           : undefined
       }
       navigationDestination={{
-        isPresented: editing !== null,
-        onChanged: (presented: boolean) => { if (!presented) setEditing(null) },
-        content: editing ? (
-          <GitHubFileEditor
-            key={`${editing.file.path}:${editing.file.sha}:${editing.isNew}:${canWrite}`}
-            fullName={fullName}
-            branch={branch}
-            file={editing.file}
-            isNew={editing.isNew}
-            readOnly={!canWrite}
-            onClose={() => setEditing(null)}
-            onSaved={() => void reloadDir(branch, true)}
-          />
-        ) : <Text />,
+        isPresented: navTarget !== null,
+        onChanged: (presented: boolean) => { if (!presented) setNavTarget(null) },
+        content:
+          navTarget?.kind === "editor" ? (
+            <GitHubFileEditor
+              key={`ed-${navTarget.navId}-${navTarget.file.path}:${navTarget.file.sha}:${navTarget.isNew}:${navTarget.readOnly}`}
+              fullName={fullName}
+              branch={branch}
+              file={navTarget.file}
+              isNew={navTarget.isNew}
+              readOnly={navTarget.readOnly}
+              isProtectedBranch={isProtectedCurrent}
+              isTagRef={isTagRef}
+              onClose={() => setNavTarget(null)}
+              onSaved={() => void reloadDir(branch, true)}
+            />
+          ) : navTarget?.kind === "markdown" ? (
+            <InlineMarkdownViewerPage
+              key={`md-${navTarget.navId}-${navTarget.filePath}-${navTarget.anchor || ""}`}
+              fullName={fullName}
+              branch={branch}
+              filePath={navTarget.filePath}
+              preloadedHtml={navTarget.preloadedHtml}
+              initialAnchor={navTarget.anchor}
+              isPrivate={isPrivateRepo}
+              canWrite={effectiveCanWrite}
+              isProtectedBranch={isProtectedCurrent}
+              isTagRef={isTagRef}
+              onSaved={() => void reloadDir(branch, true)}
+            />
+          ) : navTarget?.kind === "history" ? (
+            <RemoteCommitsPage
+              key={`hist-${fullName}-${branch}-${navTarget.dirPath || "root"}`}
+              fullName={fullName}
+              branch={branch}
+              filePath={navTarget.dirPath}
+            />
+          ) : navTarget?.kind === "dir" ? (
+            <GitHubFilesPage
+              key={`dir-${navTarget.navId}-${navTarget.targetFullName}-${navTarget.targetBranch}-${navTarget.targetDir}`}
+              fullName={navTarget.targetFullName}
+              initialBranch={navTarget.targetBranch}
+              dirPath={navTarget.targetDir}
+              knownBranches={navTarget.targetFullName === fullName ? branches : undefined}
+              knownProtectedBranches={navTarget.targetFullName === fullName ? protectedBranches : undefined}
+              isTagRef={navTarget.targetIsTag}
+              canWrite={navTarget.targetCanWrite}
+            />
+          ) : (
+            <Text />
+          ),
       }}
       fullScreenCover={{
         isPresented: previewImage !== null,
@@ -370,31 +949,82 @@ export function GitHubFilesPage({
         ) : <></>,
       }}
       toolbar={{
-        topBarTrailing: branch && canWrite ? (
-          <Menu title="新建" systemImage="plus">
-            <Button title="新建文本文件" systemImage="doc.badge.plus" action={() => void handleCreateNewFile()} />
-            <Button title="上传文件" systemImage="arrow.up.doc" action={() => void handleUploadFile(false)} />
-            <Button title="上传图片" systemImage="photo.badge.plus" action={() => void handleUploadFile(true)} />
-          </Menu>
+        topBarTrailing: branch ? (
+          <HStack alignment="center" spacing={10}>
+            {effectiveCanWrite ? (
+              <Menu label={<Image systemName="plus" font={16} fontWeight="medium" foregroundStyle={COLOR_LABEL} />}>
+                <Button title="新建文本文件" systemImage="doc.badge.plus" action={() => void handleCreateNewFile()} />
+                <Button title="上传文件" systemImage="arrow.up.doc" action={() => void handleUploadFile(false)} />
+                <Button title="上传图片" systemImage="photo.badge.plus" action={() => void handleUploadFile(true)} />
+              </Menu>
+            ) : null}
+            <Menu label={<Image systemName="ellipsis.circle" font={16} foregroundStyle={COLOR_LABEL} />}>
+              <Button
+                title={isRoot ? "查看分支提交历史" : "查看当前目录历史"}
+                systemImage="clock.arrow.circlepath"
+                action={() => setNavTarget({ kind: "history", dirPath: dirPath || undefined })}
+              />
+              {!isRoot ? (
+                <Button
+                  title="复制当前目录路径"
+                  systemImage="folder"
+                  action={async () => {
+                    await Pasteboard.setString(dirPath)
+                    showToast("已复制目录路径", "success")
+                  }}
+                />
+              ) : null}
+              <Button
+                title="复制当前目录链接"
+                systemImage="link"
+                action={async () => {
+                  try {
+                    await Pasteboard.setString(repoTreeUrl(fullName, branch, dirPath))
+                    showToast("已复制目录链接", "success")
+                  } catch (e: any) {
+                    showToast(String(e?.message || e), "error")
+                  }
+                }}
+              />
+              <Button
+                title={`下载源码 ZIP（${branch}）`}
+                systemImage="arrow.down.circle"
+                action={() => void handleDownloadArchive()}
+              />
+            </Menu>
+          </HStack>
         ) : undefined,
       }}
     >
       {isRoot && branch ? (
         <Section>
-          {branches.length > 0 ? (
+          {branches.length > 0 || tags.length > 0 ? (
             <Picker
-              title="分支"
-              value={branch}
-              onChanged={(next: string) => void reloadDir(next, false)}
+              title={isTagRef ? "标签快照" : "分支 / 标签"}
+              value={refPickerValue}
+              onChanged={(val: string) => {
+                if (val.startsWith("tag:")) {
+                  void reloadDir(val.slice(4), false, true)
+                } else if (val.startsWith("branch:")) {
+                  void reloadDir(val.slice(7), false, false)
+                }
+              }}
             >
               {branches.map((name) => (
-                <Text key={name} tag={name}>{name}</Text>
+                <Text key={`b-${name}`} tag={`branch:${name}`}>
+                  {protectedBranches.includes(name) ? `${name}（保护）` : name}
+                </Text>
+              ))}
+              {tags.map((t) => (
+                <Text key={`t-${t.name}`} tag={`tag:${t.name}`}>
+                  🏷️ {t.name}
+                </Text>
               ))}
             </Picker>
           ) : null}
           <NavigationLink
             destination={
-              <RepoCodeSearchPage fullName={fullName} branch={branch} canWrite={canWrite} />
+              <RepoCodeSearchPage fullName={fullName} branch={branch} canWrite={effectiveCanWrite} />
             }
           >
             <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
@@ -403,6 +1033,17 @@ export function GitHubFilesPage({
               <Spacer />
             </HStack>
           </NavigationLink>
+        </Section>
+      ) : null}
+
+      {isTagRef ? (
+        <Section>
+          <HStack alignment="center" spacing={6}>
+            <Image systemName="tag.fill" font={12} foregroundStyle={COLOR_ORANGE} />
+            <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
+              当前正在浏览标签「{branch}」的只读代码快照
+            </Text>
+          </HStack>
         </Section>
       ) : null}
 
@@ -432,8 +1073,7 @@ export function GitHubFilesPage({
           <Text foregroundStyle={COLOR_SECONDARY_LABEL}>当前目录为空</Text>
         ) : (
           entries.map((entry) => {
-            const isDir = entry.type === "dir"
-            if (isDir) {
+            if (entry.type === "dir") {
               return (
                 <HStack
                   key={entry.path}
@@ -453,6 +1093,14 @@ export function GitHubFilesPage({
                           }
                         }}
                       />,
+                      <Button
+                        title="复制路径"
+                        tint="systemPurple"
+                        action={async () => {
+                          await Pasteboard.setString(entry.path)
+                          showToast("已复制目录路径", "success")
+                        }}
+                      />,
                     ],
                   }}
                 >
@@ -463,6 +1111,8 @@ export function GitHubFilesPage({
                         initialBranch={branch}
                         dirPath={entry.path}
                         knownBranches={branches}
+                        knownProtectedBranches={protectedBranches}
+                        isTagRef={isTagRef}
                         canWrite={canWrite}
                       />
                     }
@@ -479,7 +1129,94 @@ export function GitHubFilesPage({
               )
             }
 
-            const isImage = IMAGE_EXT_RE.test(entry.path)
+            if (entry.type === "submodule") {
+              const subRepo = githubRepoFromRemoteUrl(entry.submoduleGitUrl || entry.htmlUrl || "")
+              return (
+                <Button
+                  key={entry.path}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  action={() => void handleTapSubmodule(entry)}
+                  trailingSwipeActions={{
+                    allowsFullSwipe: false,
+                    actions: [
+                      <Button
+                        title="复制地址"
+                        tint="systemBlue"
+                        action={async () => {
+                          await Pasteboard.setString(entry.submoduleGitUrl || entry.htmlUrl || entry.path)
+                          showToast("已复制子模块地址", "success")
+                        }}
+                      />,
+                    ],
+                  }}
+                >
+                  <HStack
+                    alignment="center"
+                    spacing={11}
+                    padding={{ vertical: 3 }}
+                    frame={{ maxWidth: "infinity", alignment: "leading" }}
+                    contentShape={{ kind: "interaction", shape: "rect" }}
+                  >
+                    <Image systemName="shippingbox.fill" font={16} foregroundStyle={COLOR_PURPLE} frame={{ width: 22 }} />
+                    <VStack alignment="leading" spacing={2}>
+                      <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                        {entry.name}
+                      </Text>
+                      <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                        子模块 · {subRepo || entry.sha.slice(0, 7)}
+                      </Text>
+                    </VStack>
+                    <Spacer />
+                    <Image systemName="chevron.right" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                  </HStack>
+                </Button>
+              )
+            }
+
+            if (entry.type === "symlink") {
+              return (
+                <Button
+                  key={entry.path}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  action={() => void handleTapSymlink(entry)}
+                  trailingSwipeActions={{
+                    allowsFullSwipe: false,
+                    actions: [
+                      <Button
+                        title="复制路径"
+                        tint="systemBlue"
+                        action={async () => {
+                          await Pasteboard.setString(entry.path)
+                          showToast("已复制路径", "success")
+                        }}
+                      />,
+                    ],
+                  }}
+                >
+                  <HStack
+                    alignment="center"
+                    spacing={11}
+                    padding={{ vertical: 3 }}
+                    frame={{ maxWidth: "infinity", alignment: "leading" }}
+                    contentShape={{ kind: "interaction", shape: "rect" }}
+                  >
+                    <Image systemName="link" font={15} foregroundStyle={COLOR_ACCENT} frame={{ width: 22 }} />
+                    <VStack alignment="leading" spacing={2}>
+                      <Text font={15} foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                        {entry.name}
+                      </Text>
+                      <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                        符号链接{entry.target ? ` → ${entry.target}` : ""}
+                      </Text>
+                    </VStack>
+                    <Spacer />
+                    <Image systemName="chevron.right" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                  </HStack>
+                </Button>
+              )
+            }
+
+            const isMd = MD_EXT_RE.test(entry.path)
             const metaParts: string[] = [formatBytes(entry.size)]
             if (entry.lastModified) metaParts.push(formatISODate(entry.lastModified))
             return (
@@ -491,18 +1228,35 @@ export function GitHubFilesPage({
                   allowsFullSwipe: false,
                   actions: [
                     <Button
-                      title="Raw 链接"
+                      title={isTagRef ? "文件链接" : "Raw 链接"}
                       tint="systemBlue"
                       action={async () => {
                         try {
-                          await Pasteboard.setString(rawFileUrl(fullName, branch, entry.path))
-                          showToast("已复制 Raw 链接", "success")
+                          const link = isTagRef
+                            ? repoBlobUrl(fullName, branch, entry.path)
+                            : rawFileUrl(fullName, branch, entry.path)
+                          await Pasteboard.setString(link)
+                          showToast(isTagRef ? "已复制文件链接" : "已复制 Raw 链接", "success")
                         } catch (e: any) {
                           showToast(String(e?.message || e), "error")
                         }
                       }}
                     />,
-                    ...(canWrite
+                    <Button
+                      title="下载"
+                      tint="systemGreen"
+                      action={() => void handleDownloadFile(entry)}
+                    />,
+                    ...(isMd
+                      ? [
+                          <Button
+                            title="源码"
+                            tint="systemPurple"
+                            action={() => void openTextFileInEditor(entry.path)}
+                          />,
+                        ]
+                      : []),
+                    ...(effectiveCanWrite
                       ? [
                           <Button
                             title="重命名"
@@ -545,6 +1299,104 @@ export function GitHubFilesPage({
           })
         )}
       </Section>
+
+      {/* 子目录底部自动渲染当前目录的 README.md */}
+      {!isRoot && (dirReadmeLoading || dirReadme) ? (
+        <Section
+          header={
+            <HStack alignment="center" spacing={6}>
+              <Image systemName="doc.text" font={12} foregroundStyle={COLOR_SECONDARY_LABEL} />
+              <Text font={13} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} textCase={null}>
+                {dirReadme?.path.split("/").pop() || "README.md"}
+              </Text>
+              <Spacer />
+              {dirReadme && dirReadmeHeadings.length > 0 ? (
+                <Menu label={<Image systemName="list.bullet" font={13} foregroundStyle={COLOR_SECONDARY_LABEL} />}>
+                  {dirReadmeHeadings.map((h, idx) => (
+                    <Button
+                      key={`${h.id}-${idx}`}
+                      title={`${h.level === 2 ? "  " : h.level === 3 ? "    " : ""}${h.text}`}
+                      action={() =>
+                        setNavTarget({
+                          kind: "markdown",
+                          navId: ++navSeqRef.current,
+                          filePath: dirReadme.path,
+                          preloadedHtml: dirReadme.html,
+                          anchor: h.id,
+                        })
+                      }
+                    />
+                  ))}
+                </Menu>
+              ) : null}
+              {dirReadme ? (
+                <Button
+                  buttonStyle="plain"
+                  action={() => void openTextFileInEditor(dirReadme.path)}
+                >
+                  <Image
+                    systemName={effectiveCanWrite ? "pencil" : "doc.plaintext"}
+                    font={13}
+                    foregroundStyle={COLOR_SECONDARY_LABEL}
+                  />
+                </Button>
+              ) : null}
+            </HStack>
+          }
+        >
+          {dirReadmeLoading && !dirReadme ? (
+            <HStack spacing={8} padding={{ vertical: 4 }}>
+              <ProgressView />
+              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>读取目录说明…</Text>
+            </HStack>
+          ) : dirReadme ? (
+            <GitHubReadmeWebView
+              html={dirReadme.html}
+              fullName={fullName}
+              branch={branch}
+              readmePath={dirReadme.path}
+              isPrivate={isPrivateRepo}
+              onImageTap={async (url) => {
+                const clean = String(url || "").trim()
+                if (!clean) return
+                if (isPrivateRepo) {
+                  const parsedRaw = parseRawGitHubRepoUrl(clean, fullName, branch)
+                  if (parsedRaw) {
+                    setBusyMessage("正在加载图片…")
+                    try {
+                      const dataUrl = await loadRepoImageDataUrl(fullName, parsedRaw.ref || branch, parsedRaw.path)
+                      if (aliveRef.current) {
+                        setBusyMessage(null)
+                        setPreviewImage({ id: ++previewSeqRef.current, url: dataUrl })
+                      }
+                      return
+                    } catch {
+                      if (aliveRef.current) setBusyMessage(null)
+                    }
+                  }
+                }
+                setPreviewImage({ id: ++previewSeqRef.current, url: clean })
+              }}
+              onLinkTap={(url) => {
+                if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
+                  void Safari.openURL(url)
+                }
+              }}
+              onCodeCopy={() => showToast("已复制代码", "success")}
+              onAnchorCopy={() => showToast("已复制章节链接", "success")}
+              onAnchorTap={(anchor) =>
+                setNavTarget({
+                  kind: "markdown",
+                  navId: ++navSeqRef.current,
+                  filePath: dirReadme.path,
+                  preloadedHtml: dirReadme.html,
+                  anchor,
+                })
+              }
+            />
+          ) : null}
+        </Section>
+      ) : null}
     </List>
   )
 }

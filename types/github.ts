@@ -547,3 +547,14 @@ export interface GitHubDiscussionDetail extends GitHubDiscussionSummary {
   body: string
   comments: GitHubDiscussionComment[]
 }
+
+export interface GitHubBlameRange {
+  startingLine: number
+  endingLine: number
+  sha: string
+  messageHeadline: string
+  authorName: string
+  authorLogin?: string
+  authorAvatarUrl?: string
+  committedDate: string
+}
