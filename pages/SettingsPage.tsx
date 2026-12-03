@@ -918,19 +918,19 @@ export function SettingsPage() {
 
       {/* 关于 */}
       <Section header={<Text>关于 scriptgit</Text>}>
-        <HStack alignment="center" spacing={12} padding={{ vertical: 4 }}>
+        <HStack alignment="center" spacing={12} padding={{ vertical: 3 }}>
           <ZStack
             alignment="center"
-            frame={{ width: 40, height: 40 }}
+            frame={{ width: 32, height: 32 }}
             background={
               <RoundedRectangle
-                cornerRadius={10}
+                cornerRadius={8.5}
                 fill={{ light: "#18191c", dark: "#24292f" }}
               />
             }
             overlay={
               <RoundedRectangle
-                cornerRadius={10}
+                cornerRadius={8.5}
                 stroke={{
                   shapeStyle: { light: "rgba(0,0,0,0.08)", dark: "rgba(255,255,255,0.14)" },
                   strokeStyle: { lineWidth: 0.75 },
@@ -939,7 +939,7 @@ export function SettingsPage() {
             }
             fixedSize
           >
-            <GitHubMarkIcon size={24} />
+            <GitHubMarkIcon size={18} />
           </ZStack>
           <VStack alignment="leading" spacing={2}>
             <Text font={16} fontWeight="bold" foregroundStyle={COLOR_LABEL}>
