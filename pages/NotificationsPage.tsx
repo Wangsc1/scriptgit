@@ -15,7 +15,6 @@ import {
   List,
   Menu,
   Navigation,
-  NavigationLink,
   Picker,
   ProgressView,
   RoundedRectangle,
@@ -227,8 +226,14 @@ export function NotificationsPage() {
     }
   }, [])
 
-  async function loadPage(targetPage: number, append: boolean, silent = false) {
+  async function loadPage(
+    targetPage: number,
+    append: boolean,
+    silent = false,
+    filterOverride?: InboxFilter
+  ) {
     if (inFlightRef.current && silent) return
+    const effectiveFilter = filterOverride ?? filter
     const seq = ++seqRef.current
     const tokenNow = hasToken()
     lastTokenRef.current = tokenNow
@@ -247,23 +252,24 @@ export function NotificationsPage() {
     try {
       const res = await listNotifications({
         all: true,
-        participating: filter === "participating",
+        participating: effectiveFilter === "participating",
         page: targetPage,
         perPage: 50,
       })
       if (!aliveRef.current || seq !== seqRef.current) return
-      const next = append
-        ? [...items, ...res.notifications.filter((n) => !items.some((e) => e.id === n.id))]
-        : res.notifications
-      setItems(next)
+      setItems((prev) => {
+        if (!append) return res.notifications
+        const seen = new Set(prev.map((e) => e.id))
+        return prev.concat(res.notifications.filter((n) => !seen.has(n.id)))
+      })
       setPage(targetPage)
       setHasMore(res.hasMore)
-      if (!append && filter !== "participating") {
-        try { writeCachedNotifications(next) } catch { /* 忽略缓存错误 */ }
+      if (!append && effectiveFilter !== "participating") {
+        try { writeCachedNotifications(res.notifications) } catch { /* 忽略缓存错误 */ }
         markChannelSynced("notifications")
         reloadWidgetsSafely()
       }
-      void fetchNotificationActivities(next).then((map) => {
+      void fetchNotificationActivities(res.notifications).then((map) => {
         if (!aliveRef.current || seq !== seqRef.current) return
         if (Object.keys(map).length > 0) {
           setActivities((prev) => {
@@ -309,7 +315,7 @@ export function NotificationsPage() {
       (filter !== "participating" && next === "participating")
     setFilter(next)
     if (needRefetch) {
-      setTimeout(() => void loadPage(1, false, false), 0)
+      void loadPage(1, false, false, next)
     }
   }
 
@@ -329,7 +335,19 @@ export function NotificationsPage() {
       await markNotificationRead(n.id)
       if (!silent && aliveRef.current) showToast("已标为已读", "success")
     } catch (e: any) {
-      if (!silent && aliveRef.current) showToast("标记失败：" + String(e?.message || e), "error")
+      if (aliveRef.current) {
+        setItems((prev) => {
+          const restored = prev.map((x) => (x.id === n.id ? { ...x, unread: true } : x))
+          try {
+            const cachedBase = filter === "participating" ? readCachedNotifications() : restored
+            const synced = cachedBase.map((x) => (x.id === n.id ? { ...x, unread: true } : x))
+            writeCachedNotifications(synced)
+            reloadWidgetsSafely()
+          } catch { /* 忽略 */ }
+          return restored
+        })
+        showToast("标记已读失败：" + String(e?.message || e), "error")
+      }
     }
   }
 
@@ -385,6 +403,12 @@ export function NotificationsPage() {
     }
     return Array.from(names).sort()
   }, [items])
+
+  useEffect(() => {
+    if (repoFilter !== "__all__" && !repoOptions.includes(repoFilter)) {
+      setRepoFilter("__all__")
+    }
+  }, [repoFilter, repoOptions])
 
   const unreadCount = useMemo(
     () => items.reduce((acc, n) => acc + (n.unread ? 1 : 0), 0),

@@ -102,6 +102,7 @@ import { RepoMarkdownDocPage } from "./RepoMarkdownDocPage"
 import { ImageViewer } from "../components/ImageViewer"
 import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
+import { useObservableField } from "../hooks/useObservableField"
 import { useToast } from "../hooks/useToast"
 import { GitHubFilesPage } from "./GitHubFilesPage"
 import { RemoteCommitsPage } from "./RemoteCommitsPage"
@@ -242,6 +243,47 @@ function MetaPill({
   )
 }
 
+function EditRepoDescriptionSheet({
+  repoTitle,
+  initialDescription,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  repoTitle: string
+  initialDescription: string
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (nextDescription: string) => void
+}) {
+  const descField = useObservableField(initialDescription)
+  return (
+    <FormSheet
+      navigationTitle="修改仓库简介"
+      confirmTitle={busy ? "保存中…" : "保存"}
+      confirmDisabled={busy}
+      interactiveDismissDisabled={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(descField.getValue().trim())}
+    >
+      <Section
+        header={<Text textCase={null}>{repoTitle}</Text>}
+        footer={<Text>留空保存可清空仓库简介。</Text>}
+      >
+        <TextField
+          title="输入仓库简介"
+          value={descField.obs}
+          axis="vertical"
+          lineLimit={{ min: 4, max: 14 }}
+        />
+      </Section>
+    </FormSheet>
+  )
+}
+
 export function RepoDetailPage({
   fullName: initialFullName,
   initialRepo,
@@ -339,7 +381,7 @@ export function RepoDetailPage({
   const issuePushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
   const [showEditDesc, setShowEditDesc] = useState(false)
-  const [descDraft, setDescDraft] = useState("")
+  const [descSheetSession, setDescSheetSession] = useState<{ id: number; initial: string }>({ id: 0, initial: "" })
   const [descSaving, setDescSaving] = useState(false)
   const [descError, setDescError] = useState<string | null>(null)
   const [issueDraft, setIssueDraft] = useState<{
@@ -617,11 +659,19 @@ export function RepoDetailPage({
   }
 
   async function handleRetryReadme() {
+    const reqLoadSeq = loadSeqRef.current
+    const reqBranchSeq = branchSeqRef.current
     const targetBranch = (branchRef.current || repo?.defaultBranch || "").trim() || undefined
     patchView({ readmeLoading: true, readmeError: null })
     try {
       const rm = await getOrFetchRepoReadmeHtml(fullName, targetBranch, true)
-      if (!aliveRef.current) return
+      if (
+        !aliveRef.current ||
+        reqLoadSeq !== loadSeqRef.current ||
+        reqBranchSeq !== branchSeqRef.current
+      ) {
+        return
+      }
       const nextReadmeHtml = rm ? { path: rm.path, html: rm.html } : null
       patchView({
         readmeHtml: nextReadmeHtml,
@@ -631,7 +681,13 @@ export function RepoDetailPage({
       })
       persistSnapshot({ readmeHtml: nextReadmeHtml, readmeLoaded: true })
     } catch (e: any) {
-      if (!aliveRef.current) return
+      if (
+        !aliveRef.current ||
+        reqLoadSeq !== loadSeqRef.current ||
+        reqBranchSeq !== branchSeqRef.current
+      ) {
+        return
+      }
       patchView({
         readmeLoading: false,
         readmeError: String(e?.message || e || "README 读取失败"),
@@ -805,17 +861,17 @@ export function RepoDetailPage({
 
   function handleEditDescription() {
     if (!repo) return
-    setDescDraft(repo.description || "")
+    setDescSheetSession((prev) => ({ id: prev.id + 1, initial: repo.description || "" }))
     setDescError(null)
     setShowEditDesc(true)
   }
 
-  async function handleSaveDescription() {
+  async function handleSaveDescription(nextDescription: string) {
     if (!repo || descSaving) return
     setDescSaving(true)
     setDescError(null)
     try {
-      const updated = await updateRepoSettings(repo.fullName, { description: descDraft.trim() })
+      const updated = await updateRepoSettings(repo.fullName, { description: nextDescription.trim() })
       if (!aliveRef.current) return
       patchView({ repo: updated })
       persistSnapshot({ repo: updated })
@@ -1240,16 +1296,17 @@ export function RepoDetailPage({
 
   function handleJumpToReadmeAnchor(anchor: string) {
     if (!readmeHtml) return
+    const resolvedBranch = readmeBranch === "HEAD" ? (repo?.defaultBranch || "") : readmeBranch
     setNavTarget({
       kind: "markdown_doc",
       navId: ++navSeqRef.current,
       fullName,
-      branch: readmeBranch,
+      branch: resolvedBranch || "HEAD",
       path: readmeHtml.path || "README.md",
       preloadedHtml: readmeHtml.html,
       anchor,
       isPrivate: Boolean(repo?.private),
-      canWrite,
+      canWrite: Boolean(canWrite && resolvedBranch),
     })
   }
 
@@ -1496,12 +1553,14 @@ export function RepoDetailPage({
             onDefaultBranchChanged={
               navTarget.fullName.toLowerCase() === fullName.toLowerCase()
                 ? (nextDef) => {
+                    deleteRepoSnapshot(fullName)
                     if (repo) {
                       const updated = { ...repo, defaultBranch: nextDef }
+                      branchRef.current = nextDef
                       patchView({ repo: updated, branch: nextDef })
-                      persistSnapshot({ repo: updated, branch: nextDef })
                       onRepoUpdated?.(updated)
                     }
+                    void loadAll(nextDef, false, true)
                   }
                 : undefined
             }
@@ -1637,30 +1696,17 @@ export function RepoDetailPage({
             onCancel={() => { setIssueDraft(null); setIssueError(null) }}
             onConfirm={(t, b) => void handleCreateIssueFromLink(t, b)}
           />
-        ) : (
-          <FormSheet
-            navigationTitle="修改仓库简介"
-            confirmTitle={descSaving ? "保存中…" : "保存"}
-            confirmDisabled={descSaving}
-            interactiveDismissDisabled={descSaving}
+        ) : showEditDesc ? (
+          <EditRepoDescriptionSheet
+            key={`edit-desc-${descSheetSession.id}`}
+            repoTitle={repo?.fullName || fullName}
+            initialDescription={descSheetSession.initial}
+            busy={descSaving}
             error={descError}
             onCancel={() => { setShowEditDesc(false); setDescError(null) }}
-            onConfirm={() => void handleSaveDescription()}
-          >
-            <Section
-              header={<Text textCase={null}>{repo?.fullName || fullName}</Text>}
-              footer={<Text>留空保存可清空仓库简介。</Text>}
-            >
-              <TextField
-                title="输入仓库简介"
-                value={descDraft}
-                onChanged={setDescDraft}
-                axis="vertical"
-                lineLimit={{ min: 4, max: 14 }}
-              />
-            </Section>
-          </FormSheet>
-        ),
+            onConfirm={(nextDesc) => void handleSaveDescription(nextDesc)}
+          />
+        ) : <Text />,
       }}
       alert={{
         title: "永久删除 GitHub 仓库？",
@@ -2424,12 +2470,14 @@ export function RepoDetailPage({
               canWrite={canWrite}
               canAdmin={canAdmin}
               onDefaultBranchChanged={(nextDef) => {
+                deleteRepoSnapshot(fullName)
                 if (repo) {
                   const updated = { ...repo, defaultBranch: nextDef }
+                  branchRef.current = nextDef
                   patchView({ repo: updated, branch: nextDef })
-                  persistSnapshot({ repo: updated, branch: nextDef })
                   onRepoUpdated?.(updated)
                 }
+                void loadAll(nextDef, false, true)
               }}
             />
           }

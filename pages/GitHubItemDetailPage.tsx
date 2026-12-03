@@ -90,7 +90,7 @@ import { GitHubLabelPills } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { getVerifiedUser, hasToken } from "../services/authStore"
-import { getRepoSnapshot } from "../services/detailCache"
+import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
 import { CommitDetailPage } from "./CommitDetailPage"
 import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
@@ -340,11 +340,13 @@ export function GitHubItemDetailPage({
   fullName,
   number,
   canWrite,
+  onItemChanged,
   onClose,
 }: {
   fullName: string
   number: number
   canWrite?: boolean
+  onItemChanged?: (updated: GitHubIssueItem) => void
   onClose?: () => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -370,14 +372,11 @@ export function GitHubItemDetailPage({
   const [editBody, setEditBody] = useState("")
   const [repoLabels, setRepoLabels] = useState<GitHubLabel[]>([])
   const [selectedLabels, setSelectedLabels] = useState<string[]>([])
-  const [newLabelName, setNewLabelName] = useState("")
-  const [newLabelColor, setNewLabelColor] = useState("0969da")
   const [repoAssignees, setRepoAssignees] = useState<GitHubActor[]>([])
   const [selectedAssignees, setSelectedAssignees] = useState<string[]>([])
   const [repoMilestones, setRepoMilestones] = useState<GitHubMilestone[]>([])
   const [selectedMilestone, setSelectedMilestone] = useState<number | null>(null)
   const [reviewEvent, setReviewEvent] = useState<GitHubPullReviewEvent>("APPROVE")
-  const [reviewBody, setReviewBody] = useState("")
   const [sheetLoading, setSheetLoading] = useState(false)
   const [sheetSaving, setSheetSaving] = useState(false)
   const [sheetError, setSheetError] = useState<string | null>(null)
@@ -397,7 +396,7 @@ export function GitHubItemDetailPage({
   const loadSeqRef = useRef(0)
   const pendingReactionsRef = useRef<Set<string>>(new Set())
 
-  async function load() {
+  async function load(): Promise<GitHubIssueItem | null> {
     const seq = ++loadSeqRef.current
     setError(null)
     try {
@@ -406,7 +405,7 @@ export function GitHubItemDetailPage({
         listIssueComments(fullName, number),
         listIssueReactions(fullName, number).catch(() => [] as GitHubReaction[]),
       ])
-      if (!aliveRef.current || seq !== loadSeqRef.current) return
+      if (!aliveRef.current || seq !== loadSeqRef.current) return null
       setItem(nextItem)
       setComments(nextComments)
       setIssueReactions(nextIssueReactions)
@@ -416,7 +415,7 @@ export function GitHubItemDetailPage({
         void Promise.allSettled(
           targets.map(async (c) => [c.id, await listCommentReactions(fullName, c.id)] as const)
         ).then((settled) => {
-          if (!aliveRef.current) return
+          if (!aliveRef.current || seq !== loadSeqRef.current) return
           const map: Record<number, GitHubReaction[]> = {}
           for (const res of settled) {
             if (res.status === "fulfilled") map[res.value[0]] = res.value[1]
@@ -428,7 +427,7 @@ export function GitHubItemDetailPage({
       if (hasToken() && (resolvedCanWrite === undefined || !getRepoSnapshot(fullName))) {
         void getRepo(fullName)
           .then((repo) => {
-            if (aliveRef.current) {
+            if (aliveRef.current && seq === loadSeqRef.current) {
               setIsRepoArchived(Boolean(repo.archived))
               if (canWrite === undefined) {
                 setResolvedCanWrite(canWriteRepo(repo, fullName, getVerifiedUser()?.login || ""))
@@ -444,7 +443,7 @@ export function GitHubItemDetailPage({
             ? listCommitCheckRuns(fullName, nextItem.headSha).catch(() => [] as GitHubPullCheckItem[])
             : Promise.resolve([] as GitHubPullCheckItem[]),
         ]).then(([reviews, checks]) => {
-          if (!aliveRef.current) return
+          if (!aliveRef.current || seq !== loadSeqRef.current) return
           setPrReviews(reviews)
           setPrChecks(checks)
         })
@@ -467,42 +466,48 @@ export function GitHubItemDetailPage({
           setPrCommitsLoaded(true)
         }
       }
+      return nextItem
     } catch (e: any) {
       if (aliveRef.current && seq === loadSeqRef.current) setError(String(e?.message || e))
+      return null
     }
   }
 
   useEffect(() => {
     aliveRef.current = true
     void load()
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+      loadSeqRef.current++
+    }
   }, [fullName, number])
 
   async function handlePrTabChange(next: "discussion" | "commits" | "files") {
     setPrTab(next)
+    const seq = loadSeqRef.current
     if (next === "files" && !prFilesLoaded) {
       try {
         const [files, revComments] = await Promise.all([
           listPullFiles(fullName, number),
           listPullReviewComments(fullName, number).catch(() => [] as GitHubPullReviewComment[]),
         ])
-        if (aliveRef.current) {
+        if (aliveRef.current && seq === loadSeqRef.current) {
           setPrFiles(files)
           setPrReviewComments(revComments)
           setPrFilesLoaded(true)
         }
       } catch (e: any) {
-        if (aliveRef.current) showToast("加载 PR 文件改动失败：" + String(e?.message || e), "error")
+        if (aliveRef.current && seq === loadSeqRef.current) showToast("加载 PR 文件改动失败：" + String(e?.message || e), "error")
       }
     } else if (next === "commits" && !prCommitsLoaded) {
       try {
         const list = await listPullCommits(fullName, number)
-        if (aliveRef.current) {
+        if (aliveRef.current && seq === loadSeqRef.current) {
           setPrCommits(list)
           setPrCommitsLoaded(true)
         }
       } catch (e: any) {
-        if (aliveRef.current) showToast("加载 PR 提交失败：" + String(e?.message || e), "error")
+        if (aliveRef.current && seq === loadSeqRef.current) showToast("加载 PR 提交失败：" + String(e?.message || e), "error")
       }
     }
   }
@@ -632,6 +637,7 @@ export function GitHubItemDetailPage({
     try {
       await deleteRepoBranch(fullName, targetBranch)
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       showToast(`已删除分支 ${targetBranch}`, "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("删除分支失败：" + String(e?.message || e), "error")
@@ -647,7 +653,21 @@ export function GitHubItemDetailPage({
     try {
       const updated = await updateIssueState(fullName, number, target)
       if (!aliveRef.current) return
-      setItem(updated)
+      deleteRepoSnapshot(fullName)
+      const mergedItem: GitHubIssueItem = {
+        ...item,
+        ...updated,
+        isPullRequest: item.isPullRequest,
+        merged: item.merged,
+        draft: item.draft,
+        headRef: item.headRef,
+        headSha: item.headSha,
+        headRepoFullName: item.headRepoFullName,
+        baseRef: item.baseRef,
+        requestedReviewers: item.requestedReviewers,
+      }
+      setItem(mergedItem)
+      onItemChanged?.(mergedItem)
       showToast(target === "closed" ? "已关闭" : "已重新打开", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("操作失败：" + String(e?.message || e), "error")
@@ -669,8 +689,14 @@ export function GitHubItemDetailPage({
     try {
       await mergePullRequest(fullName, number, method)
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       showToast("PR 已合并", "success")
-      await load()
+      const refreshed = await load()
+      if (refreshed) {
+        onItemChanged?.(refreshed)
+      } else {
+        onItemChanged?.({ ...item, state: "closed", merged: true })
+      }
     } catch (e: any) {
       if (aliveRef.current) showToast("合并失败：" + String(e?.message || e), "error")
     } finally {
@@ -876,7 +902,9 @@ export function GitHubItemDetailPage({
       if (nextLocked) await lockIssue(fullName, number)
       else await unlockIssue(fullName, number)
       if (!aliveRef.current) return
-      setItem((prev) => (prev ? { ...prev, locked: nextLocked } : prev))
+      const nextItem = { ...item, locked: nextLocked }
+      setItem(nextItem)
+      onItemChanged?.(nextItem)
       showToast(nextLocked ? "已锁定讨论" : "已解锁讨论", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("操作失败：" + String(e?.message || e), "error")
@@ -895,7 +923,9 @@ export function GitHubItemDetailPage({
     try {
       await markPullReadyForReview(item.nodeId)
       if (!aliveRef.current) return
-      setItem((prev) => (prev ? { ...prev, draft: false } : prev))
+      const nextItem = { ...item, draft: false }
+      setItem(nextItem)
+      onItemChanged?.(nextItem)
       showToast("已标记为正式 PR（Ready for review）", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("转换失败：" + String(e?.message || e), "error")
@@ -917,7 +947,7 @@ export function GitHubItemDetailPage({
       if (sheetMode === "review") {
         const created = await submitPullReview(fullName, number, {
           event: overridePayload?.reviewEvent ?? reviewEvent,
-          body: overridePayload?.reviewBody ?? reviewBody,
+          body: overridePayload?.reviewBody ?? "",
         })
         if (!aliveRef.current) return
         setPrReviews((prev) => [...prev, created])
@@ -937,20 +967,20 @@ export function GitHubItemDetailPage({
               ? await updateIssueAssignees(fullName, number, selectedAssignees)
               : await updateIssueMilestone(fullName, number, selectedMilestone)
       if (!aliveRef.current) return
-      setItem((prev) =>
-        prev
-          ? {
-              ...prev,
-              ...updated,
-              isPullRequest: prev.isPullRequest,
-              merged: prev.merged,
-              headRef: prev.headRef,
-              headSha: prev.headSha,
-              headRepoFullName: prev.headRepoFullName,
-              baseRef: prev.baseRef,
-            }
-          : updated
-      )
+      const mergedItem: GitHubIssueItem = {
+        ...item,
+        ...updated,
+        isPullRequest: item.isPullRequest,
+        merged: item.merged,
+        draft: item.draft,
+        headRef: item.headRef,
+        headSha: item.headSha,
+        headRepoFullName: item.headRepoFullName,
+        baseRef: item.baseRef,
+        requestedReviewers: item.requestedReviewers,
+      }
+      setItem(mergedItem)
+      onItemChanged?.(mergedItem)
       setSheetMode(null)
       const msgMap = {
         edit: "已更新内容",
@@ -1299,7 +1329,7 @@ export function GitHubItemDetailPage({
                   {allowRepoWrite || (isAuthor && !item.locked) ? (
                     <Button title="编辑标题与正文" systemImage="pencil" action={openEditSheet} />
                   ) : null}
-                  {allowRepoWrite && item.isPullRequest && item.state === "open" && !item.merged ? (
+                  {allowRepoWrite && item.isPullRequest && item.state === "open" && !item.merged && !item.draft ? (
                     <>
                       <Button title="合并 PR（Merge）" systemImage="arrow.triangle.merge" action={() => void handleMergePr("merge")} />
                       <Button title="压缩合并（Squash）" systemImage="arrow.triangle.merge" action={() => void handleMergePr("squash")} />

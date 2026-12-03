@@ -614,13 +614,15 @@ export function RepoAdvancedSettingsPage({
             ) : collaborators.length === 0 ? (
               <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无其他协作者</Text>
             ) : (
-              collaborators.map((c) => (
+              collaborators.map((c) => {
+                const isRepoOwner = c.login.toLowerCase() === (fullName.split("/")[0] || "").toLowerCase()
+                return (
                 <HStack
                   key={c.login}
                   alignment="center"
                   spacing={10}
                   trailingSwipeActions={
-                    effectiveCanAdmin
+                    effectiveCanAdmin && !isRepoOwner
                       ? {
                           allowsFullSwipe: false,
                           actions: [
@@ -643,7 +645,8 @@ export function RepoAdvancedSettingsPage({
                     </Text>
                   </ZStack>
                 </HStack>
-              ))
+                )
+              })
             )}
           </Section>
 

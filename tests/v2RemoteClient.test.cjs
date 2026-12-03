@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.71')
+    assert.equal(pkg.version, '2.72')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -2105,6 +2105,67 @@ async function main() {
       for (const newPage of ['pages/GistRevisionsPage.tsx', 'pages/GistForksPage.tsx', 'pages/GistExplorePage.tsx']) {
         assert.equal(fs.existsSync(path.join(root, newPage)), true, `${newPage} exists`)
       }
+
+      // (33) v2.72 全量审查 28 项修复防回归门禁（严格 TS 属性/死变量清零、Gist 路由、%2F 分支保护编码、Set up job 日志、</script> 转义）
+      {
+        const strictProg = ts.createProgram(allSrcFiles, {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.ESNext,
+          moduleResolution: ts.ModuleResolutionKind.NodeJs,
+          jsx: ts.JsxEmit.Preserve,
+          strictNullChecks: true,
+          noUnusedLocals: true,
+          skipLibCheck: true,
+        })
+        const strictHits = []
+        for (const d of ts.getPreEmitDiagnostics(strictProg)) {
+          if (!d.file || ![2339, 2551, 2554, 6133, 6196, 18048, 2722].includes(d.code)) continue
+          const msg = ts.flattenDiagnosticMessageText(d.messageText, '\n')
+          if (d.code === 2339 && /on type '\{ new \(\): (Storage|Crypto);|Property 'data' does not exist on type 'Response'/.test(msg)) continue
+          const pos = d.file.getLineAndCharacterOfPosition(d.start || 0)
+          strictHits.push(`${path.relative(root, d.file.fileName)}:${pos.line + 1} [TS${d.code}] ${msg}`)
+        }
+        assert.deepEqual(strictHits, [], 'Zero TS2339/TS2554/TS6133/TS6196/TS18048 across entire codebase')
+      }
+
+      // Gist URL 路由边界
+      const routerMod = load('utils/githubUrlRouter.ts')
+      assert.deepEqual(
+        routerMod.parseGitHubShareInput('https://gist.github.com/0123456789abcdef0123/revisions'),
+        { kind: 'gist', gistId: '0123456789abcdef0123' },
+        'gist revisions URL maps to gistId instead of "revisions"'
+      )
+      assert.equal(
+        routerMod.parseGitHubShareInput('https://gist.github.com/octocat/starred')?.kind !== 'gist',
+        true,
+        'gist /user/starred is not misrouted as gistId="starred"'
+      )
+      assert.equal(routerMod.parseGitHubShareInput('https://gist.github.com/discover'), null, 'gist /discover is not misrouted as user profile')
+
+      // listUserGists 路径穿越拦截 & Search 1000 条分页上限防 422
+      await assert.rejects(() => apiMod.listUserGists('..'), /用户名/, 'listUserGists blocks .. path traversal')
+      const page34Search = await apiMod.searchRepositories('react', 34, 30)
+      assert.equal(page34Search.hasMore, false, 'searchRepositories clamps beyond 1000-item limit without 422')
+      assert.deepEqual(page34Search.repos, [])
+
+      // Set up job 阶段失败日志不丢失
+      const logMod = load('utils/actionsLog.ts')
+      const setupFailSegs = logMod.parseStepSegments(
+        '2026-12-03T10:00:00.000Z ##[error]Failed to download action\n2026-12-03T10:00:01.000Z Runner lost',
+        [{ number: 1, name: 'Set up job', status: 'completed', conclusion: 'failure' }]
+      )
+      assert.ok(setupFailSegs.length >= 1 && setupFailSegs[0].text.includes('Failed to download action'), 'Set up job failure logs are preserved')
+
+      // README WebView 锚点 </script> 转义与 GistExplorePage 分段 title 字段
+      const escapeDoc = buildGitHubReadmeDocument(
+        '<p>ok</p>',
+        'nonce1234567890abcdef1234',
+        'sec</script><img src=x onerror=alert(1)>',
+        true
+      )
+      assert.equal(escapeDoc.includes('sec</script>'), false, 'initialAnchor escapes </script> breakout')
+      const exploreSrc = fs.readFileSync(path.join(root, 'pages/GistExplorePage.tsx'), 'utf8')
+      assert.ok(exploreSrc.includes('title: "发现公开 Gist"') && !exploreSrc.includes('label: "发现公开 Gist"'), 'GistExplorePage passes title to FilledSegmentedControl')
     }
   })
 

@@ -76,14 +76,14 @@ export function FormRow(props: FormRowProps) {
     }
   }, [obs])
 
-  const hasText = obs !== undefined ? obsHasText : props.value.length > 0
+  const hasText = obs !== undefined ? obsHasText : String(props.value ?? "").length > 0
 
   const clear = () => {
     if (obs !== undefined) {
       obs.setValue("")
       setObsHasText(false)
     } else {
-      props.onChanged("")
+      props.onChanged?.("")
     }
   }
 

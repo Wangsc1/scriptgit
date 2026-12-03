@@ -150,10 +150,31 @@ export function resolveGitHubContentUrl(
   return sanitizeDisplayUrl(base + path)
 }
 
+function sanitizeHtmlAttrUrl(rawUrl: string, isImage: boolean): string {
+  const trimmed = decodeHtmlEntities(String(rawUrl || "")).trim()
+  if (!trimmed) return "#"
+  const compact = trimmed.replace(/[\x00-\x20\u00A0]+/g, "")
+  const schemeMatch = compact.match(/^([a-z][a-z0-9+.-]*):/i)
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase()
+    if (scheme === "https" || scheme === "http") return trimmed
+    if (!isImage && scheme === "mailto") return trimmed
+    if (isImage && scheme === "data") {
+      if (/^data:image\/(?:png|jpe?g|gif|webp|bmp|ico|avif);/i.test(compact)) {
+        return trimmed
+      }
+      return "#"
+    }
+    return "#"
+  }
+  return trimmed
+}
+
 function extractImgMarkdown(tag: string, darkSrc?: string): string {
   const srcMatch = tag.match(/\bsrc=["']([^"']+)["']/i)
   if (!srcMatch) return ""
-  const src = srcMatch[1]
+  const src = sanitizeHtmlAttrUrl(srcMatch[1], true)
+  if (src === "#") return ""
   const altMatch = tag.match(/\balt=["']([^"']*)["']/i)
   const alt = altMatch ? altMatch[1] : ""
   // 严格排除百分比宽度（如 width="100%"），仅提取像素定宽（24~280px）作为小图标尺寸提示
@@ -164,7 +185,10 @@ function extractImgMarkdown(tag: string, darkSrc?: string): string {
     hints.push(`w=${widthNum}`)
   }
   if (darkSrc && darkSrc.trim()) {
-    hints.push(`dark=${darkSrc.trim()}`)
+    const safeDark = sanitizeHtmlAttrUrl(darkSrc, true)
+    if (safeDark !== "#") {
+      hints.push(`dark=${safeDark}`)
+    }
   }
   if (hints.length > 0) {
     return `![${alt}](${src} "${hints.join(" ")}")`
@@ -321,10 +345,10 @@ function convertHtmlTables(markdown: string): string {
             if (wrappedImgLink) linkUrl = wrappedImgLink[1]
           }
           if (textLines.length === 1) {
-            title = stripInlineMarkdownMarks(textLines[0])
+            title = decodeHtmlEntities(stripInlineMarkdownMarks(textLines[0]))
           } else if (textLines.length >= 2) {
-            title = stripInlineMarkdownMarks(textLines[0])
-            subtitle = textLines.slice(1).map(stripInlineMarkdownMarks).join(" ")
+            title = decodeHtmlEntities(stripInlineMarkdownMarks(textLines[0]))
+            subtitle = decodeHtmlEntities(textLines.slice(1).map(stripInlineMarkdownMarks).join(" "))
           }
           const item: ParsedGalleryCell = {}
           if (imageUrl) item.imageUrl = imageUrl
@@ -396,20 +420,19 @@ function convertGitHubHtml(markdown: string): string {
     .replace(/<code(?:\s+[^>]*)?>([\s\S]*?)<\/code>/gi, "`$1`")
     .replace(/<kbd(?:\s+[^>]*)?>([\s\S]*?)<\/kbd>/gi, "`$1`")
     .replace(/<img\b[^>]*\/?>/gi, (tag) => extractImgMarkdown(tag))
-    .replace(/<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, inner: string) => `[${inner.trim()}](${href})`)
-    .replace(/<summary[^>]*>([\s\S]*?)<\/summary>/gi, "\n\n> **$1**\n>\n")
-    .replace(/<\/?details[^>]*>/gi, "\n")
-    .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_match, body: string) =>
+    .replace(/<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, inner: string) => `[${inner.trim()}](${sanitizeHtmlAttrUrl(href, false)})`)
+    .replace(/<summary\b[^>]*>([\s\S]*?)<\/summary>/gi, "\n\n> **$1**\n>\n")
+    .replace(/<\/?details\b[^>]*>/gi, "\n")
+    .replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_match, body: string) =>
       `\n\n${body.trim().split("\n").map((line) => `> ${line.trimStart()}`).join("\n")}\n\n`
     )
-    .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_match, level: string, body: string) =>
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_match, level: string, body: string) =>
       `\n\n${"#".repeat(Number(level))} ${body.trim()}\n\n`
     )
-    .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_match, body: string) => `\n\n${body.trim()}\n\n`)
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_match, body: string) => `\n- ${body.trim()}`)
-    .replace(/<\/?(?:ul|ol|div|span)[^>]*>/gi, "\n")
-  const decoded = decodeHtmlEntities(converted)
-  return hasHtmlWrapper ? dedentHtmlLines(decoded) : decoded
+    .replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi, (_match, body: string) => `\n\n${body.trim()}\n\n`)
+    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_match, body: string) => `\n- ${body.trim()}`)
+    .replace(/<\/?(?:ul|ol|div|span)\b[^>]*>/gi, "\n")
+  return hasHtmlWrapper ? dedentHtmlLines(converted) : converted
 }
 
 function normalizeGitHubAlerts(markdown: string): string {
@@ -475,6 +498,7 @@ export function githubMarkdownForDisplay(
     .replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, protectLink)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, protectLink)
     .replace(/\[[^\]]*\]\([^)]*\)/g, protectLink)
+  result = decodeHtmlEntities(result)
     .replace(/(^|[\s(])#(\d+)\b/g, `$1[#$2](https://github.com/${fullName}/issues/$2)`)
     .replace(/(^|[\s(])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![\w/-])/g, "$1[@$2](https://github.com/$2)")
     .replace(/\u0000GITHUB_LINK_(\d+)\u0000/g, (_m, idx: string) => protectedLinks[Number(idx)] || "")

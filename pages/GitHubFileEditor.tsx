@@ -32,6 +32,7 @@ import {
   saveRepoTextFile,
 } from "../api/githubApi"
 import { GitHubFileSession, type RemoteTextFile } from "../services/githubFileSession"
+import { hasToken } from "../services/authStore"
 import { presentLocalFilePayload } from "../services/fileDownloader"
 import { DiffViewer } from "../components/DiffViewer"
 import { FileChangeSwitcher } from "../components/FileChangeSwitcher"
@@ -392,6 +393,7 @@ export function GitHubFileEditor({
         session.markSaved(sha, text)
         setCreatedSha(sha)
         baselineTextRef.current = text
+        prCommittedTextRef.current = null
         setShowCommitSheet(false)
         setStatus("已创建并提交到 GitHub")
         showToast("已创建并提交", "success")
@@ -404,6 +406,7 @@ export function GitHubFileEditor({
         await session.save(text, msg, (input) => saveRepoTextFile(fullName, input))
         if (!aliveRef.current) return
         baselineTextRef.current = text
+        prCommittedTextRef.current = null
         setShowCommitSheet(false)
         setStatus("已提交到 GitHub")
         showToast("已提交到 GitHub", "success")
@@ -538,13 +541,15 @@ export function GitHubFileEditor({
         content:
           subPage === "blame" ? (
             <FileBlamePage
+              key={`blame-${fullName}-${branch}-${file.path}-${createdSha || file.sha}`}
               fullName={fullName}
               refName={branch}
               filePath={file.path}
-              fileText={controller ? controller.content : file.text}
+              fileText={baselineTextRef.current}
             />
           ) : subPage === "history" ? (
             <RemoteCommitsPage
+              key={`hist-${fullName}-${branch}-${file.path}`}
               fullName={fullName}
               branch={branch}
               filePath={file.path}
@@ -610,7 +615,7 @@ export function GitHubFileEditor({
                   action={() => void handleFindNext()}
                 />
               ) : null}
-              {!isNew ? (
+              {!(isNew && !createdSha) ? (
                 <Button
                   title="单文件提交历史"
                   systemImage="clock.arrow.circlepath"
@@ -620,7 +625,7 @@ export function GitHubFileEditor({
                   }}
                 />
               ) : null}
-              {!isNew ? (
+              {!(isNew && !createdSha) && hasToken() ? (
                 <Button
                   title="逐行 Blame 追溯"
                   systemImage="person.text.rectangle"
@@ -643,7 +648,7 @@ export function GitHubFileEditor({
                   showToast("已复制文件路径", "success")
                 }}
               />
-              {!isNew ? (
+              {!(isNew && !createdSha) ? (
                 <Button
                   title="复制文件链接"
                   systemImage="link"
@@ -657,7 +662,7 @@ export function GitHubFileEditor({
                   }}
                 />
               ) : null}
-              {!isNew && !isTagRef ? (
+              {!(isNew && !createdSha) && !isTagRef ? (
                 <Button
                   title="复制 Raw 链接"
                   systemImage="link.badge.plus"
@@ -676,7 +681,7 @@ export function GitHubFileEditor({
                 systemImage="arrow.down.circle"
                 action={() => void handleDownloadCurrentFile()}
               />
-              {!isNew ? (
+              {!(isNew && !createdSha) ? (
                 <Button
                   title="在浏览器中打开"
                   systemImage="safari"

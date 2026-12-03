@@ -25,6 +25,7 @@ import {
 } from "scripting"
 import {
   addCommitComment,
+  getRepo,
   getRepoCommit,
   listCommitComments,
   listRepoContents,
@@ -274,24 +275,53 @@ function CommitSnapshotTreePage({
               buttonStyle="plain"
               frame={{ maxWidth: "infinity", alignment: "leading" }}
               action={() => {
-                if (item.type === "dir") setNavChild({ kind: "dir", path: item.path })
-                else setNavChild({ kind: "file", path: item.path })
+                if (item.type === "dir") {
+                  setNavChild({ kind: "dir", path: item.path })
+                } else if (item.type === "submodule") {
+                  const targetUrl = item.submoduleGitUrl || item.htmlUrl || ""
+                  void Dialog.alert({
+                    title: `Git 子模块：${item.name}`,
+                    message: targetUrl
+                      ? `指向外部仓库：${targetUrl}\n提交引用：${shortOid(item.sha)}`
+                      : `子模块提交引用：${shortOid(item.sha)}`,
+                  })
+                } else {
+                  setNavChild({ kind: "file", path: item.path })
+                }
               }}
             >
               <HStack alignment="center" spacing={8}>
                 <Image
-                  systemName={item.type === "dir" ? "folder.fill" : "doc.text"}
+                  systemName={
+                    item.type === "dir"
+                      ? "folder.fill"
+                      : item.type === "submodule"
+                        ? "shippingbox.fill"
+                        : "doc.text"
+                  }
                   font={14}
-                  foregroundStyle={item.type === "dir" ? COLOR_ACCENT : COLOR_SECONDARY_LABEL}
+                  foregroundStyle={
+                    item.type === "dir"
+                      ? COLOR_ACCENT
+                      : item.type === "submodule"
+                        ? COLOR_ORANGE
+                        : COLOR_SECONDARY_LABEL
+                  }
                 />
                 <Text font={14} foregroundStyle={COLOR_LABEL} lineLimit={1}>{item.name}</Text>
                 <Spacer />
-                {item.type !== "dir" && item.size > 0 ? (
+                {item.type === "submodule" ? (
+                  <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                    @ {shortOid(item.sha)}
+                  </Text>
+                ) : item.type !== "dir" && item.size > 0 ? (
                   <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
                     {formatByteSize(item.size)}
                   </Text>
                 ) : null}
-                <Image systemName="chevron.right" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                {item.type !== "submodule" ? (
+                  <Image systemName="chevron.right" font={11} foregroundStyle={COLOR_SECONDARY_LABEL} />
+                ) : null}
               </HStack>
             </Button>
           ))}
@@ -343,16 +373,32 @@ export function CommitDetailPage({
     }
   }
 
+  const [isArchived, setIsArchived] = useState<boolean>(() =>
+    Boolean(getRepoSnapshot(fullName)?.repo?.archived)
+  )
+
   useEffect(() => {
     aliveRef.current = true
     void load()
+    const snap = getRepoSnapshot(fullName)?.repo
+    setIsArchived(Boolean(snap?.archived))
+    let repoCancelled = false
+    if (!snap && hasToken()) {
+      void getRepo(fullName)
+        .then((repo) => {
+          if (!repoCancelled && aliveRef.current) {
+            setIsArchived(Boolean(repo.archived))
+          }
+        })
+        .catch(() => {})
+    }
     return () => {
+      repoCancelled = true
       aliveRef.current = false
       seqRef.current++
     }
   }, [fullName, sha])
 
-  const isArchived = Boolean(getRepoSnapshot(fullName)?.repo?.archived)
   const canPostCommitComment = hasToken() && !isArchived
 
   async function handleAddComment() {

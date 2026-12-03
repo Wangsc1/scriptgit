@@ -296,7 +296,11 @@ export function UserEventsPage({
       const next = reset ? 1 : page + 1
       const res = await listUserEvents(login, next, 30)
       if (!aliveRef.current) return
-      setEvents((prev) => (reset ? res.events : [...prev, ...res.events]))
+      setEvents((prev) => {
+        if (reset) return res.events
+        const seen = new Set(prev.map((e) => e.id))
+        return prev.concat(res.events.filter((e) => !seen.has(e.id)))
+      })
       setPage(next)
       setHasMore(res.hasMore)
     } catch (e: any) {
@@ -400,6 +404,15 @@ export function UserEventsPage({
                 <NavigationLink key={ev.id} destination={renderRepoDestination(repoObj)}>
                   {row}
                 </NavigationLink>
+              ) : ev.repoFullName.includes("/") ? (
+                <Button
+                  key={ev.id}
+                  buttonStyle="plain"
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  action={() => openExternalUrl(`https://github.com/${ev.repoFullName}`)}
+                >
+                  {row}
+                </Button>
               ) : (
                 <VStack key={ev.id} alignment="leading">{row}</VStack>
               )
@@ -439,11 +452,13 @@ export function MemberProfilePage({
   const [followBusy, setFollowBusy] = useState(false)
   const [showcase, setShowcase] = useState<GitHubUserShowcase | null>(null)
   const aliveRef = useRef(true)
+  const reqSeqRef = useRef(0)
 
   const currentLogin = getVerifiedUser()?.login || ""
   const isSelf = Boolean(hasToken() && currentLogin && currentLogin.toLowerCase() === login.toLowerCase())
 
   async function loadInitial() {
+    const seq = ++reqSeqRef.current
     setLoading(true)
     setError(null)
     try {
@@ -451,7 +466,7 @@ export function MemberProfilePage({
         getGitHubProfile(login),
         !isSelf && hasToken() ? isFollowingUser(login).catch(() => false) : Promise.resolve(false),
       ])
-      if (!aliveRef.current) return
+      if (!aliveRef.current || seq !== reqSeqRef.current) return
       setProfile(prof)
       setFollowing(Boolean(followRes))
       const nextKind: "user" | "org" =
@@ -460,14 +475,16 @@ export function MemberProfilePage({
       if (nextKind === "user" && hasToken()) {
         void getUserProfileShowcase(prof.login || login)
           .then((sc) => {
-            if (aliveRef.current) setShowcase(sc)
+            if (aliveRef.current && seq === reqSeqRef.current) setShowcase(sc)
           })
           .catch(() => {})
+      } else {
+        setShowcase(null)
       }
 
       if (isSelf) {
         const mine = await listAllMyRepos()
-        if (!aliveRef.current) return
+        if (!aliveRef.current || seq !== reqSeqRef.current) return
         const ownRepos = mine.filter(
           (r) => (r.ownerLogin || r.fullName.split("/")[0] || "").toLowerCase() === login.toLowerCase()
         )
@@ -476,15 +493,15 @@ export function MemberProfilePage({
         setHasMore(false)
       } else {
         const res = await listAccountRepos(login, nextKind, 1, 100)
-        if (!aliveRef.current) return
+        if (!aliveRef.current || seq !== reqSeqRef.current) return
         setRepos(res.repos)
         setPage(1)
         setHasMore(res.hasMore)
       }
     } catch (e: any) {
-      if (aliveRef.current) setError(String(e?.message || e))
+      if (aliveRef.current && seq === reqSeqRef.current) setError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) setLoading(false)
+      if (aliveRef.current && seq === reqSeqRef.current) setLoading(false)
     }
   }
 
@@ -508,7 +525,7 @@ export function MemberProfilePage({
   }
 
   async function handleToggleFollow() {
-    if (followBusy || isSelf || isOrg) return
+    if (followBusy || loading || isSelf || isOrg) return
     if (!hasToken()) {
       showToast("请先在设置页配置 GitHub Token", "warning")
       return
@@ -535,8 +552,13 @@ export function MemberProfilePage({
 
   useEffect(() => {
     aliveRef.current = true
+    setShowcase(null)
+    setFollowing(false)
     void loadInitial()
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+      reqSeqRef.current++
+    }
   }, [login, kind])
 
   const webUrl = profile?.htmlUrl || `https://github.com/${login}`
@@ -629,7 +651,7 @@ export function MemberProfilePage({
             {!isOrg && !isSelf && hasToken() ? (
               <Button
                 buttonStyle="plain"
-                disabled={followBusy}
+                disabled={followBusy || loading}
                 action={() => void handleToggleFollow()}
               >
                 <HStack
@@ -854,7 +876,14 @@ export function MemberProfilePage({
                 {pinRow}
               </NavigationLink>
             ) : (
-              <VStack key={pin.fullName} alignment="leading">{pinRow}</VStack>
+              <Button
+                key={pin.fullName}
+                buttonStyle="plain"
+                frame={{ maxWidth: "infinity", alignment: "leading" }}
+                action={() => openExternalUrl(`https://github.com/${pin.fullName}`)}
+              >
+                {pinRow}
+              </Button>
             )
           })}
         </Section>
@@ -1218,7 +1247,7 @@ export function RepoLicensePage({
       navigationTitle={initialTitle || "许可"}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
-      refreshable={load}
+      refreshable={() => load()}
       toast={
         toastState
           ? {

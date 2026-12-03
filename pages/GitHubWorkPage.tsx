@@ -29,14 +29,16 @@ import {
   compareRepoBranches,
   createIssue,
   createPullRequest,
+  getRepo,
   listIssuesOrPulls,
   listRepoBranches,
   listRepoLabels,
   listRepoMilestones,
   loadRepoIssueTemplate,
+  updateIssueItem,
 } from "../api/githubApi"
 import { getVerifiedUser, hasToken } from "../services/authStore"
-import { getRepoSnapshot } from "../services/detailCache"
+import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import { FormRow } from "../components/FormRow"
@@ -287,14 +289,17 @@ export function GitHubWorkPage({
   fullName: string
   initialKind?: number
   canWrite?: boolean
-  initialCreateIssue?: { template?: string; title?: string; body?: string } | null
+  initialCreateIssue?: { template?: string; title?: string; body?: string; labels?: string[] } | null
   onClose?: () => void
 }) {
   const snapRepo = getRepoSnapshot(fullName)?.repo
-  const effectiveCanWrite =
+  const [isRepoArchived, setIsRepoArchived] = useState<boolean>(() => Boolean(snapRepo?.archived))
+  const [resolvedCanWrite, setResolvedCanWrite] = useState<boolean>(() =>
     canWrite !== undefined
       ? canWrite
       : canWriteRepo(snapRepo, fullName, getVerifiedUser()?.login || "")
+  )
+  const effectiveCanWrite = canWrite !== undefined ? canWrite : resolvedCanWrite
   const [kind] = useState<ItemKind>(initialKind as ItemKind)
   const [filter, setFilter] = useState<FilterTab>(0)
   const [sortBy, setSortBy] = useState<"updated" | "created" | "comments">("updated")
@@ -316,6 +321,7 @@ export function GitHubWorkPage({
     title: string
     body: string
     guideText?: string
+    labels?: string[]
   }>({ navTitle: "新建 Issue", title: "", body: "" })
   const [createError, setCreateError] = useState<string | null>(null)
   const [selectedNumber, setSelectedNumber] = useState<number | null>(null)
@@ -326,11 +332,6 @@ export function GitHubWorkPage({
   const [prBranches, setPrBranches] = useState<string[]>([])
   const [prBase, setPrBase] = useState("")
   const [prHead, setPrHead] = useState("")
-  const [prTitle, setPrTitle] = useState("")
-  const [prBody, setPrBody] = useState("")
-  const [prDraft, setPrDraft] = useState(false)
-  const [prCompare, setPrCompare] = useState<GitHubBranchCompare | null>(null)
-  const [prComparing, setPrComparing] = useState(false)
   const [prBranchesLoading, setPrBranchesLoading] = useState(false)
   const [prCreateError, setPrCreateError] = useState<string | null>(null)
 
@@ -362,6 +363,9 @@ export function GitHubWorkPage({
       let title = initialCreateIssue.title || ""
       let body = initialCreateIssue.body || ""
       let guideText: string | undefined
+      const presetLabels = Array.isArray(initialCreateIssue.labels)
+        ? initialCreateIssue.labels.map((s) => String(s || "").trim()).filter(Boolean)
+        : undefined
       if (initialCreateIssue.template) {
         try {
           const parsedTpl = await loadRepoIssueTemplate(fullName, initialCreateIssue.template)
@@ -378,7 +382,7 @@ export function GitHubWorkPage({
       }
       if (cancelled || !aliveRef.current) return
       setCreateError(null)
-      setIssuePreset({ navTitle, title, body, guideText })
+      setIssuePreset({ navTitle, title, body, guideText, labels: presetLabels })
       setShowCreate(true)
     })()
     return () => { cancelled = true }
@@ -423,9 +427,15 @@ export function GitHubWorkPage({
     targetSort: "updated" | "created" | "comments" = sortBy,
     targetMilestone: string = selectedMilestone
   ) {
-    const request = ++requestRef.current
+    if (!reset && (loading || loadingMore)) return
+    const request = reset ? ++requestRef.current : requestRef.current
     const nextPage = reset ? 1 : page + 1
-    reset ? setLoading(true) : setLoadingMore(true)
+    if (reset) {
+      setLoading(true)
+      setLoadingMore(false)
+    } else {
+      setLoadingMore(true)
+    }
     try {
       const result = await listIssuesOrPulls(
         fullName,
@@ -440,36 +450,59 @@ export function GitHubWorkPage({
           milestone: targetMilestone || undefined,
         }
       )
-      if (request !== requestRef.current) return
+      if (!aliveRef.current || request !== requestRef.current) return
       setItems((current) =>
         reset
           ? mergePending(result.items, targetKind, targetFilter, targetLabel, targetQuery, targetMilestone)
-          : [...current, ...result.items]
+          : [
+              ...current,
+              ...result.items.filter((it) => !current.some((c) => c.number === it.number)),
+            ]
       )
       setPage(nextPage)
       setHasMore(result.hasMore)
     } catch (e: any) {
-      if (request === requestRef.current) showToast("加载失败：" + String(e?.message || e), "error")
+      if (aliveRef.current && request === requestRef.current) showToast("加载失败：" + String(e?.message || e), "error")
     } finally {
-      if (request === requestRef.current) {
-        setLoading(false)
+      if (aliveRef.current && request === requestRef.current) {
+        if (reset) setLoading(false)
         setLoadingMore(false)
       }
     }
   }
 
+  function refreshMilestones() {
+    void listRepoMilestones(fullName, "open")
+      .then((list) => {
+        if (aliveRef.current) setRepoMilestones(list)
+      })
+      .catch(() => {})
+  }
+
   useEffect(() => {
     let alive = true
+    const cached = getRepoSnapshot(fullName)?.repo
+    setIsRepoArchived(Boolean(cached?.archived))
+    if (canWrite === undefined) {
+      setResolvedCanWrite(canWriteRepo(cached, fullName, getVerifiedUser()?.login || ""))
+    }
     void Promise.allSettled([
       listRepoLabels(fullName),
       listRepoMilestones(fullName, "open"),
-    ]).then(([lblRes, msRes]) => {
+      !cached && hasToken() ? getRepo(fullName) : Promise.resolve(null),
+    ]).then(([lblRes, msRes, repoRes]) => {
       if (!alive) return
       if (lblRes.status === "fulfilled") setRepoLabels(lblRes.value)
       if (msRes.status === "fulfilled") setRepoMilestones(msRes.value)
+      if (repoRes.status === "fulfilled" && repoRes.value) {
+        setIsRepoArchived(Boolean(repoRes.value.archived))
+        if (canWrite === undefined) {
+          setResolvedCanWrite(canWriteRepo(repoRes.value, fullName, getVerifiedUser()?.login || ""))
+        }
+      }
     })
     return () => { alive = false }
-  }, [fullName])
+  }, [fullName, canWrite])
 
   useEffect(() => {
     setItems([])
@@ -506,13 +539,27 @@ export function GitHubWorkPage({
     setCreating(true)
     setCreateError(null)
     try {
-      const created = await createIssue(fullName, { title, body })
+      let created = await createIssue(fullName, { title, body })
+      if (issuePreset.labels && issuePreset.labels.length > 0) {
+        try {
+          created = await updateIssueItem(fullName, created.number, { labels: issuePreset.labels })
+        } catch {
+          // 非写权限用户无法附带标签，保留已创建 Issue
+        }
+      }
+      if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       pendingCreatedRef.current = [created, ...pendingCreatedRef.current]
       setShowCreate(false)
-      if (filter !== 0) {
+      const hadActiveFilter = Boolean(filter !== 0 || selectedLabel || selectedMilestone || appliedQuery)
+      if (hadActiveFilter) {
         setFilter(0)
+        setSelectedLabel("")
+        setSelectedMilestone("")
+        setSearchInput("")
+        setAppliedQuery("")
       } else {
-        await load(true, 0, 0, "")
+        await load(true, 0, 0, "", "", sortBy, "")
       }
       showToast("Issue 已创建：#" + created.number, "success")
       if (pushDetailTimerRef.current) clearTimeout(pushDetailTimerRef.current)
@@ -520,9 +567,9 @@ export function GitHubWorkPage({
         if (aliveRef.current) setSelectedNumber(created.number)
       }, 320)
     } catch (e: any) {
-      setCreateError("创建 Issue 失败：" + String(e?.message || e))
+      if (aliveRef.current) setCreateError("创建 Issue 失败：" + String(e?.message || e))
     } finally {
-      setCreating(false)
+      if (aliveRef.current) setCreating(false)
     }
   }
 
@@ -552,12 +599,19 @@ export function GitHubWorkPage({
         head: payload.head,
         draft: payload.draft,
       })
+      if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       pendingCreatedRef.current = [created, ...pendingCreatedRef.current]
       setShowCreatePr(false)
-      if (filter !== 0) {
+      const hadActiveFilter = Boolean(filter !== 0 || selectedLabel || selectedMilestone || appliedQuery)
+      if (hadActiveFilter) {
         setFilter(0)
+        setSelectedLabel("")
+        setSelectedMilestone("")
+        setSearchInput("")
+        setAppliedQuery("")
       } else {
-        await load(true, 0, 1, "")
+        await load(true, 0, 1, "", "", sortBy, "")
       }
       showToast("Pull Request 已创建：#" + created.number, "success")
       if (pushDetailTimerRef.current) clearTimeout(pushDetailTimerRef.current)
@@ -565,9 +619,9 @@ export function GitHubWorkPage({
         if (aliveRef.current) setSelectedNumber(created.number)
       }, 320)
     } catch (e: any) {
-      setPrCreateError("创建 PR 失败：" + String(e?.message || e))
+      if (aliveRef.current) setPrCreateError("创建 PR 失败：" + String(e?.message || e))
     } finally {
-      setCreating(false)
+      if (aliveRef.current) setCreating(false)
     }
   }
 
@@ -614,7 +668,7 @@ export function GitHubWorkPage({
               />
             </Menu>
           </ToolbarItem>
-          {hasToken() && !snapRepo?.archived ? (
+          {hasToken() && !isRepoArchived ? (
             kind === 0 ? (
               <ToolbarItem placement="topBarTrailing">
                 <Button
@@ -645,18 +699,36 @@ export function GitHubWorkPage({
         isPresented: selectedNumber != null || showMilestones,
         onChanged: (presented: boolean) => {
           if (!presented) {
+            const wasMilestones = showMilestones
             setSelectedNumber(null)
             setShowMilestones(false)
+            if (wasMilestones) {
+              refreshMilestones()
+            }
           }
         },
         content: showMilestones ? (
-          <MilestonesPage fullName={fullName} canWrite={effectiveCanWrite} />
+          <MilestonesPage key={`ms-${fullName}`} fullName={fullName} canWrite={effectiveCanWrite} />
         ) : selectedNumber != null ? (
           <GitHubItemDetailPage
             key={`${fullName}-${selectedNumber}`}
             fullName={fullName}
             number={selectedNumber}
             canWrite={effectiveCanWrite}
+            onItemChanged={(updated) => {
+              setItems((prev) => {
+                const filterState = FILTER_VALUES[filter]
+                const mismatchState =
+                  (filterState === "open" && updated.state !== "open") ||
+                  (filterState === "closed" && updated.state !== "closed")
+                if (mismatchState) {
+                  return prev.filter((it) => it.number !== updated.number)
+                }
+                const exists = prev.some((it) => it.number === updated.number)
+                if (!exists) return prev
+                return prev.map((it) => (it.number === updated.number ? { ...it, ...updated } : it))
+              })
+            }}
           />
         ) : <Text>加载中…</Text>,
       }}

@@ -353,8 +353,10 @@ export function SettingsPage() {
         setSheetError("Token 无效：" + result.message)
       } else {
         if (!hadPreviousToken) {
+          clearGitHubApiCaches()
           setToken(trimmed)
           setTokenConfigured(true)
+          resetPreloadState()
           setTokenCheck({ status: "error", message: result.message })
           setShowTokenSheet(false)
           showAlert("已保存，但暂无法校验", result.message)
@@ -527,6 +529,7 @@ export function SettingsPage() {
         isPresented: showTokenSheet,
         onChanged: (presented: boolean) => {
           if (!presented && !verifying) {
+            tokenCheckSeq.current++
             setShowTokenSheet(false)
             setSheetError(null)
           }
@@ -536,8 +539,13 @@ export function SettingsPage() {
             navigationTitle={tokenConfigured ? "更换 GitHub Token" : "配置 GitHub Token"}
             confirmTitle={verifying ? "验证中…" : "保存并验证"}
             confirmDisabled={verifying || !token.trim()}
+            interactiveDismissDisabled={verifying}
             error={sheetError}
-            onCancel={() => { setShowTokenSheet(false); setSheetError(null) }}
+            onCancel={() => {
+              tokenCheckSeq.current++
+              setShowTokenSheet(false)
+              setSheetError(null)
+            }}
             onConfirm={() => void handleSaveToken()}
           >
             <Section

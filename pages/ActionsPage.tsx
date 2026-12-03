@@ -146,14 +146,16 @@ function ActionRunRow({
       />
     )
   }
-  swipeActions.push(
-    <Button
-      title="删除"
-      systemImage="trash"
-      tint="systemRed"
-      action={onDelete}
-    />
-  )
+  if (!isActive) {
+    swipeActions.push(
+      <Button
+        title="删除"
+        systemImage="trash"
+        tint="systemRed"
+        action={onDelete}
+      />
+    )
+  }
   return (
     <Button
       action={onSelect}
@@ -428,6 +430,7 @@ export function ActionsPage({
   const loadRef = useRef<(reset?: boolean) => Promise<void>>(async () => {})
   const visibleRef = useRef(true)
   const aliveRef = useRef(true)
+  const detailMutatedRef = useRef(false)
   const delayedTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
   const artifactCounts = useRunArtifactCounts(fullName, runs)
 
@@ -452,9 +455,15 @@ export function ActionsPage({
   }, [fullName, canWrite])
 
   async function load(reset = true) {
-    const request = ++requestRef.current
+    if (!reset && (loading || loadingMore)) return
+    const request = reset ? ++requestRef.current : requestRef.current
     const nextPage = reset ? 1 : page + 1
-    reset ? setLoading(true) : setLoadingMore(true)
+    if (reset) {
+      setLoading(true)
+      setLoadingMore(false)
+    } else {
+      setLoadingMore(true)
+    }
     try {
       const result = await listWorkflowRuns(
         fullName,
@@ -467,7 +476,14 @@ export function ActionsPage({
         }
       )
       if (!aliveRef.current || request !== requestRef.current) return
-      setRuns((current) => (reset ? result.runs : [...current, ...result.runs]))
+      setRuns((current) =>
+        reset
+          ? result.runs
+          : [
+              ...current,
+              ...result.runs.filter((r) => !current.some((c) => c.id === r.id)),
+            ]
+      )
       setPage(nextPage)
       setHasMore(result.hasMore)
     } catch (e: any) {
@@ -476,7 +492,7 @@ export function ActionsPage({
       }
     } finally {
       if (aliveRef.current && request === requestRef.current) {
-        setLoading(false)
+        if (reset) setLoading(false)
         setLoadingMore(false)
       }
     }
@@ -727,11 +743,25 @@ export function ActionsPage({
       tabBarVisibility="hidden"
       refreshable={handleRefresh}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
-      onAppear={() => { visibleRef.current = true }}
+      onAppear={() => {
+        visibleRef.current = true
+        if (detailMutatedRef.current) {
+          detailMutatedRef.current = false
+          void load(true)
+        }
+      }}
       onDisappear={() => { visibleRef.current = false }}
       navigationDestination={{
         isPresented: navTarget !== null,
-        onChanged: (presented: boolean) => { if (!presented) setNavTarget(null) },
+        onChanged: (presented: boolean) => {
+          if (!presented) {
+            setNavTarget(null)
+            if (detailMutatedRef.current) {
+              detailMutatedRef.current = false
+              void load(true)
+            }
+          }
+        },
         content:
           navTarget?.kind === "run" ? (
             <ActionRunDetailPage
@@ -739,6 +769,7 @@ export function ActionsPage({
               fullName={fullName}
               runId={navTarget.runId}
               canWrite={allowWrite}
+              onRunMutated={() => { detailMutatedRef.current = true }}
             />
           ) : navTarget?.kind === "yaml" ? (
             <GitHubFileEditor

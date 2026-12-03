@@ -90,7 +90,11 @@ function IntentTargetView({ target, raw }: { target: GitHubRouteTarget | null; r
   )
 
   if (!target) {
-    return raw ? <GitHubSearchPage initialQuery={raw} onClose={dismiss} /> : <ShareUnsupportedView raw={raw} />
+    const isUrl = /^(?:https?:\/\/|[a-z][a-z0-9+.-]*:\/\/)/i.test(raw)
+    if (!raw || isUrl) {
+      return <ShareUnsupportedView raw={raw} />
+    }
+    return <GitHubSearchPage initialQuery={raw} onClose={dismiss} />
   }
 
   switch (target.kind) {
@@ -107,6 +111,7 @@ function IntentTargetView({ target, raw }: { target: GitHubRouteTarget | null; r
             template: target.template,
             title: target.title,
             body: target.body,
+            labels: target.labels,
           }}
           onClose={dismiss}
         />

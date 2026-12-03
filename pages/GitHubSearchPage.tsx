@@ -47,10 +47,8 @@ import { relativeTime } from "../utils/format"
 import { SOFT_BG, formatCompactCount } from "../constants/theme"
 import {
   COLOR_ACCENT,
-  COLOR_GREEN,
   COLOR_LABEL,
   COLOR_ORANGE,
-  COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
   COLOR_TERTIARY_LABEL,

@@ -57,7 +57,7 @@ export function buildHTML(url: string, compactImage: boolean): string {
     -webkit-user-select: none;
     user-select: none;
   }
-  ${compactImage ? `@media (prefers-color-scheme: dark) { html, body { background: ${LOCAL_IMAGE_BACKGROUND_DARK}; } }` : ""}
+  ${compactImage ? `@media (prefers-color-scheme: dark) { html, body { background: ${LOCAL_IMAGE_BACKGROUND_DARK}; } .spinner { border-color: rgba(255, 255, 255, 0.25); border-top-color: rgba(255, 255, 255, 0.9); } .failed { color: #f2f2f7; } }` : ""}
   .stage {
     display: flex;
     align-items: center;
@@ -85,8 +85,8 @@ export function buildHTML(url: string, compactImage: boolean): string {
     width: 32px;
     height: 32px;
     margin: -16px 0 0 -16px;
-    border: 3px solid rgba(255, 255, 255, 0.25);
-    border-top-color: rgba(255, 255, 255, 0.9);
+    border: 3px solid ${compactImage ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.25)"};
+    border-top-color: ${compactImage ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.9)"};
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
   }
@@ -97,7 +97,7 @@ export function buildHTML(url: string, compactImage: boolean): string {
     to { transform: rotate(360deg); }
   }
   .failed {
-    color: #fff;
+    color: ${compactImage ? "#3c3c43" : "#fff"};
     font: 15px -apple-system;
   }
 </style>
@@ -142,26 +142,34 @@ export function buildHTML(url: string, compactImage: boolean): string {
     stage.innerHTML = '<div class="failed">图片加载失败</div>'
     pageReady()
   }
-  if (photo.complete && photo.naturalWidth > 0) showPhoto()
-  else photo.addEventListener("load", showPhoto)
-  photo.addEventListener("error", showError)
+  if (photo.complete) {
+    if (photo.naturalWidth > 0 || /^data:image\/svg\+xml/i.test(photo.src)) showPhoto()
+    else showError()
+  } else {
+    photo.addEventListener("load", showPhoto)
+    photo.addEventListener("error", showError)
+  }
 }
 ` : `  function showPhoto() {
     hideSpinner()
     photo.classList.add("ready")
   }
-
-  // 缓存命中或 SVG 已就绪时 load 可能已错过，靠 complete 补一次
-  if (photo.complete && (photo.naturalWidth > 0 || /^data:image\/svg\+xml/i.test(photo.src))) {
-    showPhoto()
-  } else {
-    photo.addEventListener("load", showPhoto)
-  }
-
-  photo.addEventListener("error", function () {
+  function showError() {
     hideSpinner()
     stage.innerHTML = '<div class="failed">图片加载失败</div>'
-  })
+  }
+
+  // 缓存命中、SVG 就绪或已同步失败时 load/error 可能已错过，靠 complete 补一次
+  if (photo.complete) {
+    if (photo.naturalWidth > 0 || /^data:image\/svg\+xml/i.test(photo.src)) {
+      showPhoto()
+    } else {
+      showError()
+    }
+  } else {
+    photo.addEventListener("load", showPhoto)
+    photo.addEventListener("error", showError)
+  }
 }
 `}
 
@@ -293,9 +301,19 @@ export function ImageViewer({
     const fallbackTimer = setTimeout(() => {
       void startLoad(currentCtrl, true)
     }, 140)
+    // 超时兜底：避免图片长时间无响应或 imageReady 未回调时 compactImage 永久转圈锁死
+    const revealGuardTimer = setTimeout(() => {
+      if (
+        !disposedSetRef.current.has(currentCtrl as unknown as object) &&
+        activeCtrlRef.current === currentCtrl
+      ) {
+        setWebViewReady(true)
+      }
+    }, 4500)
 
     return () => {
       clearTimeout(fallbackTimer)
+      clearTimeout(revealGuardTimer)
       disposedSetRef.current.add(currentCtrl as unknown as object)
       currentCtrl.dispose()
     }
@@ -327,14 +345,19 @@ export function ImageViewer({
         <Rectangle
           fill={LOCAL_IMAGE_BACKGROUND}
           frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+          onTapGesture={onClose}
         />
       ) : null}
       {webViewReady ? null : (
-        <ZStack alignment="center" frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-          <ProgressView progressViewStyle="circular" tint="white" />
+        <ZStack
+          alignment="center"
+          frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+          onTapGesture={compactImage ? onClose : undefined}
+        >
+          <ProgressView progressViewStyle="circular" tint={compactImage ? undefined : "white"} />
         </ZStack>
       )}
-      {!compactImage ? (
+      {!compactImage || !webViewReady ? (
         <Button buttonStyle="plain" action={onClose} padding={{ top: 56, trailing: 18 }}>
           <ZStack
             alignment="center"

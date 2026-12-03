@@ -371,6 +371,17 @@ export function parseStepSegments(
     })
   }
 
+  // 没有识别到任何用户 Run 锚点且无用户步骤（如 Set up job 阶段即失败）：整段归入前置系统步骤，避免日志被丢弃
+  if (runStarts.length === 0 && targets.length === 0) {
+    segments.push({
+      stepNumber: setupStep ? setupStep.number : 0,
+      label: setupStep ? setupStep.name : "系统步骤",
+      lines,
+      text: lines.map(stripMarkers).join("\n").trim(),
+    })
+    return segments
+  }
+
   // 用户步骤段：块与步骤按顺序一一对应
   const paired = Math.min(targets.length, blocks.length)
   for (let i = 0; i < paired; i++) {
@@ -460,20 +471,25 @@ export function getSegmentText(
   return matched.map((s) => s.text).join("\n\n")
 }
 
+function countLinesLevels(lines: string[]): { errors: number; warnings: number } {
+  let errors = 0
+  let warnings = 0
+  for (let i = 0; i < lines.length; i++) {
+    const level = detectLogLevel(lines[i])
+    if (level === "error") errors++
+    else if (level === "warning") warnings++
+  }
+  return { errors, warnings }
+}
+
 /**
  * 统计文本中的错误和警告行数（与日志行着色共用 detectLogLevel，保证计数与颜色一致）
  */
 export function countSegmentLevels(
   text: string
 ): { errors: number; warnings: number } {
-  let errors = 0
-  let warnings = 0
-  for (const line of text.split("\n")) {
-    const level = detectLogLevel(line)
-    if (level === "error") errors++
-    else if (level === "warning") warnings++
-  }
-  return { errors, warnings }
+  if (!text) return { errors: 0, warnings: 0 }
+  return countLinesLevels(text.split("\n"))
 }
 
 /**
@@ -486,49 +502,76 @@ export function buildStepOptions(
 ): StepOption[] {
   const options: StepOption[] = []
 
+  // 单次按行扫描各分段并按 stepNumber 汇总，避免对整份大日志重复拼接与二次全量正则扫描
+  const statsByStep = new Map<number, { lineCount: number; errors: number; warnings: number }>()
+  let totalSegLines = 0
+  let totalSegErrors = 0
+  let totalSegWarnings = 0
+  for (const seg of segments) {
+    const counts = countLinesLevels(seg.lines)
+    const prev = statsByStep.get(seg.stepNumber)
+    if (prev) {
+      prev.lineCount += seg.lines.length
+      prev.errors += counts.errors
+      prev.warnings += counts.warnings
+    } else {
+      statsByStep.set(seg.stepNumber, {
+        lineCount: seg.lines.length,
+        errors: counts.errors,
+        warnings: counts.warnings,
+      })
+    }
+    totalSegLines += seg.lines.length
+    totalSegErrors += counts.errors
+    totalSegWarnings += counts.warnings
+  }
+
   // 「全部」选项
-  const allCounts = countSegmentLevels(logText)
+  let allLineCount = totalSegLines
+  let allErrors = totalSegErrors
+  let allWarnings = totalSegWarnings
+  if (segments.length === 0 && logText) {
+    const lines = logText.split("\n")
+    const fallbackCounts = countLinesLevels(lines)
+    allLineCount = lines.length
+    allErrors = fallbackCounts.errors
+    allWarnings = fallbackCounts.warnings
+  }
   options.push({
     stepNumber: null,
     label: "全部日志",
     icon: "list.bullet",
     color: "systemBlue",
-    lineCount: logText ? logText.split("\n").length : 0,
-    errors: allCounts.errors,
-    warnings: allCounts.warnings,
+    lineCount: allLineCount,
+    errors: allErrors,
+    warnings: allWarnings,
   })
 
   // 系统段落（对原始 lines 统计，避免 s.text 剥离 ##[error] 与 ANSI 后漏计错误/警告）
-  const systemSegs = segments.filter((s) => s.stepNumber === 0)
-  if (systemSegs.length > 0) {
-    const systemRaw = systemSegs.flatMap((s) => s.lines).join("\n")
-    const sysCounts = countSegmentLevels(systemRaw)
-    const sysLineCount = systemSegs.reduce((sum, s) => sum + s.lines.length, 0)
+  const sysStats = statsByStep.get(0)
+  if (sysStats && sysStats.lineCount > 0) {
     options.push({
       stepNumber: 0,
       label: "系统步骤",
       icon: "gearshape",
       color: "secondaryLabel",
-      lineCount: sysLineCount,
-      errors: sysCounts.errors,
-      warnings: sysCounts.warnings,
+      lineCount: sysStats.lineCount,
+      errors: sysStats.errors,
+      warnings: sysStats.warnings,
     })
   }
 
   // 后置段落是否已合并为 -1
-  const postSegs = segments.filter((s) => s.stepNumber === -1)
-  const hasMergedPost = postSegs.length > 0
+  const postStats = statsByStep.get(-1)
+  const hasMergedPost = Boolean(postStats && postStats.lineCount > 0)
 
   // 用户步骤（按编号排序；若后置步骤已合并进 -1 且该系统后置步骤无独立日志，跳过重复空项）
   const sortedSteps = [...steps].sort((a, b) => a.number - b.number)
   for (const step of sortedSteps) {
-    const segs = segments.filter((s) => s.stepNumber === step.number)
-    if (hasMergedPost && segs.length === 0 && (isPostSystemStep(step.name) || isPostActionStep(step.name))) {
+    const stat = statsByStep.get(step.number)
+    if (hasMergedPost && !stat && (isPostSystemStep(step.name) || isPostActionStep(step.name))) {
       continue
     }
-    const rawStepText = segs.flatMap((s) => s.lines).join("\n")
-    const counts = countSegmentLevels(rawStepText)
-    const lineCount = segs.reduce((sum, s) => sum + s.lines.length, 0)
     const v = stepStatusIcon(step)
 
     options.push({
@@ -536,26 +579,23 @@ export function buildStepOptions(
       label: step.name,
       icon: v.icon,
       color: v.color,
-      lineCount,
-      errors: counts.errors,
-      warnings: counts.warnings,
+      lineCount: stat?.lineCount ?? 0,
+      errors: stat?.errors ?? 0,
+      warnings: stat?.warnings ?? 0,
       duration: formatStepDuration(step.startedAt, step.completedAt),
     })
   }
 
   // 后置段落
-  if (postSegs.length > 0) {
-    const postRaw = postSegs.flatMap((s) => s.lines).join("\n")
-    const postCounts = countSegmentLevels(postRaw)
-    const postLineCount = postSegs.reduce((sum, s) => sum + s.lines.length, 0)
+  if (postStats && postStats.lineCount > 0) {
     options.push({
       stepNumber: -1,
       label: "后置步骤",
       icon: "arrow.uturn.backward.circle",
       color: "secondaryLabel",
-      lineCount: postLineCount,
-      errors: postCounts.errors,
-      warnings: postCounts.warnings,
+      lineCount: postStats.lineCount,
+      errors: postStats.errors,
+      warnings: postStats.warnings,
     })
   }
 

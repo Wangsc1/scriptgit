@@ -40,12 +40,14 @@ export function GistForksPage({
   gistTitle,
   canFork,
   onOpenFork,
+  renderForkDestination,
   onForked,
 }: {
   gistId: string
   gistTitle?: string
   canFork: boolean
   onOpenFork?: (forkId: string) => void
+  renderForkDestination?: (forkId: string) => any
   onForked?: (created: GitHubGist) => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -56,6 +58,7 @@ export function GistForksPage({
   const [loadingMore, setLoadingMore] = useState(false)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [selectedForkId, setSelectedForkId] = useState<string | null>(null)
   const aliveRef = useRef(true)
   const reqRef = useRef(0)
 
@@ -109,8 +112,12 @@ export function GistForksPage({
       onForked?.(created)
       showToast("已 Fork 到你的 Gist", "success")
       await loadPage(1, true)
-      if (aliveRef.current && onOpenFork) {
-        onOpenFork(created.id)
+      if (aliveRef.current) {
+        if (renderForkDestination) {
+          setSelectedForkId(created.id)
+        } else if (onOpenFork) {
+          onOpenFork(created.id)
+        }
       }
     } catch (e: any) {
       if (aliveRef.current) showToast("Fork 失败：" + String(e?.message || e), "error")
@@ -134,6 +141,15 @@ export function GistForksPage({
               content: toastContent(toastState.message, toastState.type),
               duration: toastState.duration,
               position: "top",
+            }
+          : undefined
+      }
+      navigationDestination={
+        renderForkDestination
+          ? {
+              isPresented: selectedForkId !== null,
+              onChanged: (presented: boolean) => { if (!presented) setSelectedForkId(null) },
+              content: selectedForkId ? renderForkDestination(selectedForkId) : <Text />,
             }
           : undefined
       }
@@ -179,7 +195,9 @@ export function GistForksPage({
               key={item.id}
               frame={{ maxWidth: "infinity", alignment: "leading" }}
               action={() => {
-                if (onOpenFork) {
+                if (renderForkDestination) {
+                  setSelectedForkId(item.id)
+                } else if (onOpenFork) {
                   onOpenFork(item.id)
                 } else if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
                   void Safari.openURL(item.htmlUrl)

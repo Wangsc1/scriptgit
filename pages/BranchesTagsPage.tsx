@@ -42,7 +42,7 @@ import {
 } from "../api/githubApi"
 import type { GitHubBranch, GitHubTag } from "../types/github"
 import { getVerifiedUser, hasToken } from "../services/authStore"
-import { getRepoSnapshot } from "../services/detailCache"
+import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import { downloadAndPresentFile } from "../services/fileDownloader"
 import { canAdminRepo, canWriteRepo } from "../utils/github"
 import { shortOid } from "../utils/format"
@@ -295,11 +295,13 @@ export function BranchesTagsPage({
       if (kind === "branch") {
         await createRepoBranch(fullName, cleanName, baseObj.sha)
         if (!aliveRef.current) return
+        deleteRepoSnapshot(fullName)
         setSheetState(null)
         showToast(`已创建分支 ${cleanName}`, "success")
       } else {
         await createRepoTag(fullName, cleanName, baseObj.sha)
         if (!aliveRef.current) return
+        deleteRepoSnapshot(fullName)
         setSheetState(null)
         showToast(`已创建标签 ${cleanName}`, "success")
         setTab("tags")
@@ -326,6 +328,7 @@ export function BranchesTagsPage({
     try {
       await deleteRepoBranch(fullName, branchName)
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       setBranches((prev) => prev.filter((b) => b.name !== branchName))
       showToast(`已删除分支 ${branchName}`, "success")
     } catch (e: any) {
@@ -368,6 +371,7 @@ export function BranchesTagsPage({
     try {
       const updated = await updateRepoSettings(fullName, { default_branch: branchName })
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       const nextDef = updated.defaultBranch || branchName
       setDefaultBranch(nextDef)
       onDefaultBranchChanged?.(nextDef)
@@ -713,7 +717,12 @@ export function BranchesTagsPage({
                     <Button
                       title={`与 ${defaultBranch} 对比`}
                       systemImage="arrow.left.arrow.right"
-                      action={() => setNavTarget({ kind: "compare", base: tag.name, head: defaultBranch })}
+                      action={() => {
+                        const baseRef = branches.some((b) => b.name === tag.name)
+                          ? `refs/tags/${tag.name}`
+                          : tag.name
+                        setNavTarget({ kind: "compare", base: baseRef, head: defaultBranch })
+                      }}
                     />
                   ) : null}
                   <Button

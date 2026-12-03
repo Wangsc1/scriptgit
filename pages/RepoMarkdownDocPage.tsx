@@ -32,6 +32,7 @@ import {
 } from "../api/githubApi"
 import type { RemoteTextFile } from "../services/githubFileSession"
 import { hasToken } from "../services/authStore"
+import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import {
@@ -56,7 +57,6 @@ import { GitHubWorkPage } from "./GitHubWorkPage"
 import {
   COLOR_ACCENT,
   COLOR_BG,
-  COLOR_LABEL,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
@@ -157,19 +157,27 @@ export function RepoMarkdownDocPage({
   }, [fullName, branch, filePath, preloadedHtml])
 
   const headings = useMemo(() => (html ? extractReadmeHeadings(html) : []), [html])
+  const editableBranch =
+    branch && branch !== "HEAD"
+      ? branch
+      : (getRepoSnapshot(fullName)?.repo?.defaultBranch || "")
 
   async function handleOpenSource(readOnlyOverride?: boolean) {
     setBusyMessage(`正在读取 ${fileName}…`)
     try {
-      const loaded = await loadRepoTextFile(fullName, branch, filePath)
+      const targetRef = editableBranch || branch
+      const loaded = await loadRepoTextFile(fullName, targetRef, filePath)
       if (!aliveRef.current) return
+      const computedReadOnly = !editableBranch
+        ? true
+        : (readOnlyOverride ?? !(canWrite && hasToken()))
       setNavTarget({
         kind: "editor",
         navId: ++navSeqRef.current,
         fullName,
-        branch,
+        branch: targetRef,
         file: loaded,
-        readOnly: readOnlyOverride ?? !(canWrite && hasToken()),
+        readOnly: computedReadOnly,
         isCurrentDoc: true,
       })
     } catch (e: any) {
@@ -224,6 +232,7 @@ export function RepoMarkdownDocPage({
       const created = await createIssue(issueDraft.fullName, { title, body })
       if (!aliveRef.current) return
       const repoName = issueDraft.fullName
+      deleteRepoSnapshot(repoName)
       setIssueDraft(null)
       showToast(`已创建 Issue #${created.number}`, "success")
       if (issuePushTimerRef.current) clearTimeout(issuePushTimerRef.current)
@@ -457,6 +466,7 @@ export function RepoMarkdownDocPage({
             readOnly={navTarget.readOnly}
             onClose={() => setNavTarget(null)}
             onSaved={() => {
+              deleteRepoSnapshot(navTarget.fullName)
               const shouldReload = navTarget.isCurrentDoc
               if (shouldReload) void loadDoc()
               showToast("文件已更新", "success")
@@ -523,7 +533,7 @@ export function RepoMarkdownDocPage({
           ) : null}
           <ToolbarItem placement="topBarTrailing">
             <Menu title="更多" systemImage="ellipsis.circle">
-              {canWrite && hasToken() ? (
+              {canWrite && hasToken() && Boolean(editableBranch) ? (
                 <Button
                   title="编辑文档"
                   systemImage="pencil"

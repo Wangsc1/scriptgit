@@ -91,6 +91,7 @@ export function RemoteCommitsPage({
 
   const aliveRef = useRef(true)
   const reqRef = useRef(0)
+  const commitsRef = useRef<GitHubCommitSummary[]>([])
 
   useEffect(() => {
     aliveRef.current = true
@@ -108,17 +109,19 @@ export function RemoteCommitsPage({
     try {
       const names = await listRepoBranches(fullName).catch(() => [] as string[])
       if (!aliveRef.current || seq !== reqRef.current) return
-      setBranches(names)
       if (names.length === 0 && !initialBranch) {
+        setBranches([])
+        commitsRef.current = []
         setCommits([])
         setTotalCount(0)
         setHasMore(false)
         setLoading(false)
         return
       }
-      const target = initialBranch && (!names.length || names.includes(initialBranch))
-        ? initialBranch
-        : names[0] || initialBranch
+      const target = initialBranch || names[0] || ""
+      const nextBranches =
+        target && !names.includes(target) ? [target, ...names] : names
+      setBranches(nextBranches)
       setBranch(target)
       await fetchPage(target, 1, true, seq)
     } catch (e: any) {
@@ -136,10 +139,12 @@ export function RemoteCommitsPage({
     seqOverride?: number,
     authorOverride?: string
   ) {
-    const seq = seqOverride ?? ++reqRef.current
+    if (!reset && (loading || loadingMore)) return
+    const seq = seqOverride ?? (reset ? ++reqRef.current : reqRef.current)
     const effectiveAuthor = (authorOverride !== undefined ? authorOverride : appliedAuthor).trim()
     if (reset) {
       setLoading(true)
+      setLoadingMore(false)
       setError(null)
     } else {
       setLoadingMore(true)
@@ -163,22 +168,24 @@ export function RemoteCommitsPage({
       if (!aliveRef.current || seq !== reqRef.current) return
       setPage(nextPage)
       setHasMore(res.hasMore)
+      const prevCommits = reset ? [] : commitsRef.current
+      const seen = new Set(prevCommits.map((c) => c.sha))
+      const nextList = reset
+        ? res.commits
+        : prevCommits.concat(res.commits.filter((c) => !seen.has(c.sha)))
+      commitsRef.current = nextList
+      setCommits(nextList)
       if (reset) {
         if (!res.hasMore) {
-          setTotalCount(res.commits.length)
+          setTotalCount(nextList.length)
         } else if (typeof exactCount === "number") {
           setTotalCount(exactCount)
         } else {
           setTotalCount(null)
         }
+      } else if (!res.hasMore) {
+        setTotalCount(nextList.length)
       }
-      setCommits((prev) => {
-        if (reset) return res.commits
-        const seen = new Set(prev.map((c) => c.sha))
-        const nextList = prev.concat(res.commits.filter((c) => !seen.has(c.sha)))
-        if (!res.hasMore) setTotalCount(nextList.length)
-        return nextList
-      })
       const shas = res.commits.map((c) => c.sha)
       if (shas.length > 0) {
         void getCommitCheckStatuses(fullName, shas)
@@ -192,6 +199,7 @@ export function RemoteCommitsPage({
     } catch (e: any) {
       if (aliveRef.current && seq === reqRef.current) {
         if (e?.status === 409 || /Git Repository is empty/i.test(String(e?.message || ""))) {
+          commitsRef.current = []
           setCommits([])
           setTotalCount(0)
           setHasMore(false)
@@ -202,7 +210,7 @@ export function RemoteCommitsPage({
       }
     } finally {
       if (aliveRef.current && seq === reqRef.current) {
-        setLoading(false)
+        if (reset) setLoading(false)
         setLoadingMore(false)
       }
     }

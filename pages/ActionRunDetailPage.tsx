@@ -98,10 +98,12 @@ export function ActionRunDetailPage({
   fullName,
   runId,
   canWrite,
+  onRunMutated,
 }: {
   fullName: string
   runId: number
   canWrite?: boolean
+  onRunMutated?: () => void
 }) {
   const allowWrite = Boolean(
     hasToken() &&
@@ -236,9 +238,12 @@ export function ActionRunDetailPage({
     try {
       if (mode === "all") await rerunWorkflowRun(fullName, run.id)
       else await rerunFailedJobs(fullName, run.id)
+      if (!aliveRef.current) return
+      onRunMutated?.()
       showToast("已发起" + label, "success")
       if (rerunTimerRef.current !== null) clearTimeout(rerunTimerRef.current)
       rerunTimerRef.current = setTimeout(() => {
+        rerunTimerRef.current = null
         if (aliveRef.current) void load()
       }, 2000)
     } catch (e: any) {
@@ -404,9 +409,11 @@ export function ActionRunDetailPage({
       await cancelWorkflowRun(fullName, run.id)
       if (!aliveRef.current) return
       setRun((prev) => (prev ? { ...prev, status: "completed", conclusion: "cancelled" } : prev))
+      onRunMutated?.()
       showToast("已请求取消运行", "success")
       if (rerunTimerRef.current !== null) clearTimeout(rerunTimerRef.current)
       rerunTimerRef.current = setTimeout(() => {
+        rerunTimerRef.current = null
         if (aliveRef.current) void load()
       }, 2000)
     } catch (e: any) {
@@ -697,7 +704,9 @@ export function ActionRunDetailPage({
                       </Text>
                     </VStack>
                     {!artifact.expired ? (
-                      downloadingId === artifact.id ? (
+                      !hasToken() ? (
+                        <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>需 Token</Text>
+                      ) : downloadingId === artifact.id ? (
                         <Text font={14} foregroundStyle={COLOR_SECONDARY_LABEL}>
                           {Math.round(downloadProgress * 100)}%
                         </Text>

@@ -383,8 +383,7 @@ function EditGistDescSheet({
       >
         <TextField
           title="输入 Gist 描述"
-          value={desc.value}
-          onChanged={desc.onChanged}
+          value={desc.obs}
           axis="vertical"
           lineLimit={{ min: 4, max: 14 }}
         />
@@ -411,7 +410,7 @@ function GistCommentEditorSheet({
     <FormSheet
       navigationTitle={editingComment ? "编辑评论" : "发表评论"}
       confirmTitle={saving ? "提交中…" : editingComment ? "保存" : "发布"}
-      confirmDisabled={saving}
+      confirmDisabled={saving || !body.hasValidText}
       interactiveDismissDisabled={saving}
       error={error}
       onCancel={onCancel}
@@ -423,8 +422,7 @@ function GistCommentEditorSheet({
       >
         <TextField
           title="写下你的评论…"
-          value={body.value}
-          onChanged={body.onChanged}
+          value={body.obs}
           axis="vertical"
           lineLimit={{ min: 6, max: 16 }}
         />
@@ -494,6 +492,7 @@ export function GistDetailPage({
   const [pendingDeleteComment, setPendingDeleteComment] = useState<GitHubGistComment | null>(null)
 
   const aliveRef = useRef(true)
+  const prevGistIdRef = useRef(gistId)
   const loadSeqRef = useRef(0)
   const commentsSeqRef = useRef(0)
   const inFlightRef = useRef(false)
@@ -528,20 +527,27 @@ export function GistDetailPage({
     }
   }
 
-  async function loadAll(silent = false) {
+  async function loadAll(silent = false, fallbackSeed?: GitHubGist | null) {
     if (inFlightRef.current && silent) return
+    const targetGistId = gistId
     const seq = ++loadSeqRef.current
     inFlightRef.current = true
-    if (!silent && !gist) setLoading(true)
+    const currentFallback =
+      fallbackSeed !== undefined
+        ? fallbackSeed
+        : gist && gist.id === targetGistId
+          ? gist
+          : getGistSnapshot(targetGistId)?.gist ?? (initialGist?.id === targetGistId ? initialGist : null)
+    if (!silent && !currentFallback) setLoading(true)
     setRefreshing(true)
     setError(null)
     try {
       const [fullRes, starRes] = await Promise.allSettled([
-        getGist(gistId),
-        isGistStarred(gistId),
+        getGist(targetGistId),
+        isGistStarred(targetGistId),
       ])
       if (!aliveRef.current || seq !== loadSeqRef.current) return
-      let nextGist = gist
+      let nextGist = currentFallback
       if (fullRes.status === "fulfilled") {
         nextGist = fullRes.value
         setGist(fullRes.value)
@@ -549,10 +555,16 @@ export function GistDetailPage({
       } else if (!nextGist) {
         throw fullRes.reason
       }
-      const nextStarred = starRes.status === "fulfilled" ? starRes.value : starred
+      const fallbackStarred =
+        gist?.id === targetGistId
+          ? starred
+          : initialStarred !== undefined
+            ? Boolean(initialStarred)
+            : Boolean(getGistSnapshot(targetGistId)?.starred)
+      const nextStarred = starRes.status === "fulfilled" ? starRes.value : fallbackStarred
       if (starRes.status === "fulfilled") setStarred(starRes.value)
-      if (nextGist) {
-        saveGistSnapshot(gistId, { gist: nextGist, starred: nextStarred })
+      if (nextGist && nextGist.id === targetGistId) {
+        saveGistSnapshot(targetGistId, { gist: nextGist, starred: nextStarred })
       }
     } catch (e: any) {
       if (aliveRef.current && seq === loadSeqRef.current) setError(String(e?.message || e))
@@ -568,9 +580,26 @@ export function GistDetailPage({
   useEffect(() => {
     aliveRef.current = true
     const snap = getGistSnapshot(gistId)
+    const nextSeed = snap?.gist ?? (initialGist?.id === gistId ? initialGist : null)
+    if (prevGistIdRef.current !== gistId) {
+      prevGistIdRef.current = gistId
+      inFlightRef.current = false
+      setGist(nextSeed)
+      setStarred(initialStarred !== undefined ? Boolean(initialStarred) : Boolean(snap?.starred))
+      setPinned(isGistPinned(gistId))
+      setLoading(!nextSeed || nextSeed.files.every((f) => f.content === undefined))
+      setRefreshing(false)
+      setError(null)
+      setNavTarget(null)
+      setSheetMode(null)
+      setComments([])
+      setCommentsPage(1)
+      setCommentsHasMore(false)
+      setCommentsError(null)
+    }
     const freshSnap = snap && Date.now() - snap.updatedAt < 15_000
     if (!freshSnap) {
-      void loadAll(Boolean(snap))
+      void loadAll(Boolean(snap), nextSeed)
     }
     void loadComments(1, true)
     return () => {
@@ -654,11 +683,42 @@ export function GistDetailPage({
   }
 
   async function handleOpenFile(file: GitHubGistFile) {
-    if (!file.truncated) {
-      setNavTarget({ kind: "editor", filename: file.filename, content: file.content ?? "", readOnly: !isOwnGist })
+    if (!file.truncated && file.content !== undefined) {
+      setNavTarget({ kind: "editor", filename: file.filename, content: file.content, readOnly: !isOwnGist })
       return
     }
     if (busyMessage) return
+    // 列表摘要（content === undefined）禁止直接以空字符串进入可编辑模式，避免误保存清空原文件
+    if (!file.truncated && file.content === undefined) {
+      setBusyMessage(`正在拉取 ${file.filename} 内容…`)
+      try {
+        const fresh = await getGist(gistId)
+        if (!aliveRef.current) return
+        setGist(fresh)
+        saveGistSnapshot(gistId, { gist: fresh, starred })
+        onUpdated?.(fresh)
+        const matched = fresh.files.find((f) => f.filename === file.filename)
+        if (matched && !matched.truncated && matched.content !== undefined) {
+          setNavTarget({ kind: "editor", filename: matched.filename, content: matched.content, readOnly: !isOwnGist })
+          return
+        }
+        const rawUrl = matched?.rawUrl || file.rawUrl
+        if (rawUrl) {
+          const fullText = await fetchGistRawContent(rawUrl)
+          if (!aliveRef.current) return
+          setNavTarget({ kind: "editor", filename: file.filename, content: fullText, readOnly: true })
+          return
+        }
+        showToast("未能读取文件内容，请下拉刷新后重试", "warning")
+      } catch (e: any) {
+        if (aliveRef.current) {
+          showToast("加载文件内容失败，请刷新后重试：" + String(e?.message || e), "warning")
+        }
+      } finally {
+        if (aliveRef.current) setBusyMessage(null)
+      }
+      return
+    }
     setBusyMessage(`正在拉取 ${file.filename} 完整内容…`)
     try {
       const fullText = await fetchGistRawContent(file.rawUrl)
@@ -722,7 +782,9 @@ export function GistDetailPage({
       } else {
         const created = await createGistComment(gistId, trimmed)
         if (!aliveRef.current) return
-        setComments((prev) => prev.concat(created))
+        if (!commentsHasMore) {
+          setComments((prev) => (prev.some((c) => c.id === created.id) ? prev : prev.concat(created)))
+        }
         setGist((prev) => {
           if (!prev) return prev
           const next = { ...prev, comments: prev.comments + 1 }
@@ -731,7 +793,10 @@ export function GistDetailPage({
           return next
         })
         setSheetMode(null)
-        showToast("评论已发布", "success")
+        showToast(
+          commentsHasMore ? "评论已发布（位于讨论末尾，加载更多即可查看）" : "评论已发布",
+          "success"
+        )
       }
     } catch (e: any) {
       if (aliveRef.current) setSheetError("提交失败：" + String(e?.message || e))
@@ -774,6 +839,14 @@ export function GistDetailPage({
     })
     const clean = (name || "").trim()
     if (!clean) return
+    if (clean.includes("/")) {
+      showToast("Gist 文件名不能包含斜杠 /", "warning")
+      return
+    }
+    if (gist.files.some((f) => f.filename.toLowerCase() === clean.toLowerCase())) {
+      showToast(`已存在同名文件「${clean}」`, "warning")
+      return
+    }
     setNavTarget({ kind: "editor", filename: clean, content: "\n", readOnly: false })
   }
 
@@ -964,12 +1037,25 @@ export function GistDetailPage({
               gistTitle={displayTitle}
               canFork={!isOwnGist}
               onOpenFork={(forkId) => setNavTarget({ kind: "gist", gistId: forkId })}
+              renderForkDestination={(forkId) => (
+                <GistDetailPage
+                  key={`gist:${forkId}`}
+                  gistId={forkId}
+                  onUpdated={onUpdated}
+                  onDeleted={onDeleted}
+                  onStarChanged={onStarChanged}
+                  onForkCreated={onForkCreated}
+                />
+              )}
               onForked={(created) => onForkCreated?.(created)}
             />
           ) : navTarget.kind === "gist" ? (
             <GistDetailPage
               key={`gist:${navTarget.gistId}`}
               gistId={navTarget.gistId}
+              onUpdated={onUpdated}
+              onDeleted={onDeleted}
+              onStarChanged={onStarChanged}
               onForkCreated={onForkCreated}
             />
           ) : (

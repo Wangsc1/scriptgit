@@ -5,6 +5,7 @@
 import { useEffect, useState } from "scripting"
 import type { ActionRun } from "../types/github"
 import { countRunArtifacts } from "../api/githubApi"
+import { getToken } from "../services/authStore"
 import { subscribeCacheReset } from "../services/preloader"
 import { setLruEntry } from "../utils/lru"
 
@@ -18,13 +19,16 @@ interface CachedArtifactCount {
 }
 
 const cache = new Map<string, CachedArtifactCount>()
+let cacheEpoch = 0
 
 subscribeCacheReset(() => {
   cache.clear()
+  cacheEpoch++
 })
 
 export function clearRunArtifactCountsCache(): void {
   cache.clear()
+  cacheEpoch++
 }
 
 function cacheKey(fullName: string, runId: number): string {
@@ -61,8 +65,11 @@ export function useRunArtifactCounts(
         const run = targets[cursor++]
         if (!run) return
         const key = cacheKey(fullName, run.id)
+        const reqEpoch = cacheEpoch
+        const reqToken = getToken()
         try {
           const count = await countRunArtifacts(fullName, run.id)
+          if (reqEpoch !== cacheEpoch || reqToken !== getToken()) return
           if (run.status === "completed") {
             setLruEntry(cache, key, { count, expiresAt: 0 }, ARTIFACT_COUNT_CACHE_LIMIT)
           } else if (count > 0) {
@@ -70,6 +77,7 @@ export function useRunArtifactCounts(
             setLruEntry(cache, key, { count, expiresAt: Date.now() + 20_000 }, ARTIFACT_COUNT_CACHE_LIMIT)
           }
         } catch {
+          if (reqEpoch !== cacheEpoch || reqToken !== getToken()) return
           // 瞬态错误（未登录/网络波动）仅退避 45 秒，配置 Token 或恢复网络后可正常重试
           setLruEntry(cache, key, { count: -1, expiresAt: Date.now() + ERROR_RETRY_MS }, ARTIFACT_COUNT_CACHE_LIMIT)
         }

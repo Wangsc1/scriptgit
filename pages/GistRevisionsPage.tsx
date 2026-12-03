@@ -11,6 +11,7 @@ import {
   HStack,
   Image,
   List,
+  NavigationStack,
   ProgressView,
   RoundedRectangle,
   ScrollView,
@@ -25,6 +26,7 @@ import {
   useState,
 } from "scripting"
 import {
+  fetchGistRawContent,
   getGistRevision,
   getGistZipDownloadUrl,
   listGistCommits,
@@ -54,6 +56,7 @@ interface RevisionFileChange {
   status: "added" | "modified" | "removed"
   diff: FileDiff
   file?: GitHubGistFile
+  truncated?: boolean
 }
 
 function buildRevisionDiffs(current: GitHubGist, previous: GitHubGist | null): RevisionFileChange[] {
@@ -70,16 +73,18 @@ function buildRevisionDiffs(current: GitHubGist, previous: GitHubGist | null): R
   for (const name of names) {
     const curFile = curMap.get(name)
     const prevFile = prevMap.get(name)
+    const truncated = Boolean(curFile?.truncated || prevFile?.truncated)
     const curText = curFile?.content ?? ""
     const prevText = prevFile?.content ?? ""
-    if (previous && curFile && prevFile && curText === prevText) continue
+    if (previous && curFile && prevFile && !truncated && curText === prevText) continue
     const status: RevisionFileChange["status"] = !prevFile
       ? "added"
       : !curFile
         ? "removed"
         : "modified"
-    const diff = diffTextsToFileDiff(name, prevText, curText, false)
-    out.push({ filename: name, status, diff, file: curFile })
+    const rawDiff = diffTextsToFileDiff(name, prevText, curText, false)
+    const diff: FileDiff = truncated ? { ...rawDiff, truncated: true } : rawDiff
+    out.push({ filename: name, status, diff, file: curFile, truncated })
   }
   return out
 }
@@ -88,33 +93,66 @@ function GistRevisionDetailPage({
   gistId,
   revision,
   parentSha,
+  nextPageForParent,
   ownerLogin,
 }: {
   gistId: string
   revision: GitHubGistRevision
   parentSha: string | null
+  nextPageForParent?: number | null
   ownerLogin?: string
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [snapshot, setSnapshot] = useState<GitHubGist | null>(null)
   const [parentSnapshot, setParentSnapshot] = useState<GitHubGist | null>(null)
+  const [parentLoadError, setParentLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
-  const [activeFile, setActiveFile] = useState<GitHubGistFile | null>(null)
+  const [activeFile, setActiveFile] = useState<{
+    filename: string
+    content: string
+    truncated: boolean
+  } | null>(null)
   const aliveRef = useRef(true)
 
   async function loadSnapshots() {
     setLoading(true)
     setError(null)
+    setParentLoadError(null)
     try {
-      const [cur, prev] = await Promise.all([
+      let resolvedParentSha = parentSha
+      let parentErr: string | null = null
+      if (!resolvedParentSha && nextPageForParent) {
+        try {
+          const nextRes = await listGistCommits(gistId, nextPageForParent, 30)
+          const idx = nextRes.revisions.findIndex((r) => r.version === revision.version)
+          if (idx >= 0) {
+            resolvedParentSha = nextRes.revisions[idx + 1]?.version ?? null
+          } else {
+            resolvedParentSha = nextRes.revisions[0]?.version ?? null
+          }
+        } catch (e: any) {
+          parentErr = "未能获取上一修订记录，暂不展示变更对比：" + String(e?.message || e)
+        }
+      }
+
+      const [curRes, prevRes] = await Promise.allSettled([
         getGistRevision(gistId, revision.version),
-        parentSha ? getGistRevision(gistId, parentSha).catch(() => null) : Promise.resolve(null),
+        resolvedParentSha ? getGistRevision(gistId, resolvedParentSha) : Promise.resolve(null),
       ])
       if (!aliveRef.current) return
-      setSnapshot(cur)
-      setParentSnapshot(prev)
+      if (curRes.status === "rejected") {
+        throw curRes.reason
+      }
+      setSnapshot(curRes.value)
+      if (prevRes.status === "fulfilled") {
+        setParentSnapshot(prevRes.value)
+        setParentLoadError(parentErr)
+      } else {
+        setParentSnapshot(null)
+        setParentLoadError("上一版本快照加载失败，暂无法计算准确变更对比")
+      }
     } catch (e: any) {
       if (aliveRef.current) setError(String(e?.message || e))
     } finally {
@@ -128,12 +166,52 @@ function GistRevisionDetailPage({
     return () => {
       aliveRef.current = false
     }
-  }, [gistId, revision.version, parentSha])
+  }, [gistId, revision.version, parentSha, nextPageForParent])
 
   const changes = useMemo(() => {
-    if (!snapshot) return []
+    if (!snapshot || parentLoadError) return []
     return buildRevisionDiffs(snapshot, parentSnapshot)
-  }, [snapshot, parentSnapshot])
+  }, [snapshot, parentSnapshot, parentLoadError])
+
+  async function handleOpenSnapshotFile(file: GitHubGistFile) {
+    if (!file.truncated) {
+      setActiveFile({
+        filename: file.filename,
+        content: file.content ?? "",
+        truncated: false,
+      })
+      return
+    }
+    if (busyMessage) return
+    if (!file.rawUrl) {
+      setActiveFile({
+        filename: file.filename,
+        content: file.content ?? "",
+        truncated: true,
+      })
+      return
+    }
+    setBusyMessage(`正在拉取 ${file.filename} 完整内容…`)
+    try {
+      const fullText = await fetchGistRawContent(file.rawUrl)
+      if (!aliveRef.current) return
+      setActiveFile({
+        filename: file.filename,
+        content: fullText,
+        truncated: false,
+      })
+    } catch (e: any) {
+      if (!aliveRef.current) return
+      showToast("拉取完整内容失败，将展示截断片段：" + String(e?.message || e), "warning")
+      setActiveFile({
+        filename: file.filename,
+        content: file.content ?? "",
+        truncated: true,
+      })
+    } finally {
+      if (aliveRef.current) setBusyMessage(null)
+    }
+  }
 
   async function handleDownloadVersionZip() {
     if (busyMessage) return
@@ -179,35 +257,47 @@ function GistRevisionDetailPage({
         isPresented: activeFile !== null,
         onChanged: (presented: boolean) => { if (!presented) setActiveFile(null) },
         content: activeFile ? (
-          <VStack
-            navigationTitle={activeFile.filename}
-            navigationBarTitleDisplayMode="inline"
-            frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-            toolbar={{
-              topBarLeading: <Button title="关闭" action={() => setActiveFile(null)} />,
-              topBarTrailing: (
-                <Button
-                  title="复制源码"
-                  action={async () => {
-                    await Pasteboard.setString(activeFile.content || "")
-                    showToast("已复制该版本文件内容", "success")
-                  }}
-                />
-              ),
-            }}
-          >
-            <ScrollView frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-              <Text
-                font={12}
-                fontDesign="monospaced"
-                foregroundStyle={COLOR_LABEL}
-                padding={{ all: 14 }}
-                frame={{ maxWidth: "infinity", alignment: "leading" }}
-              >
-                {activeFile.content || "(空文件或已被截断)"}
-              </Text>
-            </ScrollView>
-          </VStack>
+          <NavigationStack>
+            <VStack
+              navigationTitle={activeFile.filename}
+              navigationBarTitleDisplayMode="inline"
+              frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+              toolbar={{
+                topBarLeading: <Button title="关闭" action={() => setActiveFile(null)} />,
+                topBarTrailing: (
+                  <Button
+                    title="复制源码"
+                    action={async () => {
+                      await Pasteboard.setString(activeFile.content || "")
+                      showToast("已复制该版本文件内容", "success")
+                    }}
+                  />
+                ),
+              }}
+            >
+              {activeFile.truncated ? (
+                <Text
+                  font="caption"
+                  foregroundStyle={COLOR_ORANGE}
+                  padding={{ horizontal: 14, top: 10 }}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                >
+                  大文件被 GitHub 截断，以下仅为部分片段。
+                </Text>
+              ) : null}
+              <ScrollView frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+                <Text
+                  font={12}
+                  fontDesign="monospaced"
+                  foregroundStyle={COLOR_LABEL}
+                  padding={{ all: 14 }}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                >
+                  {activeFile.content || "(空文件)"}
+                </Text>
+              </ScrollView>
+            </VStack>
+          </NavigationStack>
         ) : <></>,
       }}
       toolbar={{
@@ -264,8 +354,10 @@ function GistRevisionDetailPage({
         </Section>
       ) : (
         <>
-          <Section header={<Text>变更对比（{changes.length} 个文件）</Text>}>
-            {changes.length === 0 ? (
+          <Section header={<Text>变更对比{parentLoadError ? "" : `（${changes.length} 个文件）`}</Text>}>
+            {parentLoadError ? (
+              <Text foregroundStyle={COLOR_ORANGE}>{parentLoadError}</Text>
+            ) : changes.length === 0 ? (
               <Text foregroundStyle={COLOR_SECONDARY_LABEL}>该版本无文本内容变更（可能仅修改描述）</Text>
             ) : (
               changes.map((item) => {
@@ -284,6 +376,11 @@ function GistRevisionDetailPage({
                         {item.filename}
                       </Text>
                       <Spacer />
+                      {item.truncated ? (
+                        <Text font={10} foregroundStyle={COLOR_ORANGE}>
+                          已截断
+                        </Text>
+                      ) : null}
                       <Text font={11} fontWeight="semibold" foregroundStyle={statusColor}>
                         {statusLabel}
                       </Text>
@@ -301,7 +398,7 @@ function GistRevisionDetailPage({
                 <Button
                   key={file.filename}
                   frame={{ maxWidth: "infinity", alignment: "leading" }}
-                  action={() => setActiveFile(file)}
+                  action={() => void handleOpenSnapshotFile(file)}
                 >
                   <HStack
                     alignment="center"
@@ -323,7 +420,7 @@ function GistRevisionDetailPage({
                         {file.filename}
                       </Text>
                       <Text font="caption2" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                        {formatBytes(file.size)}{file.language ? ` · ${file.language}` : ""}
+                        {formatBytes(file.size)}{file.language ? ` · ${file.language}` : ""}{file.truncated ? " · 大文件截断" : ""}
                       </Text>
                     </VStack>
                     <Spacer />
@@ -397,6 +494,8 @@ export function GistRevisionsPage({
 
   const selectedRev = selectedIdx !== null ? revisions[selectedIdx] ?? null : null
   const parentRev = selectedIdx !== null ? revisions[selectedIdx + 1] ?? null : null
+  const nextPageForParent =
+    selectedIdx !== null && selectedIdx === revisions.length - 1 && hasMore ? page + 1 : null
 
   return (
     <List
@@ -413,6 +512,7 @@ export function GistRevisionsPage({
             gistId={gistId}
             revision={selectedRev}
             parentSha={parentRev?.version ?? null}
+            nextPageForParent={nextPageForParent}
             ownerLogin={ownerLogin}
           />
         ) : <Text />,

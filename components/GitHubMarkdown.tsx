@@ -580,6 +580,14 @@ function BadgeGroup({ items }: { items: ParsedBadge[] }) {
   )
 }
 
+function isHiddenByColorScheme(url: string | undefined, scheme: string): boolean {
+  if (!url) return false
+  const lower = url.toLowerCase()
+  if (scheme === "dark" && lower.endsWith("#gh-light-mode-only")) return true
+  if (scheme !== "dark" && lower.endsWith("#gh-dark-mode-only")) return true
+  return false
+}
+
 function MarkdownImage({
   url,
   darkUrl,
@@ -593,6 +601,7 @@ function MarkdownImage({
 }) {
   const scheme = useColorScheme()
   const activeUrl = scheme === "dark" && darkUrl ? darkUrl : url
+  if (isHiddenByColorScheme(activeUrl, scheme)) return null
   if (widthHint) {
     const cornerRadius = widthHint <= 150 ? Math.round(widthHint * 0.22) : 12
     return (
@@ -653,8 +662,9 @@ function GalleryRowView({
             frame={{ maxWidth: "infinity", alignment: "top" }}
           >
             {row.map((cell, cellIdx) => {
-              const activeImg =
+              const rawImg =
                 scheme === "dark" && cell.darkImageUrl ? cell.darkImageUrl : cell.imageUrl
+              const activeImg = rawImg && !isHiddenByColorScheme(rawImg, scheme) ? rawImg : ""
               const isIconCard = Boolean(cell.widthHint && cell.widthHint <= 120)
               const iconSize = isIconCard ? Math.min(64, Math.max(40, cell.widthHint!)) : 0
               return (

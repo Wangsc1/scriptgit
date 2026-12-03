@@ -359,7 +359,7 @@ export function DiffViewer({
   if (lines.length === 0) {
     return (
       <Text font="callout" foregroundStyle={colors.lineNoFg}>
-        无差异
+        {diff.truncated ? "文件改动过大，GitHub 未返回行级差异" : "无差异"}
       </Text>
     )
   }
@@ -387,6 +387,16 @@ export function DiffViewer({
           }
         />
       ))}
+      {diff.truncated ? (
+        <Text
+          font="caption"
+          foregroundStyle={colors.lineNoFg}
+          padding={{ horizontal: compact ? 6 : 10, vertical: 6 }}
+          frame={{ maxWidth: "infinity", alignment: "leading" }}
+        >
+          差异内容较长，已截断部分行
+        </Text>
+      ) : null}
     </VStack>
   )
 }

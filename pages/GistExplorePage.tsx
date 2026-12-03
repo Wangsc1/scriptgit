@@ -71,9 +71,11 @@ export function GistExplorePage({
   async function loadList(targetMode: GistExploreMode, targetUser: string, targetPage: number, reset: boolean) {
     const cleanUser = targetUser.trim()
     if (targetMode === "user" && !cleanUser) {
+      reqRef.current++
       setGists([])
       setHasMore(false)
       setLoading(false)
+      setLoadingMore(false)
       setError(null)
       return
     }
@@ -132,9 +134,11 @@ export function GistExplorePage({
     } else if (appliedUsername) {
       void loadList("user", appliedUsername, 1, true)
     } else {
+      reqRef.current++
       setGists([])
       setHasMore(false)
       setLoading(false)
+      setLoadingMore(false)
     }
   }
 
@@ -142,8 +146,12 @@ export function GistExplorePage({
     const clean = usernameInput.trim().replace(/^@+/, "")
     setAppliedUsername(clean)
     if (!clean) {
+      reqRef.current++
       setGists([])
       setHasMore(false)
+      setLoading(false)
+      setLoadingMore(false)
+      setError(null)
       return
     }
     void loadList("user", clean, 1, true)
@@ -186,8 +194,8 @@ export function GistExplorePage({
         <FilledSegmentedControl
           value={mode}
           options={[
-            { label: "发现公开 Gist", value: "discover" },
-            { label: "按用户查看", value: "user" },
+            { title: "发现公开 Gist", value: "discover" },
+            { title: "按用户查看", value: "user" },
           ]}
           onChanged={handleModeChange}
         />

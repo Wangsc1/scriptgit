@@ -49,7 +49,7 @@ import {
 import type { GitHubBranch, GitHubTag } from "../types/github"
 import type { RemoteTextFile } from "../services/githubFileSession"
 import { getVerifiedUser, hasToken } from "../services/authStore"
-import { getRepoSnapshot } from "../services/detailCache"
+import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import {
   downloadAndPresentFile,
   isDirectDownloadUrl,
@@ -416,6 +416,7 @@ export function GitHubFilesPage({
   const [tags, setTags] = useState<GitHubTag[]>([])
   const [branch, setBranch] = useState(initialBranch)
   const [isTagRef, setIsTagRef] = useState(initialIsTagRef)
+  const [isEmptyRepo, setIsEmptyRepo] = useState(false)
   const [entries, setEntries] = useState<GitHubContentEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
@@ -511,22 +512,23 @@ export function GitHubFilesPage({
         setBranches(names)
         setProtectedBranches(protectedNames)
         setTags(tagList)
-        if (names.length === 0 && tagList.length === 0 && !targetBranch) {
+        if (names.length === 0 && tagList.length === 0) {
+          setIsEmptyRepo(true)
           setBranch("")
           setEntries([])
-          setError("仓库暂无分支或尚未初始化文件。")
+          setError(null)
           return
         }
+        setIsEmptyRepo(false)
         if (initialIsTagRef && targetBranch) {
           if (!tagList.some((t) => t.name === targetBranch)) {
             setTags([{ name: targetBranch, sha: "" }, ...tagList])
           }
           setIsTagRef(true)
-        } else if (targetBranch) {
-          if (!names.includes(targetBranch)) {
-            setBranches([targetBranch, ...names])
-          }
+        } else if (targetBranch && names.includes(targetBranch)) {
           setIsTagRef(false)
+        } else if (targetBranch && tagList.some((t) => t.name === targetBranch)) {
+          setIsTagRef(true)
         } else {
           targetBranch = names[0] || tagList[0]?.name || ""
           const resolvedIsTag = names.length === 0 && tagList.some((t) => t.name === targetBranch)
@@ -734,7 +736,7 @@ export function GitHubFilesPage({
   }
 
   async function handleCreateNewFile() {
-    if (!branch || !effectiveCanWrite) return
+    if ((!branch && !isEmptyRepo) || !effectiveCanWrite) return
     const name = await Dialog.prompt({
       title: "新建远端文件",
       message: dirPath ? `将创建在 ${dirPath}/ 目录下` : "可输入文件名或含子目录的路径（如 docs/note.md）",
@@ -759,7 +761,8 @@ export function GitHubFilesPage({
   }
 
   async function handleUploadFile(fromPhotos: boolean) {
-    if (!branch || !effectiveCanWrite) return
+    const commitBranch = branch || initialBranch || "main"
+    if ((!branch && !isEmptyRepo) || !effectiveCanWrite) return
     try {
       let base64 = ""
       let filename = ""
@@ -793,13 +796,13 @@ export function GitHubFilesPage({
       const targetPath = dirPath ? `${dirPath}/${filename}` : filename
 
       let existingSha = entries.find((e) => e.type === "file" && e.path === targetPath)?.sha || null
-      if (!existingSha && filename.includes("/")) {
-        existingSha = await probeRepoFileSha(fullName, branch, targetPath)
+      if (!existingSha && !isEmptyRepo && filename.includes("/")) {
+        existingSha = await probeRepoFileSha(fullName, commitBranch, targetPath)
       }
       if (existingSha) {
         const overwrite = await Dialog.confirm({
           title: "覆盖远端同名文件？",
-          message: `分支 ${branch} 上已存在「${targetPath}」，继续上传将覆盖原文件并创建新提交。`,
+          message: `分支 ${commitBranch} 上已存在「${targetPath}」，继续上传将覆盖原文件并创建新提交。`,
           confirmLabel: "覆盖上传",
         })
         if (overwrite !== true) return
@@ -807,7 +810,7 @@ export function GitHubFilesPage({
 
       const msg = await Dialog.prompt({
         title: "上传提交消息",
-        message: `提交到 ${branch} · ${targetPath}`,
+        message: `提交到 ${commitBranch} · ${targetPath}`,
         defaultValue: existingSha ? `chore: update ${filename}` : `chore: upload ${filename}`,
         confirmLabel: "上传提交",
         cancelLabel: "取消",
@@ -816,14 +819,19 @@ export function GitHubFilesPage({
       setBusyMessage(`正在上传 ${filename}…`)
       await uploadRepoBinaryFile(fullName, {
         path: targetPath,
-        branch,
+        branch: commitBranch,
         base64Content: base64,
         sha: existingSha || undefined,
         message: msg.trim(),
       })
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       showToast(`已上传 ${filename}`, "success")
-      await reloadDir(branch, true)
+      if (isEmptyRepo) {
+        await initLoad()
+      } else {
+        await reloadDir(commitBranch, true)
+      }
     } catch (e: any) {
       if (aliveRef.current) showToast("上传失败：" + String(e?.message || e), "error")
     } finally {
@@ -856,6 +864,7 @@ export function GitHubFilesPage({
         message: `chore: rename ${entry.path} to ${clean}`,
       })
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       showToast("已重命名并提交", "success")
       await reloadDir(branch, true)
     } catch (e: any) {
@@ -881,6 +890,7 @@ export function GitHubFilesPage({
         message: `chore: delete ${entry.path}`,
       })
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       showToast(`已删除 ${entry.name}`, "success")
       await reloadDir(branch, true)
     } catch (e: any) {
@@ -919,14 +929,18 @@ export function GitHubFilesPage({
             <GitHubFileEditor
               key={`ed-${navTarget.navId}-${navTarget.file.path}:${navTarget.file.sha}:${navTarget.isNew}:${navTarget.readOnly}`}
               fullName={fullName}
-              branch={branch}
+              branch={branch || initialBranch || "main"}
               file={navTarget.file}
               isNew={navTarget.isNew}
               readOnly={navTarget.readOnly}
               isProtectedBranch={isProtectedCurrent}
               isTagRef={isTagRef}
               onClose={() => setNavTarget(null)}
-              onSaved={() => void reloadDir(branch, true)}
+              onSaved={() => {
+                deleteRepoSnapshot(fullName)
+                if (isEmptyRepo) void initLoad()
+                else void reloadDir(branch, true)
+              }}
             />
           ) : navTarget?.kind === "markdown" ? (
             <InlineMarkdownViewerPage
@@ -940,7 +954,10 @@ export function GitHubFilesPage({
               canWrite={effectiveCanWrite}
               isProtectedBranch={isProtectedCurrent}
               isTagRef={isTagRef}
-              onSaved={() => void reloadDir(branch, true)}
+              onSaved={() => {
+                deleteRepoSnapshot(fullName)
+                void reloadDir(branch, true)
+              }}
             />
           ) : navTarget?.kind === "history" ? (
             <RemoteCommitsPage
@@ -977,7 +994,7 @@ export function GitHubFilesPage({
         ) : <></>,
       }}
       toolbar={
-        branch ? (
+        branch || (isEmptyRepo && effectiveCanWrite) ? (
           <Toolbar>
             {effectiveCanWrite ? (
               <ToolbarItem placement="topBarTrailing">
@@ -988,42 +1005,44 @@ export function GitHubFilesPage({
                 </Menu>
               </ToolbarItem>
             ) : null}
-            <ToolbarItem placement="topBarTrailing">
-              <Menu title="更多" systemImage="ellipsis.circle">
-                <Button
-                  title={isRoot ? "查看分支提交历史" : "查看当前目录历史"}
-                  systemImage="clock.arrow.circlepath"
-                  action={() => setNavTarget({ kind: "history", dirPath: dirPath || undefined })}
-                />
-                {!isRoot ? (
+            {branch && !isEmptyRepo ? (
+              <ToolbarItem placement="topBarTrailing">
+                <Menu title="更多" systemImage="ellipsis.circle">
                   <Button
-                    title="复制当前目录路径"
-                    systemImage="folder"
+                    title={isRoot ? "查看分支提交历史" : "查看当前目录历史"}
+                    systemImage="clock.arrow.circlepath"
+                    action={() => setNavTarget({ kind: "history", dirPath: dirPath || undefined })}
+                  />
+                  {!isRoot ? (
+                    <Button
+                      title="复制当前目录路径"
+                      systemImage="folder"
+                      action={async () => {
+                        await Pasteboard.setString(dirPath)
+                        showToast("已复制目录路径", "success")
+                      }}
+                    />
+                  ) : null}
+                  <Button
+                    title="复制当前目录链接"
+                    systemImage="link"
                     action={async () => {
-                      await Pasteboard.setString(dirPath)
-                      showToast("已复制目录路径", "success")
+                      try {
+                        await Pasteboard.setString(repoTreeUrl(fullName, branch, dirPath))
+                        showToast("已复制目录链接", "success")
+                      } catch (e: any) {
+                        showToast(String(e?.message || e), "error")
+                      }
                     }}
                   />
-                ) : null}
-                <Button
-                  title="复制当前目录链接"
-                  systemImage="link"
-                  action={async () => {
-                    try {
-                      await Pasteboard.setString(repoTreeUrl(fullName, branch, dirPath))
-                      showToast("已复制目录链接", "success")
-                    } catch (e: any) {
-                      showToast(String(e?.message || e), "error")
-                    }
-                  }}
-                />
-                <Button
-                  title={`下载源码 ZIP（${branch}）`}
-                  systemImage="arrow.down.circle"
-                  action={() => void handleDownloadArchive()}
-                />
-              </Menu>
-            </ToolbarItem>
+                  <Button
+                    title={`下载源码 ZIP（${branch}）`}
+                    systemImage="arrow.down.circle"
+                    action={() => void handleDownloadArchive()}
+                  />
+                </Menu>
+              </ToolbarItem>
+            ) : null}
           </Toolbar>
         ) : undefined
       }
@@ -1103,7 +1122,13 @@ export function GitHubFilesPage({
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>加载目录…</Text>
           </HStack>
         ) : entries.length === 0 ? (
-          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>当前目录为空</Text>
+          <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
+            {isEmptyRepo
+              ? effectiveCanWrite
+                ? "该仓库尚未初始化任何文件，可点击右上角「+」新建或上传首个文件"
+                : "该仓库为空，尚未初始化任何分支或文件"
+              : "当前目录为空"}
+          </Text>
         ) : (
           entries.map((entry) => {
             if (entry.type === "dir") {
@@ -1411,8 +1436,17 @@ export function GitHubFilesPage({
                 setPreviewImage({ id: ++previewSeqRef.current, url: clean })
               }}
               onLinkTap={(url) => {
+                const clean = String(url || "").trim()
+                if (!clean || clean === "#") return
+                if (/^mailto:/i.test(clean)) {
+                  const addr = clean.replace(/^mailto:/i, "").split("?")[0]
+                  void Pasteboard.setString(addr)
+                  showToast(`已复制邮箱 ${addr}`, "success")
+                  return
+                }
+                if (!/^https?:\/\//i.test(clean)) return
                 if (typeof Safari !== "undefined" && typeof Safari.openURL === "function") {
-                  void Safari.openURL(url)
+                  void Safari.openURL(clean)
                 }
               }}
               onCodeCopy={() => showToast("已复制代码", "success")}

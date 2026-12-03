@@ -26,7 +26,6 @@ import { AvatarView } from "../components/AvatarView"
 import { LanguageDot } from "../components/LanguageBadge"
 import { formatCompactCount, relativeTime } from "../utils/format"
 import {
-  COLOR_ACCENT,
   COLOR_LABEL,
   COLOR_ORANGE,
   COLOR_RED,

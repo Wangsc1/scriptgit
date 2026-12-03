@@ -90,9 +90,9 @@ export function parseWorkflowDispatchInputs(yamlText: string): WorkflowDispatchI
       break
     }
 
-    // 选项数组项（- value）
+    // 选项数组项（- value，兼容与 options: 同缩进或更深缩进的 YAML 序列项）
     if (inOptions && current) {
-      if (indent > optionsIndent && trimmed.startsWith("- ")) {
+      if (indent >= optionsIndent && trimmed.startsWith("- ")) {
         const val = unquote(trimmed.slice(2))
         if (val) current.options.push(val)
         continue

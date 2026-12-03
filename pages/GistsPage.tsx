@@ -313,12 +313,6 @@ function GistRow({
   )
 }
 
-interface DraftGistFileItem {
-  id: number
-  filename: string
-  content: string
-}
-
 function CreateGistFileRow({
   index,
   canRemove,
@@ -326,6 +320,7 @@ function CreateGistFileRow({
   initialContent,
   onChangeFilename,
   onChangeContent,
+  onRegister,
   onRemove,
 }: {
   index: number
@@ -334,10 +329,44 @@ function CreateGistFileRow({
   initialContent: string
   onChangeFilename: (v: string) => void
   onChangeContent: (v: string) => void
+  onRegister: (getters: { getFilename: () => string; getContent: () => string } | null) => void
   onRemove: () => void
 }) {
   const filename = useObservableField(initialFilename)
   const content = useObservableField(initialContent)
+
+  useEffect(() => {
+    onRegister({
+      getFilename: filename.getValue,
+      getContent: content.getValue,
+    })
+    return () => {
+      onRegister(null)
+    }
+  }, [filename.obs, content.obs])
+
+  useEffect(() => {
+    if (typeof filename.obs.subscribe !== "function") return
+    const listener = (v: string) => onChangeFilename(String(v ?? ""))
+    filename.obs.subscribe(listener)
+    return () => {
+      if (typeof filename.obs.unsubscribe === "function") {
+        filename.obs.unsubscribe(listener)
+      }
+    }
+  }, [filename.obs])
+
+  useEffect(() => {
+    if (typeof content.obs.subscribe !== "function") return
+    const listener = (v: string) => onChangeContent(String(v ?? ""))
+    content.obs.subscribe(listener)
+    return () => {
+      if (typeof content.obs.unsubscribe === "function") {
+        content.obs.unsubscribe(listener)
+      }
+    }
+  }, [content.obs])
+
   return (
     <Section
       header={
@@ -352,20 +381,12 @@ function CreateGistFileRow({
     >
       <FormRow
         label="文件名"
-        value={filename.value}
-        onChanged={(v) => {
-          filename.onChanged(v)
-          onChangeFilename(v)
-        }}
+        observable={filename.obs}
         prompt="例如 notes.md"
       />
       <TextField
         title="粘贴或输入代码/文本内容"
-        value={content.value}
-        onChanged={(v) => {
-          content.onChanged(v)
-          onChangeContent(v)
-        }}
+        value={content.obs}
         axis="vertical"
         lineLimit={{ min: 5, max: 14 }}
       />
@@ -394,25 +415,46 @@ function CreateGistSheet({
   const filesDataRef = useRef<Map<number, { filename: string; content: string }>>(
     new Map([[1, { filename: "snippet.txt", content: "" }]])
   )
+  const fileGettersRef = useRef<Map<number, { getFilename: () => string; getContent: () => string }>>(
+    new Map()
+  )
   const [fileIds, setFileIds] = useState<number[]>([1])
 
   function handleAddFile() {
     const id = nextIdRef.current++
-    filesDataRef.current.set(id, { filename: `file${fileIds.length + 1}.txt`, content: "" })
+    const used = new Set<string>()
+    for (const existingId of fileIds) {
+      const getter = fileGettersRef.current.get(existingId)
+      const name = (getter ? getter.getFilename() : filesDataRef.current.get(existingId)?.filename || "")
+        .trim()
+        .toLowerCase()
+      if (name) used.add(name)
+    }
+    let suffix = id
+    while (used.has(`file${suffix}.txt`)) {
+      suffix++
+    }
+    filesDataRef.current.set(id, { filename: `file${suffix}.txt`, content: "" })
     setFileIds((prev) => prev.concat(id))
   }
 
   function handleRemoveFile(id: number) {
     if (fileIds.length <= 1) return
     filesDataRef.current.delete(id)
+    fileGettersRef.current.delete(id)
     setFileIds((prev) => prev.filter((item) => item !== id))
   }
 
   function handleConfirm() {
     const files: Array<{ filename: string; content: string }> = []
     for (const id of fileIds) {
-      const entry = filesDataRef.current.get(id)
-      if (entry) files.push({ filename: entry.filename, content: entry.content })
+      const getter = fileGettersRef.current.get(id)
+      const fallback = filesDataRef.current.get(id)
+      if (getter) {
+        files.push({ filename: getter.getFilename(), content: getter.getContent() })
+      } else if (fallback) {
+        files.push({ filename: fallback.filename, content: fallback.content })
+      }
     }
     onSubmit({
       description: desc.getValue(),
@@ -434,8 +476,7 @@ function CreateGistSheet({
       <Section>
         <FormRow
           label="描述"
-          value={desc.value}
-          onChanged={desc.onChanged}
+          observable={desc.obs}
           prompt="可选描述"
           multiline
         />
@@ -458,6 +499,10 @@ function CreateGistSheet({
             onChangeContent={(v) => {
               const cur = filesDataRef.current.get(id) || { filename: "", content: "" }
               filesDataRef.current.set(id, { ...cur, content: v })
+            }}
+            onRegister={(getters) => {
+              if (getters) fileGettersRef.current.set(id, getters)
+              else fileGettersRef.current.delete(id)
             }}
             onRemove={() => handleRemoveFile(id)}
           />
@@ -757,9 +802,11 @@ export function GistsPage() {
         files: filesMap,
       })
       if (!aliveRef.current) return
-      const next = [created, ...myGists.filter((g) => g.id !== created.id)]
-      setMyGists(next)
-      writeCachedGists(next)
+      setMyGists((prev) => {
+        const next = [created, ...prev.filter((g) => g.id !== created.id)]
+        try { writeCachedGists(next) } catch { /* 忽略 */ }
+        return next
+      })
       setShowCreate(false)
       showToast(`Gist 已创建（${created.files.length} 个文件）`, "success")
     } catch (e: any) {
@@ -791,9 +838,11 @@ export function GistsPage() {
     try {
       await unstarGist(gist.id)
       if (!aliveRef.current) return
-      const next = starredGists.filter((g) => g.id !== gist.id)
-      setStarredGists(next)
-      writeCachedStarredGists(next)
+      setStarredGists((prev) => {
+        const next = prev.filter((g) => g.id !== gist.id)
+        try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
+        return next
+      })
       showToast(`已取消星标 ${name}`, "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("取消星标失败：" + String(e?.message || e), "error")
@@ -817,8 +866,11 @@ export function GistsPage() {
     try {
       await deleteGist(target.id)
       if (!aliveRef.current) return
-      const next = myGists.filter((g) => g.id !== target.id)
-      setMyGists(next)
+      setMyGists((prev) => {
+        const next = prev.filter((g) => g.id !== target.id)
+        try { writeCachedGists(next) } catch { /* 忽略 */ }
+        return next
+      })
       setStarredGists((prev) => {
         const nextStarred = prev.filter((g) => g.id !== target.id)
         try { writeCachedStarredGists(nextStarred) } catch { /* 忽略 */ }
@@ -826,7 +878,6 @@ export function GistsPage() {
       })
       setBookmarked(removeBookmarkedGist(target.id))
       setPinned(removePinnedGist(target.id))
-      try { writeCachedGists(next) } catch { /* 忽略 */ }
       showToast("已删除 Gist", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("删除失败：" + String(e?.message || e), "error")

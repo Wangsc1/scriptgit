@@ -88,12 +88,14 @@ const GRAPHQL_URL = "https://api.github.com/graphql"
 const MAX_AUTO_PAGINATION_PAGES = 50
 const notificationActivityCache = new Map<string, NotificationActivity>()
 let cachedTokenSnapshot: string | null | undefined = undefined
+let cacheEpoch = 0
 
 function syncTokenBoundCaches(): void {
   const current = getToken() || null
   if (cachedTokenSnapshot !== undefined && cachedTokenSnapshot !== current) {
     commitCheckCache.clear()
     notificationActivityCache.clear()
+    cacheEpoch++
   }
   cachedTokenSnapshot = current
 }
@@ -101,6 +103,7 @@ function syncTokenBoundCaches(): void {
 export function clearGitHubApiCaches(): void {
   commitCheckCache.clear()
   notificationActivityCache.clear()
+  cacheEpoch++
 }
 
 function readResponseHeader(res: any, name: string): string | null {
@@ -442,6 +445,8 @@ export async function getCommitCheckStatuses(
   // 没有 Token 时直接返回缓存部分，其余空位不缓存
   const token = getToken()
   if (!token) return result
+  const reqEpoch = cacheEpoch
+  const reqToken = token
 
   const fields = missing
     .map(
@@ -459,6 +464,9 @@ export async function getCommitCheckStatuses(
       method: "POST",
       body: { query, variables: { owner, name } },
     })
+    if (reqEpoch !== cacheEpoch || reqToken !== getToken()) {
+      return {}
+    }
     const repository = data?.data?.repository
     if (!repository) {
       // GraphQL 出错时不缓存，下次请求保留缓存部分
@@ -990,7 +998,7 @@ export async function resolveArtifactDownload(
   })
   if (res.status >= 300 && res.status < 400) {
     const location = readRedirectLocation(res)
-    if (!location || !/^https:\/\//i.test(location)) {
+    if (!location || !/^https:\/\//i.test(location) || /^https:\/\/api\.github\.com(?:\/|$)/i.test(location)) {
       throw new Error("工件下载重定向地址无效")
     }
     return { url: location, headers: {} }
@@ -1001,10 +1009,12 @@ export async function resolveArtifactDownload(
   if (!res.ok) {
     throw new Error(`获取工件下载链接失败：HTTP ${res.status}`)
   }
-  // 仅当响应明确暴露了与 api.github.com 同源的 res.url 时才允许保留头，否则一律不透传 Authorization
+  // 仅当宿主已跟随重定向并明确暴露非 api.github.com 的免鉴权直链时返回，严禁回退携带 Authorization
   const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : ""
-  const verifiedSameOrigin = Boolean(finalUrl && /^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl))
-  return { url: finalUrl || info.url, headers: verifiedSameOrigin ? info.headers : {} }
+  if (finalUrl && !/^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl)) {
+    return { url: finalUrl, headers: {} }
+  }
+  throw new Error("未能解析工件免鉴权下载直链（已拦截跨源透传凭证）")
 }
 
 /** 解析 Release 资产下载链接（兼容私有仓库：有 Token 时通过 API 资产端点换取免鉴权 302 签名直链） */
@@ -1031,7 +1041,7 @@ export async function resolveReleaseAssetDownload(
   })
   if (res.status >= 300 && res.status < 400) {
     const location = readRedirectLocation(res)
-    if (location && /^https:\/\//i.test(location)) {
+    if (location && /^https:\/\//i.test(location) && !/^https:\/\/api\.github\.com(?:\/|$)/i.test(location)) {
       return { url: location, headers: {} }
     }
   }
@@ -1039,7 +1049,13 @@ export async function resolveReleaseAssetDownload(
     throw new Error(`获取 Release 附件下载链接失败：HTTP ${res.status}`)
   }
   const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : ""
-  return { url: finalUrl || fallbackBrowserUrl, headers: {} }
+  if (finalUrl && !/^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl)) {
+    return { url: finalUrl, headers: {} }
+  }
+  if (fallbackBrowserUrl && /^https?:\/\//i.test(fallbackBrowserUrl) && !/^https:\/\/api\.github\.com(?:\/|$)/i.test(fallbackBrowserUrl)) {
+    return { url: fallbackBrowserUrl, headers: {} }
+  }
+  throw new Error("未能解析 Release 附件免鉴权下载直链（已拦截跨源透传凭证）")
 }
 
 /** 删除工作流运行 */
@@ -1119,6 +1135,13 @@ async function enrichLastModified(fullName: string, branch: string, entries: Git
       ... on Commit {
 ${fields}
       }
+      ... on Tag {
+        target {
+          ... on Commit {
+${fields}
+          }
+        }
+      }
     }
   }
 }`
@@ -1130,7 +1153,8 @@ ${fields}
       if (Array.isArray(data?.errors) && data.errors.length > 0 && !data?.data?.repository) {
         continue
       }
-      const target = data?.data?.repository?.object
+      const rawObj = data?.data?.repository?.object
+      const target = rawObj?.target ?? rawObj
       batch.forEach((entry, idx) => {
         const nodes = target?.[`f${idx}`]?.nodes
         if (Array.isArray(nodes) && nodes.length > 0 && nodes[0]?.committedDate) {
@@ -1272,7 +1296,7 @@ export async function resolveRepoArchiveDownload(
   })
   if (res.status >= 300 && res.status < 400) {
     const location = readRedirectLocation(res)
-    if (location && /^https:\/\//i.test(location)) {
+    if (location && /^https:\/\//i.test(location) && !/^https:\/\/api\.github\.com(?:\/|$)/i.test(location)) {
       return { url: location, headers: {}, filename }
     }
   }
@@ -1280,15 +1304,18 @@ export async function resolveRepoArchiveDownload(
     throw new Error(`获取源码压缩包链接失败：HTTP ${res.status}`)
   }
   const finalUrl = typeof res.url === "string" && /^https:\/\//i.test(res.url) ? res.url : ""
-  if (finalUrl) {
-    const isApiOrigin = /^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl)
-    return { url: finalUrl, headers: isApiOrigin ? headers : {}, filename }
+  if (finalUrl && !/^https:\/\/api\.github\.com(?:\/|$)/i.test(finalUrl)) {
+    return { url: finalUrl, headers: {}, filename }
   }
-  return {
-    url: apiUrl,
-    headers,
-    filename,
+  // 严禁向自动跟随重定向的下载器回退携带 Authorization 的请求头
+  if (!token) {
+    return {
+      url: finalUrl || apiUrl,
+      headers: {},
+      filename,
+    }
   }
+  throw new Error("未能解析源码压缩包免鉴权直链（已拦截跨源透传凭证）")
 }
 
 /** 解析单文件下载载荷（兼容公开/私有仓及大文件：优先返回免鉴权 download_url，回退 Base64 内容） */
@@ -1353,17 +1380,42 @@ export async function getRepoFileBlame(
                 }
               }
             }
+            ... on Tag {
+              target {
+                ... on Commit {
+                  blame(path: $path) {
+                    ranges {
+                      startingLine
+                      endingLine
+                      commit {
+                        oid
+                        messageHeadline
+                        committedDate
+                        author {
+                          name
+                          user { login avatarUrl }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }`,
       variables: { owner, name, expr, path: cleanPath },
     },
   })
-  if (Array.isArray(resp?.errors) && resp.errors.length > 0 && !resp?.data?.repository) {
-    throw new Error(String(resp.errors[0]?.message || "读取 Blame 失败"))
+  const rawObj = resp?.data?.repository?.object
+  const commitObj = rawObj?.target ?? rawObj
+  const ranges = commitObj?.blame?.ranges
+  if (!Array.isArray(ranges)) {
+    if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
+      throw new Error(String(resp.errors[0]?.message || "读取 Blame 失败"))
+    }
+    return []
   }
-  const ranges = resp?.data?.repository?.object?.blame?.ranges
-  if (!Array.isArray(ranges)) return []
   return ranges.map((r: any) => ({
     startingLine: Number(r?.startingLine || 1),
     endingLine: Number(r?.endingLine || r?.startingLine || 1),
@@ -1513,8 +1565,11 @@ export async function searchRepositories(
 ): Promise<{ repos: GitHubRepo[]; total: number; hasMore: boolean }> {
   const q = query.trim()
   if (!q) return { repos: [], total: 0, hasMore: false }
-  const safePage = Math.max(1, Math.min(34, Math.floor(page)))
   const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const maxPage = Math.max(1, Math.floor(1000 / safePerPage))
+  const rawPage = Math.max(1, Math.floor(page))
+  if (rawPage > maxPage) return { repos: [], total: 0, hasMore: false }
+  const safePage = rawPage
   const data = await ghFetch(
     `/search/repositories?q=${encodeURIComponent(q)}&per_page=${safePerPage}&page=${safePage}`,
     { requireToken: false }
@@ -1524,7 +1579,7 @@ export async function searchRepositories(
   return {
     repos: items.filter((item: any) => !item?.disabled).map(mapRepo),
     total,
-    hasMore: safePage * safePerPage < Math.min(total, 1000) && items.length >= safePerPage,
+    hasMore: safePage < maxPage && safePage * safePerPage < Math.min(total, 1000) && items.length >= safePerPage,
   }
 }
 
@@ -1537,8 +1592,11 @@ export async function searchAccounts(
 ): Promise<{ items: GitHubAccountSummary[]; total: number; hasMore: boolean }> {
   const q = query.trim()
   if (!q) return { items: [], total: 0, hasMore: false }
-  const safePage = Math.max(1, Math.min(34, Math.floor(page)))
   const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const maxPage = Math.max(1, Math.floor(1000 / safePerPage))
+  const rawPage = Math.max(1, Math.floor(page))
+  if (rawPage > maxPage) return { items: [], total: 0, hasMore: false }
+  const safePage = rawPage
   const fullQuery = `${q} type:${kind}`
   const data = await ghFetch(
     `/search/users?q=${encodeURIComponent(fullQuery)}&per_page=${safePerPage}&page=${safePage}`,
@@ -1557,7 +1615,7 @@ export async function searchAccounts(
   return {
     items,
     total,
-    hasMore: safePage * safePerPage < Math.min(total, 1000) && raw.length >= safePerPage,
+    hasMore: safePage < maxPage && safePage * safePerPage < Math.min(total, 1000) && raw.length >= safePerPage,
   }
 }
 
@@ -1595,14 +1653,14 @@ export async function listAccountRepos(
   const safePerPage = Math.max(1, Math.min(100, Math.floor(perPage)))
   const safeLogin = encodeSafeLogin(clean)
   const base = kind === "org" ? `/orgs/${safeLogin}/repos` : `/users/${safeLogin}/repos`
-  const data = await ghFetch(
+  const { data, link } = await ghFetchWithLink(
     `${base}?sort=updated&direction=desc&per_page=${safePerPage}&page=${safePage}`,
     { requireToken: false }
   )
   if (!Array.isArray(data)) return { repos: [], hasMore: false }
   return {
     repos: data.filter((item: any) => !item?.disabled).map(mapRepo),
-    hasMore: data.length >= safePerPage,
+    hasMore: hasMoreFromLink(link, data.length, safePerPage),
   }
 }
 
@@ -2269,14 +2327,19 @@ export async function listRepoCommits(
   if (options.author && options.author.trim()) {
     params.push(`author=${encodeURIComponent(options.author.trim())}`)
   }
-  const { data, link } = await ghFetchWithLink(
-    `/repos/${encodeRepo(fullName)}/commits?${params.join("&")}`,
-    { requireToken: false }
-  )
-  if (!Array.isArray(data)) return { commits: [], hasMore: false }
-  return {
-    commits: data.map(mapCommitSummary),
-    hasMore: hasMoreFromLink(link, data.length, perPage),
+  try {
+    const { data, link } = await ghFetchWithLink(
+      `/repos/${encodeRepo(fullName)}/commits?${params.join("&")}`,
+      { requireToken: false }
+    )
+    if (!Array.isArray(data)) return { commits: [], hasMore: false }
+    return {
+      commits: data.map(mapCommitSummary),
+      hasMore: hasMoreFromLink(link, data.length, perPage),
+    }
+  } catch (e: any) {
+    if (e?.status === 409) return { commits: [], hasMore: false }
+    throw e
   }
 }
 
@@ -2529,13 +2592,13 @@ export async function listRepoReleases(
   page = 1,
   perPage = 30
 ): Promise<{ releases: GitHubRelease[]; hasMore: boolean }> {
-  const data = await ghFetch(
+  const { data, link } = await ghFetchWithLink(
     `/repos/${encodeRepo(fullName)}/releases?per_page=${perPage}&page=${page}`,
     { requireToken: false }
   )
   if (!Array.isArray(data)) return { releases: [], hasMore: false }
   const releases: GitHubRelease[] = data.map(mapRelease)
-  return { releases, hasMore: data.length >= perPage }
+  return { releases, hasMore: hasMoreFromLink(link, data.length, perPage) }
 }
 
 // ===== GitHub Gists API =====
@@ -2620,7 +2683,7 @@ export async function listUserGists(
   const clean = username.trim()
   if (!clean) throw new Error("用户名不能为空")
   const { data, link } = await ghFetchWithLink(
-    `/users/${encodeURIComponent(clean)}/gists?per_page=${perPage}&page=${page}`,
+    `/users/${encodeSafeLogin(clean)}/gists?per_page=${perPage}&page=${page}`,
     { requireToken: false }
   )
   if (!Array.isArray(data)) return { gists: [], hasMore: false }
@@ -2876,9 +2939,13 @@ export async function fetchGistRawContent(rawUrl: string): Promise<string> {
   if (!/^https:\/\/gist\.githubusercontent\.com\//i.test(url)) {
     throw new Error("无效的 Gist Raw 地址")
   }
-  const res = await fetch(url, { headers: { Accept: "text/plain, */*" } })
+  const res = await fetch(url, {
+    headers: { Accept: "text/plain, */*" },
+    timeout: 20,
+    debugLabel: "scriptgit gist raw content",
+  })
   if (!res.ok) throw new Error(`拉取 Raw 内容失败（HTTP ${res.status}）`)
-  const len = Number(res.headers.get("content-length") || 0)
+  const len = Number(readResponseHeader(res, "content-length") || 0)
   if (len > 1.5 * 1024 * 1024) {
     throw new Error("文件超过 1.5 MB，建议复制 Raw 链接在浏览器查看")
   }
@@ -2985,11 +3052,11 @@ export async function listNotifications(options?: {
   const page = Math.max(1, Math.floor(options?.page ?? 1))
   const perPage = Math.min(50, Math.max(1, Math.floor(options?.perPage ?? 50)))
   const qs = `all=${all ? "true" : "false"}&participating=${participating ? "true" : "false"}&per_page=${perPage}&page=${page}`
-  const data = await ghFetch(`/notifications?${qs}`)
+  const { data, link } = await ghFetchWithLink(`/notifications?${qs}`)
   if (!Array.isArray(data)) return { notifications: [], hasMore: false }
   return {
     notifications: data.map(mapNotification),
-    hasMore: data.length >= perPage,
+    hasMore: hasMoreFromLink(link, data.length, perPage),
   }
 }
 
@@ -3141,7 +3208,9 @@ export async function fetchNotificationActivities(
     toQuery.push({ id: n.id, cacheKey, owner, name, number: target.number })
   }
 
-  if (toQuery.length === 0 || !getToken()) return result
+  const reqToken = getToken()
+  if (toQuery.length === 0 || !reqToken) return result
+  const reqEpoch = cacheEpoch
 
   // 按 owner/name 分组，单次 GraphQL 批量查询
   const groups = new Map<string, { owner: string; name: string; entries: typeof toQuery }>()
@@ -3190,6 +3259,9 @@ export async function fetchNotificationActivities(
       method: "POST",
       body: { query: `query NotificationActivities {\n${repoBlocks.join("\n")}\n}` },
     })
+    if (reqEpoch !== cacheEpoch || reqToken !== getToken()) {
+      return {}
+    }
     const data = resp?.data || {}
     repoEntries.forEach((g, rIdx) => {
       const repoData = data[`r${rIdx}`]
@@ -3258,9 +3330,10 @@ export async function listRepoTree(
   fullName: string,
   branch: string
 ): Promise<{ items: GitHubTreeItem[]; truncated: boolean }> {
-  if (!branch) return { items: [], truncated: false }
+  const cleanBranch = branch.trim()
+  if (!cleanBranch) return { items: [], truncated: false }
   const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/git/trees/${encodeGitRefPath(branch)}?recursive=1`,
+    `/repos/${encodeRepo(fullName)}/git/trees/${encodeURIComponent(cleanBranch)}?recursive=1`,
     { requireToken: false }
   )
   const raw = Array.isArray(data?.tree) ? data.tree : []
@@ -3284,8 +3357,11 @@ export async function searchRepoCode(
 ): Promise<{ items: GitHubCodeSearchHit[]; total: number; hasMore: boolean }> {
   const q = query.trim()
   if (!q) return { items: [], total: 0, hasMore: false }
-  const safePage = Math.max(1, Math.min(34, Math.floor(page)))
   const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const maxPage = Math.max(1, Math.floor(1000 / safePerPage))
+  const rawPage = Math.max(1, Math.floor(page))
+  if (rawPage > maxPage) return { items: [], total: 0, hasMore: false }
+  const safePage = rawPage
   const fullQ = `${q} repo:${fullName}`
   const data = await ghFetch(
     `/search/code?q=${encodeURIComponent(fullQ)}&per_page=${safePerPage}&page=${safePage}`,
@@ -3309,7 +3385,7 @@ export async function searchRepoCode(
   return {
     items,
     total,
-    hasMore: safePage * safePerPage < Math.min(total, 1000) && raw.length >= safePerPage,
+    hasMore: safePage < maxPage && safePage * safePerPage < Math.min(total, 1000) && raw.length >= safePerPage,
   }
 }
 
@@ -3689,7 +3765,7 @@ export async function listCommitCheckRuns(
   if (!cleanRef) return []
   try {
     const data = await ghFetch(
-      `/repos/${encodeRepo(fullName)}/commits/${encodeGitRefPath(cleanRef)}/check-runs?per_page=50`,
+      `/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(cleanRef)}/check-runs?per_page=50`,
       { requireToken: false }
     )
     const runs = Array.isArray(data?.check_runs) ? data.check_runs : []
@@ -4151,14 +4227,20 @@ export async function listRepoDiscussions(
       variables: { owner, name, first, after: after || null, categoryId: categoryId || null },
     },
   })
-  if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
-    throw new Error(String(resp.errors[0]?.message || "获取 Discussions 失败"))
-  }
   const repoNode = resp?.data?.repository
-  if (!repoNode?.hasDiscussionsEnabled) {
+  if (!repoNode) {
+    if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
+      throw new Error(String(resp.errors[0]?.message || "获取 Discussions 失败"))
+    }
+    return { items: [], hasNextPage: false, endCursor: null }
+  }
+  if (!repoNode.hasDiscussionsEnabled) {
     return { items: [], hasNextPage: false, endCursor: null }
   }
   const conn = repoNode.discussions
+  if (!conn && Array.isArray(resp?.errors) && resp.errors.length > 0) {
+    throw new Error(String(resp.errors[0]?.message || "获取 Discussions 失败"))
+  }
   const nodes = Array.isArray(conn?.nodes) ? conn.nodes : []
   const items: GitHubDiscussionSummary[] = nodes.filter(Boolean).map((d: any) => ({
     id: String(d.id || ""),
@@ -4240,11 +4322,13 @@ export async function getRepoDiscussion(
       variables: { owner, name, number: Math.floor(number) },
     },
   })
-  if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
-    throw new Error(String(resp.errors[0]?.message || "获取 Discussion 详情失败"))
-  }
   const d = resp?.data?.repository?.discussion
-  if (!d) throw new Error("未找到该 Discussion")
+  if (!d) {
+    if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
+      throw new Error(String(resp.errors[0]?.message || "获取 Discussion 详情失败"))
+    }
+    throw new Error("未找到该 Discussion")
+  }
   const commentNodes = Array.isArray(d.comments?.nodes) ? d.comments.nodes : []
   const comments: GitHubDiscussionComment[] = commentNodes.filter(Boolean).map((c: any) => ({
     id: String(c.id || ""),
@@ -4580,9 +4664,21 @@ export async function getBranchProtection(
   fullName: string,
   branchName: string
 ): Promise<GitHubBranchProtection> {
+  const cleanBranch = branchName.trim()
+  if (!cleanBranch) {
+    return {
+      protected: false,
+      enforceAdmins: false,
+      requiredApprovingReviews: 0,
+      dismissStaleReviews: false,
+      allowForcePushes: true,
+      allowDeletions: true,
+      requiredStatusChecks: [],
+    }
+  }
   try {
     const data = await ghFetch(
-      `/repos/${encodeRepo(fullName)}/branches/${encodeGitRefPath(branchName)}/protection`
+      `/repos/${encodeRepo(fullName)}/branches/${encodeURIComponent(cleanBranch)}/protection`
     )
     const checks = Array.isArray(data?.required_status_checks?.contexts)
       ? data.required_status_checks.contexts.map(String)

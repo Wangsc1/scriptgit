@@ -51,6 +51,7 @@ import {
   removePinnedRepo,
   renamePinnedAndBookmarkedRepo,
   togglePinnedRepo,
+  upsertBookmarkedRepo,
   writeCachedRepos,
   writeCachedStarredRepos,
 } from "../services/remoteStore"
@@ -69,10 +70,12 @@ import { FormSheet } from "../components/FormSheet"
 import { FormRow } from "../components/FormRow"
 import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
+import { useObservableField } from "../hooks/useObservableField"
 import { useToast } from "../hooks/useToast"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { GitHubSearchPage } from "./GitHubSearchPage"
 import { relativeTime } from "../utils/format"
+import { canAdminRepo } from "../utils/github"
 import {
   ACTIVE_BORDER,
   CARD_BORDER,
@@ -340,6 +343,54 @@ function RepoRow({
   )
 }
 
+function CreateRepoSheet({
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (payload: {
+    name: string
+    description: string
+    isPrivate: boolean
+    initReadme: boolean
+  }) => void
+}) {
+  const nameField = useObservableField("")
+  const descField = useObservableField("")
+  const [isPrivate, setIsPrivate] = useState(true)
+  const [initReadme, setInitReadme] = useState(true)
+
+  return (
+    <FormSheet
+      navigationTitle="新建 GitHub 仓库"
+      confirmTitle={busy ? "创建中…" : "创建"}
+      confirmDisabled={busy || !nameField.hasValidText}
+      interactiveDismissDisabled={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() =>
+        onConfirm({
+          name: nameField.getValue().trim(),
+          description: descField.getValue().trim(),
+          isPrivate,
+          initReadme,
+        })
+      }
+    >
+      <Section>
+        <FormRow label="仓库名" observable={nameField.obs} prompt="例如 my-project" />
+        <FormRow label="简介" observable={descField.obs} prompt="可选" multiline />
+        <Toggle title="私有仓库" value={isPrivate} onChanged={setIsPrivate} />
+        <Toggle title="初始化 README.md" value={initReadme} onChanged={setInitReadme} />
+      </Section>
+    </FormSheet>
+  )
+}
+
 export function RepoListPage() {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -355,10 +406,7 @@ export function RepoListPage() {
 
   // 新建仓库表单
   const [showCreate, setShowCreate] = useState(false)
-  const [createName, setCreateName] = useState("")
-  const [createDesc, setCreateDesc] = useState("")
-  const [createPrivate, setCreatePrivate] = useState(true)
-  const [createInitReadme, setCreateInitReadme] = useState(true)
+  const [createSessionId, setCreateSessionId] = useState(0)
   const [createBusy, setCreateBusy] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [activeRoute, setActiveRoute] = useState<
@@ -530,8 +578,13 @@ export function RepoListPage() {
     )
   }, [personalRepos, starredRepos, allUniqueRepos, filter, query, pinSet])
 
-  async function handleCreateRepo() {
-    const name = createName.trim()
+  async function handleCreateRepo(payload: {
+    name: string
+    description: string
+    isPrivate: boolean
+    initReadme: boolean
+  }) {
+    const name = payload.name.trim()
     if (!name) {
       setCreateError("请输入仓库名称")
       return
@@ -541,12 +594,12 @@ export function RepoListPage() {
     try {
       const created = await createRepo({
         name,
-        description: createDesc.trim() || undefined,
-        private: createPrivate,
+        description: payload.description || undefined,
+        private: payload.isPrivate,
       })
-      if (createInitReadme) {
+      if (payload.initReadme) {
         try {
-          const readmeText = `# ${created.name}\n${createDesc.trim() ? `\n${createDesc.trim()}\n` : ""}`
+          const readmeText = `# ${created.name}\n${payload.description ? `\n${payload.description}\n` : ""}`
           await createRepoTextFile(created.fullName, {
             path: "README.md",
             branch: created.defaultBranch || "main",
@@ -565,8 +618,6 @@ export function RepoListPage() {
         try { Widget.reloadAll() } catch { /* 忽略 */ }
       }
       setShowCreate(false)
-      setCreateName("")
-      setCreateDesc("")
       showToast(`已创建 ${created.fullName}`, "success")
     } catch (e: any) {
       if (aliveRef.current) setCreateError(String(e?.message || e))
@@ -739,12 +790,31 @@ export function RepoListPage() {
                 try { writeCachedStarredRepos(next) } catch { /* 忽略 */ }
                 return next
               })
+              setBookmarked((prev) => {
+                const idx = prev.findIndex((r) => sameFullName(r.fullName, targetKey))
+                if (idx < 0 || !hasVisibleDiff(prev[idx])) return prev
+                try { return upsertBookmarkedRepo(updated) } catch { /* 忽略 */ }
+                const next = prev.slice()
+                next[idx] = updated
+                return next
+              })
             }}
             onRepoDeleted={(deletedFullName) => {
-              setMyRepos((prev) => prev.filter((r) => !sameFullName(r.fullName, deletedFullName)))
-              setStarredRepos((prev) => prev.filter((r) => !sameFullName(r.fullName, deletedFullName)))
+              setMyRepos((prev) => {
+                const next = prev.filter((r) => !sameFullName(r.fullName, deletedFullName))
+                try { writeCachedRepos(next) } catch { /* 忽略 */ }
+                return next
+              })
+              setStarredRepos((prev) => {
+                const nextStarred = prev.filter((r) => !sameFullName(r.fullName, deletedFullName))
+                try { writeCachedStarredRepos(nextStarred) } catch { /* 忽略 */ }
+                return nextStarred
+              })
               setBookmarked(removeBookmarkedRepo(deletedFullName))
               setPinned(removePinnedRepo(deletedFullName))
+              if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+                try { Widget.reloadAll() } catch { /* 忽略 */ }
+              }
             }}
             onStarChanged={(targetName, nowStarred, nextRepo) => {
               setStarredRepos((prev) => {
@@ -765,24 +835,15 @@ export function RepoListPage() {
             setCreateError(null)
           }
         },
-        content: (
-          <FormSheet
-            navigationTitle="新建 GitHub 仓库"
-            confirmTitle={createBusy ? "创建中…" : "创建"}
-            confirmDisabled={createBusy || !createName.trim()}
-            interactiveDismissDisabled={createBusy}
+        content: showCreate ? (
+          <CreateRepoSheet
+            key={`create-repo-${createSessionId}`}
+            busy={createBusy}
             error={createError}
             onCancel={() => { setShowCreate(false); setCreateError(null) }}
-            onConfirm={handleCreateRepo}
-          >
-            <Section>
-              <FormRow label="仓库名" value={createName} onChanged={setCreateName} prompt="例如 my-project" />
-              <FormRow label="简介" value={createDesc} onChanged={setCreateDesc} prompt="可选" multiline />
-              <Toggle title="私有仓库" value={createPrivate} onChanged={setCreatePrivate} />
-              <Toggle title="初始化 README.md" value={createInitReadme} onChanged={setCreateInitReadme} />
-            </Section>
-          </FormSheet>
-        ),
+            onConfirm={(payload) => void handleCreateRepo(payload)}
+          />
+        ) : <Text />,
       }}
       alert={{
         title: pendingDelete
@@ -825,7 +886,11 @@ export function RepoListPage() {
                 <Button
                   title="新建 GitHub 仓库"
                   systemImage="plus.rectangle.on.folder"
-                  action={() => { setCreateError(null); setShowCreate(true) }}
+                  action={() => {
+                    setCreateError(null)
+                    setCreateSessionId((n) => n + 1)
+                    setShowCreate(true)
+                  }}
                 />
               ) : null}
               <Button
@@ -929,6 +994,7 @@ export function RepoListPage() {
                 const isPinned = pinSet.has(repo.fullName.toLowerCase())
                 const isStarred = starredSet.has(repo.fullName.toLowerCase())
                 const isOwned = myRepoSet.has(repo.fullName.toLowerCase())
+                const isAdmin = isOwned && canAdminRepo(repo, repo.fullName, currentLogin)
                 return (
                   <HStack
                     key={`${filter}:${repo.fullName}`}
@@ -954,7 +1020,7 @@ export function RepoListPage() {
                               tint="systemOrange"
                               action={() => handleTogglePin(repo)}
                             />,
-                            ...(isOwned && !repo.archived
+                            ...(isAdmin && !repo.archived
                               ? [
                                   <Button
                                     title={repo.private ? "设为公开" : "设为私有"}
@@ -963,11 +1029,15 @@ export function RepoListPage() {
                                   />,
                                 ]
                               : []),
-                            <Button
-                              title={isOwned ? "删除" : "移除"}
-                              tint="systemRed"
-                              action={() => setPendingDelete(repo)}
-                            />,
+                            ...(!isOwned || isAdmin
+                              ? [
+                                  <Button
+                                    title={isOwned ? "删除" : "移除"}
+                                    tint="systemRed"
+                                    action={() => setPendingDelete(repo)}
+                                  />,
+                                ]
+                              : []),
                           ],
                     }}
                   >

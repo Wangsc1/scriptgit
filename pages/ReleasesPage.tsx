@@ -34,7 +34,7 @@ import {
 } from "../api/githubApi"
 import type { GitHubRelease } from "../types/github"
 import { getVerifiedUser, hasToken } from "../services/authStore"
-import { getRepoSnapshot } from "../services/detailCache"
+import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
@@ -247,9 +247,13 @@ export function ReleasesPage({
   const reqSeqRef = useRef(0)
 
   async function load(targetPage = 1, append = false) {
-    const seq = ++reqSeqRef.current
+    if (append && (loading || loadingMore)) return
+    const seq = append ? reqSeqRef.current : ++reqSeqRef.current
     if (append) setLoadingMore(true)
-    else setLoading(true)
+    else {
+      setLoading(true)
+      setLoadingMore(false)
+    }
     setError(null)
     try {
       const res = await listRepoReleases(fullName, targetPage, 30)
@@ -265,7 +269,7 @@ export function ReleasesPage({
       if (aliveRef.current && seq === reqSeqRef.current) setError(String(e?.message || e))
     } finally {
       if (aliveRef.current && seq === reqSeqRef.current) {
-        setLoading(false)
+        if (!append) setLoading(false)
         setLoadingMore(false)
       }
     }
@@ -415,6 +419,7 @@ export function ReleasesPage({
     try {
       await deleteRepoRelease(fullName, rel.id)
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       setReleases((prev) => prev.filter((item) => item.id !== rel.id))
       showToast(`已删除 ${rel.tagName}`, "success")
     } catch (e: any) {
@@ -444,6 +449,7 @@ export function ReleasesPage({
           prerelease: payload.prerelease,
         })
         if (!aliveRef.current) return
+        deleteRepoSnapshot(fullName)
         setSheetState(null)
         showToast(`已更新 ${updated.tagName}`, "success")
         await load(1, false)
@@ -458,6 +464,7 @@ export function ReleasesPage({
         prerelease: payload.prerelease,
       })
       if (!aliveRef.current) return
+      deleteRepoSnapshot(fullName)
       setSheetState(null)
       showToast(`已发布 ${created.tagName}`, "success")
       await load(1, false)
@@ -678,7 +685,7 @@ export function ReleasesPage({
                 </HStack>
               </Button>
             ))}
-            {rel.tagName ? (
+            {rel.tagName && !rel.draft ? (
               <Button action={() => void handleDownloadSourceZip(rel)}>
                 <HStack alignment="center" spacing={8}>
                   <Image systemName="doc.zipper" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />

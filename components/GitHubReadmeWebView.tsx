@@ -64,8 +64,14 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&nbsp;/g, " ")
-    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (m, n) => {
+      const cp = Number(n)
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (m, h) => {
+      const cp = parseInt(h, 16)
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m
+    })
 }
 
 export interface ReadmeHeading {
@@ -224,6 +230,11 @@ export function parseRawGitHubRepoUrl(
   return path ? { ref, path } : null
 }
 
+function extractGhModeHash(url: string): string {
+  const m = String(url || "").match(/#gh-(?:dark|light)-mode-only$/i)
+  return m ? m[0].toLowerCase() : ""
+}
+
 function resolveRawUrl(rawVal: string, fullName: string, branch: string, readmePath = "README.md"): string {
   const val = stripControlAndDecode(rawVal)
   if (!val || val.startsWith("#")) return val
@@ -234,7 +245,8 @@ function resolveRawUrl(rawVal: string, fullName: string, branch: string, readmeP
   if (/^https?:\/\//i.test(val)) {
     const blobMatch = val.match(/^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/blob\/([^?#]+)/i)
     if (blobMatch) {
-      return `https://raw.githubusercontent.com/${blobMatch[1]}/${blobMatch[2]}`
+      const modeHash = extractGhModeHash(val)
+      return `https://raw.githubusercontent.com/${blobMatch[1]}/${blobMatch[2]}${modeHash}`
     }
     return val
   }
@@ -244,8 +256,9 @@ function resolveRawUrl(rawVal: string, fullName: string, branch: string, readmeP
     return `https://github.com${val}`
   }
   const safeRef = encodeSlashPreserved(branch || "HEAD") || "HEAD"
-  const { path } = resolveRepoRelativePath(val, readmePath)
-  return path ? `https://raw.githubusercontent.com/${fullName}/${safeRef}/${path}` : ""
+  const { path, suffix } = resolveRepoRelativePath(val, readmePath)
+  const modeHash = extractGhModeHash(suffix)
+  return path ? `https://raw.githubusercontent.com/${fullName}/${safeRef}/${path}${modeHash}` : ""
 }
 
 function resolveLinkUrl(rawVal: string, fullName: string, branch: string, readmePath = "README.md"): string {
@@ -283,19 +296,30 @@ export function sanitizeAndRewriteReadmeHtml(
   readmePath = "README.md"
 ): string {
   const ref = (branch || "HEAD").trim()
-  // 1. 双重防御：剥离 <script>/<style>/<iframe>/<object>/<embed>/<form>/<base>/<meta>/<link>/<foreignObject> 及内联 on*= 事件属性
+  // 1. 双重防御：循环剥离危险标签（防嵌套拼接绕过）及内联 on*= 事件属性（含 `/` 分隔变体）
   let out = String(rawHtml || "")
-    .replace(/<(script|style|iframe|object|embed|applet|form|base|meta|link|foreignobject)\b[\s\S]*?<\/\1>/gi, "")
-    .replace(/<\/?(?:script|style|iframe|object|embed|applet|form|base|meta|link|foreignobject)\b[^>]*>/gi, "")
-    .replace(/\son[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+  for (let pass = 0; pass < 5; pass++) {
+    const prev = out
+    out = out
+      .replace(/<(script|style|iframe|object|embed|applet|form|base|meta|link|foreignobject)\b[\s\S]*?<\/\1>/gi, "")
+      .replace(/<\/?(?:script|style|iframe|object|embed|applet|form|base|meta|link|foreignobject)\b[^>]*>/gi, "")
+    if (out === prev) break
+  }
+  out = out.replace(/(^|[\s/])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "$1")
 
-  // 2. 重写 <img> / <source> / <video> 的 src 与 srcset（同时覆盖双引号、单引号与无引号写法）
+  // 2. 重写 <img> / <source> / <video> 的 src、srcset 与 poster（同时覆盖双引号、单引号与无引号写法）
   out = out.replace(/<(img|source|video)\b([^>]*)>/gi, (_tag, tagName: string, attrs: string) => {
+    let ghModeAttr = ""
     let nextAttrs = attrs.replace(
       /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi,
       (_m, dq?: string, sq?: string, uq?: string) => {
         const raw = dq ?? sq ?? uq ?? ""
-        return `src="${escapeHtmlAttr(resolveRawUrl(raw, fullName, ref, readmePath))}"`
+        const resolved = resolveRawUrl(raw, fullName, ref, readmePath)
+        const modeHash = extractGhModeHash(resolved)
+        if (tagName.toLowerCase() === "img" && modeHash) {
+          ghModeAttr = modeHash === "#gh-dark-mode-only" ? ' data-gh-mode="dark"' : ' data-gh-mode="light"'
+        }
+        return `src="${escapeHtmlAttr(resolved)}"`
       }
     )
     nextAttrs = nextAttrs.replace(
@@ -314,20 +338,39 @@ export function sanitizeAndRewriteReadmeHtml(
         return `srcset="${escapeHtmlAttr(rewritten)}"`
       }
     )
+    if (tagName.toLowerCase() === "video") {
+      nextAttrs = nextAttrs.replace(
+        /\bposter\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi,
+        (_m, dq?: string, sq?: string, uq?: string) => {
+          const raw = dq ?? sq ?? uq ?? ""
+          return `poster="${escapeHtmlAttr(resolveRawUrl(raw, fullName, ref, readmePath))}"`
+        }
+      )
+    }
+    return `<${tagName}${nextAttrs}${ghModeAttr}>`
+  })
+
+  // 3. 重写 <a href="..."> 与 <area href="..."> 的相对链接并拦截危险协议（含 xlink:href）
+  out = out.replace(/<(a|area)\b([^>]*)>/gi, (_tag, tagName: string, attrs: string) => {
+    const nextAttrs = attrs.replace(
+      /\b(xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi,
+      (_m, xlinkPrefix: string | undefined, dq?: string, sq?: string, uq?: string) => {
+        const raw = dq ?? sq ?? uq ?? ""
+        const attrName = xlinkPrefix ? "xlink:href" : "href"
+        return `${attrName}="${escapeHtmlAttr(resolveLinkUrl(raw, fullName, ref, readmePath))}"`
+      }
+    )
     return `<${tagName}${nextAttrs}>`
   })
 
-  // 3. 重写 <a href="..."> 的相对链接并拦截危险协议（同时覆盖有引号与无引号属性）
-  out = out.replace(/<a\b([^>]*)>/gi, (_tag, attrs: string) => {
-    const nextAttrs = attrs.replace(
-      /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi,
-      (_m, dq?: string, sq?: string, uq?: string) => {
-        const raw = dq ?? sq ?? uq ?? ""
-        return `href="${escapeHtmlAttr(resolveLinkUrl(raw, fullName, ref, readmePath))}"`
-      }
-    )
-    return `<a${nextAttrs}>`
-  })
+  // 4. 净化其余标签上的 xlink:href（如 SVG 内部元素）防止危险协议逃逸
+  out = out.replace(
+    /\bxlink:href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi,
+    (_m, dq?: string, sq?: string, uq?: string) => {
+      const raw = dq ?? sq ?? uq ?? ""
+      return `xlink:href="${escapeHtmlAttr(resolveLinkUrl(raw, fullName, ref, readmePath))}"`
+    }
+  )
   return out
 }
 
@@ -374,6 +417,11 @@ export function buildGitHubReadmeDocument(
 ): string {
   const safeNonce = nonce.replace(/[^A-Za-z0-9_-]/g, "") || "scriptgitReadmeNonce"
   const safeAnchorJson = JSON.stringify(String(initialAnchor || "").trim())
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
   const isScrollableFlag = scrollable ? "true" : "false"
   return `<!DOCTYPE html>
 <html>
@@ -453,10 +501,10 @@ export function buildGitHubReadmeDocument(
     user-select: text;
   }
   @media (prefers-color-scheme: light) {
-    img[src$="#gh-dark-mode-only"], a[href$="#gh-dark-mode-only"] { display: none !important; }
+    img[src$="#gh-dark-mode-only"], a[href$="#gh-dark-mode-only"], img[data-gh-mode="dark"] { display: none !important; }
   }
   @media (prefers-color-scheme: dark) {
-    img[src$="#gh-light-mode-only"], a[href$="#gh-light-mode-only"] { display: none !important; }
+    img[src$="#gh-light-mode-only"], a[href$="#gh-light-mode-only"], img[data-gh-mode="light"] { display: none !important; }
   }
   #readme-root {
     display: flow-root;
@@ -1067,6 +1115,7 @@ async function inlinePrivateRepoImages(
   if (matches.size === 0) return html
   let result = html
   const list = Array.from(matches)
+  const replacements: Array<{ rawUrl: string; dataUrl: string }> = []
   // 每批最多并发 6 张，兼顾私有仓多图完整性与网络并发友好性
   for (let i = 0; i < list.length; i += 6) {
     if (isCancelled()) return result
@@ -1078,10 +1127,15 @@ async function inlinePrivateRepoImages(
         if (!parsed) return
         const dataUrl = await loadRepoImageDataUrl(fullName, parsed.ref || branch, parsed.path)
         if (dataUrl && !isCancelled()) {
-          result = result.split(rawUrl).join(dataUrl)
+          replacements.push({ rawUrl, dataUrl })
         }
       })
     )
+  }
+  // 按原 URL 长度降序替换，避免短 URL 前缀误替换带查询串或 hash 的长 URL
+  replacements.sort((a, b) => b.rawUrl.length - a.rawUrl.length)
+  for (const { rawUrl, dataUrl } of replacements) {
+    result = result.split(rawUrl).join(dataUrl)
   }
   return result
 }

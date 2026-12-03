@@ -24,6 +24,7 @@ const KEYS = {
   cachedNotifications: PREFIX + "cachedNotifications",
   cachedNotificationActivities: PREFIX + "cachedNotificationActivities",
   searchHistory: PREFIX + "searchHistory",
+  widgetLastBgSyncAt: PREFIX + "widgetLastBgSyncAt",
 } as const
 
 export interface RemoteReposCache {

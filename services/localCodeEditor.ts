@@ -87,25 +87,28 @@ window.__localCodeEditorNav={
     if(!q)return {found:false,line:0,matchIndex:0,totalMatches:0,nextFrom:0};
     var view=this.getView();
     var text=view&&view.state&&view.state.doc?view.state.doc.toString():(window.__localCodeEditor.read().content||"");
-    var lower=text.toLowerCase(),ql=q.toLowerCase();
-    var hits=[],pos=0;
-    while(pos<=lower.length){
-      var idx=lower.indexOf(ql,pos);
-      if(idx<0)break;
-      hits.push(idx);
-      pos=idx+Math.max(1,ql.length);
+    var escaped=q.replace(/[.*+?^$()|[\\]\\\\{}]/g,"\\\\$&");
+    var re=new RegExp(escaped,"gi");
+    var hits=[],m;
+    while((m=re.exec(text))!==null){
+      var len=m[0].length;
+      hits.push({start:m.index,end:m.index+len});
+      if(len===0)re.lastIndex=m.index+1;
       if(hits.length>=2000)break;
     }
     if(hits.length===0)return {found:false,line:0,matchIndex:0,totalMatches:0,nextFrom:0};
     var start=Math.max(0,Math.floor(Number(fromOffset)||0));
     var pickIdx=0;
-    for(var i=0;i<hits.length;i++){if(hits[i]>=start){pickIdx=i;break}}
-    var offset=hits[pickIdx];
-    var lineNum=text.slice(0,offset).split("\\n").length;
+    for(var i=0;i<hits.length;i++){if(hits[i].start>=start){pickIdx=i;break}}
+    var hit=hits[pickIdx];
+    var docLen=text.length;
+    var anchor=Math.min(hit.start,docLen);
+    var head=Math.min(hit.end,docLen);
+    var lineNum=text.slice(0,anchor).split("\\n").length;
     if(view&&view.dispatch){
-      view.dispatch({selection:{anchor:offset,head:offset+q.length},scrollIntoView:true});
+      view.dispatch({selection:{anchor:anchor,head:head},scrollIntoView:true});
     }
-    return {found:true,line:lineNum,matchIndex:pickIdx+1,totalMatches:hits.length,nextFrom:offset+Math.max(1,q.length)};
+    return {found:true,line:lineNum,matchIndex:pickIdx+1,totalMatches:hits.length,nextFrom:Math.min(docLen,Math.max(anchor+1,head))};
   }
 };
 }catch(error){window.__localCodeEditorFailure(error)}</script></body></html>`
@@ -126,7 +129,7 @@ function detail(error: unknown) { return error instanceof Error ? error.message 
 export function createLocalCodeEditorController(options: {content: string; ext: string; readOnly: boolean}): LocalCodeEditorController {
   let draft = options.content, phase: LocalCodeEditorPhase = "idle", error = ""
   const web = new WebViewController()
-  let starting: Promise<void> | null = null, everActivated = false, activationVerified = false, revision = -1
+  let starting: Promise<void> | null = null, everActivated = false, activationVerified = false, handlersRegistered = false, revision = -1
   let back: (() => void | Promise<void>) | undefined, backBusy = false
   let dark: boolean | undefined
   let write: Promise<void> = Promise.resolve(), writeError: unknown = null, writing = 0
@@ -201,27 +204,32 @@ export function createLocalCodeEditorController(options: {content: string; ext: 
       starting = Promise.resolve().then(async () => {
         if (!alive()) return
         try {
+          error = ""
+          writeError = null
           phase = "loading"; publish()
           // WKWebView may give loadHTML documents an applewebdata: origin.
           // Rejecting that internal navigation can leave loadHTML pending forever.
           // Keep external requests blocked; CSP independently disallows resources.
           web.shouldAllowRequest = async (request: { url: string }) => /^(?:about:(?:blank|srcdoc)(?:[?#]|$)|applewebdata:)/i.test(request.url)
           publish()
-          await timed(web.addScriptMessageHandler("localCodeEditorChange", (value: unknown) => {
-            if (!alive() || writing || !activationVerified) return
-            try { accept(value) } catch (cause) { fail(cause) }
-          }), "连接编辑器")
-          if (!alive()) return
-          await timed(web.addScriptMessageHandler("localCodeEditorBack", async () => {
-            if (!alive() || !back || backBusy) return
-            backBusy = true
-            try { await back() } catch (cause) { fail(cause) } finally { backBusy = false }
-          }), "连接返回手势")
-          if (!alive()) return
-          await timed(web.addScriptMessageHandler("localCodeEditorError", (message: unknown) => {
-            if (alive()) fail(new Error("本地编辑器异常：" + String(message)))
-          }), "连接编辑器错误提示")
-          if (!alive()) return
+          if (!handlersRegistered) {
+            await timed(web.addScriptMessageHandler("localCodeEditorChange", (value: unknown) => {
+              if (!alive() || writing || !activationVerified) return
+              try { accept(value) } catch (cause) { fail(cause) }
+            }), "连接编辑器")
+            if (!alive()) return
+            await timed(web.addScriptMessageHandler("localCodeEditorBack", async () => {
+              if (!alive() || !back || backBusy) return
+              backBusy = true
+              try { await back() } catch (cause) { fail(cause) } finally { backBusy = false }
+            }), "连接返回手势")
+            if (!alive()) return
+            await timed(web.addScriptMessageHandler("localCodeEditorError", (message: unknown) => {
+              if (alive()) fail(new Error("本地编辑器异常：" + String(message)))
+            }), "连接编辑器错误提示")
+            if (!alive()) return
+            handlersRegistered = true
+          }
           const html = localCodeEditorHTML({content: draft, ext: options.ext, readOnly: options.readOnly})
           const loaded = await timed(web.loadHTML(html, "about:blank"), "初始化本地编辑器", 15000)
           if (!alive()) return
@@ -283,7 +291,7 @@ export function createLocalCodeEditorController(options: {content: string; ext: 
     },
     setDark(value) {
       dark = value
-      if (everActivated && alive()) void evaluate(`window.__localCodeEditor.setTheme(${value}); return true`).catch(fail)
+      if (activationVerified && alive()) void evaluate(`window.__localCodeEditor.setTheme(${value}); return true`).catch(() => {})
     },
     async jumpToLine(lineNo) {
       if (!alive() || !activationVerified) return null

@@ -9,7 +9,6 @@ import {
   Button,
   Capsule,
   HStack,
-  Image,
   List,
   NavigationLink,
   ProgressView,

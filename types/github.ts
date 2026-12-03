@@ -463,7 +463,7 @@ export interface GitHubBranchCompare {
   totalCommits: number
   commits: GitHubCommitSummary[]
   filesCount: number
-  files?: GitHubCommitFile[]
+  files: GitHubCommitFile[]
 }
 
 export interface GitHubPullReviewComment {

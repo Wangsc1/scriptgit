@@ -97,28 +97,75 @@ function parseQueryParams(rawUrl: string): Record<string, string> {
   return out
 }
 
+const GIST_RESERVED_SEGS = new Set([
+  "archive",
+  "discover",
+  "download",
+  "forked",
+  "forks",
+  "join",
+  "login",
+  "logout",
+  "mine",
+  "new",
+  "public",
+  "raw",
+  "revisions",
+  "search",
+  "settings",
+  "signup",
+  "stargazers",
+  "starred",
+])
+
+function isLikelyGistId(seg: string): boolean {
+  return /^(?:[0-9a-f]{16,64}|\d{1,20})$/i.test(seg)
+}
+
 /** 从分享的 URL 或文本中识别可直达的 GitHub 目标页面 */
 export function parseGitHubShareInput(raw: string): GitHubRouteTarget | null {
   const candidate = extractCandidateUrl(raw)
   if (!candidate) return null
 
-  // 1. Gist URL: https://gist.github.com/[user/]<gistId>
-  const gistMatch = candidate.match(
-    /^https?:\/\/gist\.github\.com\/(?:([^/?#]+)\/)?([A-Za-z0-9_-]+)(?:[/?#]|$)/i
-  )
-  if (gistMatch) {
-    const ownerSeg = gistMatch[1]
-    const idSeg = gistMatch[2]
-    const isLikelyGistId = /^[0-9a-f]{20,64}$/i.test(idSeg) || /^\d{5,20}$/.test(idSeg)
-    if (ownerSeg) {
-      if (idSeg && idSeg !== "." && idSeg !== ".." && idSeg.length >= 6) {
-        return { kind: "gist", gistId: idSeg }
+  // 1. Gist URL: https://gist.github.com/[user/]<gistId>[/revisions|/raw|...]
+  const gistHostMatch = candidate.match(/^https?:\/\/gist\.github\.com\/([^?#]+)/i)
+  if (gistHostMatch) {
+    const segs = gistHostMatch[1]
+      .replace(/\/+$/, "")
+      .split("/")
+      .map((s) => safeDecodeSegment(s.trim()))
+      .filter(Boolean)
+    if (segs.length === 0 || segs.some((s) => s === "." || s === "..")) return null
+
+    const first = segs[0]
+    const firstLower = first.toLowerCase()
+    if (segs.length === 1) {
+      if (isLikelyGistId(first)) {
+        return { kind: "gist", gistId: first }
       }
-    } else if (isLikelyGistId) {
-      return { kind: "gist", gistId: idSeg }
-    } else if (idSeg && idSeg !== "." && idSeg !== ".." && !RESERVED_TOP_PATHS.has(idSeg.toLowerCase())) {
-      return { kind: "profile", login: idSeg }
+      if (!GIST_RESERVED_SEGS.has(firstLower) && !RESERVED_TOP_PATHS.has(firstLower)) {
+        return { kind: "profile", login: first }
+      }
+      return null
     }
+
+    // 无 owner 的两段/多段子路径，如 https://gist.github.com/<gistId>/revisions
+    if (isLikelyGistId(first)) {
+      return { kind: "gist", gistId: first }
+    }
+
+    // 带 owner 的路径，如 https://gist.github.com/<user>/<gistId>[/revisions]
+    const second = segs[1]
+    const secondLower = second.toLowerCase()
+    if (
+      !GIST_RESERVED_SEGS.has(firstLower) &&
+      !RESERVED_TOP_PATHS.has(firstLower) &&
+      !GIST_RESERVED_SEGS.has(secondLower) &&
+      isLikelyGistId(second)
+    ) {
+      return { kind: "gist", gistId: second }
+    }
+    return null
   }
 
   // 2. GitHub 主站 URL

@@ -7,7 +7,6 @@
 import {
   Button,
   HStack,
-  Image,
   List,
   NavigationLink,
   Picker,
@@ -34,7 +33,6 @@ import {
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
-  COLOR_ORANGE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
@@ -98,8 +96,9 @@ export function RefComparePage({
     }
   }, [fullName, baseRef, headRef])
 
+  const compareFiles = result?.files ?? []
   const parsedDiffs = useMemo(
-    () => (result ? result.files.map((f) => ({ file: f, diff: parseUnifiedPatchToFileDiff(f) })) : []),
+    () => compareFiles.map((f) => ({ file: f, diff: parseUnifiedPatchToFileDiff(f) })),
     [result]
   )
 
@@ -151,14 +150,14 @@ export function RefComparePage({
             </Text>
             <HStack alignment="center" spacing={10}>
               <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                共 {result.totalCommits} 个提交 · {result.files.length} 个改动文件
+                共 {result.totalCommits} 个提交 · {compareFiles.length} 个改动文件
               </Text>
               <Spacer />
               <Text font="caption" foregroundStyle={COLOR_GREEN}>
-                +{result.files.reduce((s, f) => s + f.additions, 0)}
+                +{compareFiles.reduce((s, f) => s + f.additions, 0)}
               </Text>
               <Text font="caption" foregroundStyle={COLOR_RED}>
-                -{result.files.reduce((s, f) => s + f.deletions, 0)}
+                -{compareFiles.reduce((s, f) => s + f.deletions, 0)}
               </Text>
             </HStack>
           </Section>
@@ -168,7 +167,7 @@ export function RefComparePage({
               value={mode}
               options={[
                 { value: "commits" as const, title: `提交（${result.commits.length}）` },
-                { value: "changes" as const, title: `文件 Diff（${result.files.length}）` },
+                { value: "changes" as const, title: `文件 Diff（${compareFiles.length}）` },
               ]}
               onChanged={setMode}
             />

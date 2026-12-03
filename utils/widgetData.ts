@@ -365,7 +365,7 @@ export async function loadWidgetSnapshot(options?: {
         ...unreadList,
         ...notifications
           .filter((old) => !unreadIdSet.has(old.id))
-          .map((old) => (old.unread ? { ...old, unread: false } : old)),
+          .map((old) => (!hasMoreUnread && old.unread ? { ...old, unread: false } : old)),
       ].slice(0, 50)
       notifications = mergedNotifs
       try { writeCachedNotifications(mergedNotifs) } catch { /* 忽略 */ }

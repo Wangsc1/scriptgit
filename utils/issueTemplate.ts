@@ -99,7 +99,7 @@ export function parseYamlIssueTemplate(raw: string): ParsedIssueTemplate {
       curPlaceholder = unquoteYaml(kvText.replace(/^placeholder\s*:/i, ""))
     } else if (/^description\s*:/i.test(kvText)) {
       const rest = kvText.replace(/^description\s*:/i, "").trim()
-      if (rest === "|" || rest === ">" || rest === "|-" || rest === ">-") {
+      if (/^[|>][+-]?\d*$/.test(rest)) {
         inBlockScalar = true
         blockIndent = baseLineIndent + 2
         blockTarget = "description"
@@ -109,7 +109,7 @@ export function parseYamlIssueTemplate(raw: string): ParsedIssueTemplate {
       }
     } else if (/^value\s*:/i.test(kvText)) {
       const rest = kvText.replace(/^value\s*:/i, "").trim()
-      if (rest === "|" || rest === ">" || rest === "|-" || rest === ">-") {
+      if (/^[|>][+-]?\d*$/.test(rest)) {
         inBlockScalar = true
         blockIndent = baseLineIndent + 2
         blockTarget = "value"
@@ -199,7 +199,7 @@ export function parseYamlIssueTemplate(raw: string): ParsedIssueTemplate {
     }
 
     if (inOptions) {
-      if (indent > optionsIndent && trimmed.startsWith("- ")) {
+      if (indent >= optionsIndent && trimmed.startsWith("- ")) {
         const opt = unquoteYaml(trimmed.slice(2))
         if (opt && !/^label\s*:/i.test(opt)) curOptions.push(opt)
         else if (/^label\s*:/i.test(opt)) curOptions.push(unquoteYaml(opt.replace(/^label\s*:/i, "")))

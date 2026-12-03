@@ -127,11 +127,13 @@ function DiscussionDetailPage({
   number,
   isArchived,
   canRepoWrite,
+  onSummaryPatch,
 }: {
   fullName: string
   number: number
   isArchived: boolean
   canRepoWrite: boolean
+  onSummaryPatch?: (patch: Partial<GitHubDiscussionSummary>) => void
 }) {
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [detail, setDetail] = useState<GitHubDiscussionDetail | null>(null)
@@ -142,6 +144,7 @@ function DiscussionDetailPage({
   const previewSeqRef = useRef(0)
   const reqSeqRef = useRef(0)
   const aliveRef = useRef(true)
+  const pendingUpvotesRef = useRef<Set<string>>(new Set())
 
   const canInteract = hasToken() && !isArchived
   const currentLogin = (getVerifiedUser()?.login || "").toLowerCase()
@@ -153,6 +156,11 @@ function DiscussionDetailPage({
   )
 
   async function load() {
+    if (!hasToken()) {
+      setLoading(false)
+      setError(null)
+      return
+    }
     const seq = ++reqSeqRef.current
     setLoading(true)
     setError(null)
@@ -178,6 +186,9 @@ function DiscussionDetailPage({
 
   async function handleToggleDiscussionUpvote() {
     if (!detail || !canInteract) return
+    const lockKey = `disc:${detail.id}`
+    if (pendingUpvotesRef.current.has(lockKey)) return
+    pendingUpvotesRef.current.add(lockKey)
     try {
       const res = await toggleDiscussionUpvote(detail.id, Boolean(detail.viewerHasUpvoted))
       if (!aliveRef.current) return
@@ -186,13 +197,22 @@ function DiscussionDetailPage({
           ? { ...prev, upvoteCount: res.upvoteCount, viewerHasUpvoted: res.viewerHasUpvoted }
           : prev
       )
+      onSummaryPatch?.({
+        upvoteCount: res.upvoteCount,
+        viewerHasUpvoted: res.viewerHasUpvoted,
+      })
     } catch (e: any) {
       if (aliveRef.current) showToast("点赞操作失败：" + String(e?.message || e), "error")
+    } finally {
+      pendingUpvotesRef.current.delete(lockKey)
     }
   }
 
   async function handleToggleCommentUpvote(comment: GitHubDiscussionComment) {
     if (!detail || !canInteract) return
+    const lockKey = `comment:${comment.id}`
+    if (pendingUpvotesRef.current.has(lockKey)) return
+    pendingUpvotesRef.current.add(lockKey)
     try {
       const res = await toggleDiscussionUpvote(comment.id, Boolean(comment.viewerHasUpvoted))
       if (!aliveRef.current) return
@@ -210,6 +230,8 @@ function DiscussionDetailPage({
       )
     } catch (e: any) {
       if (aliveRef.current) showToast("点赞评论失败：" + String(e?.message || e), "error")
+    } finally {
+      pendingUpvotesRef.current.delete(lockKey)
     }
   }
 
@@ -262,6 +284,7 @@ function DiscussionDetailPage({
             : prev
         )
       }
+      onSummaryPatch?.({ commentsCount: (detail.commentsCount || 0) + 1 })
       showToast("回复已发送", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("回复失败：" + String(e?.message || e), "error")
@@ -291,6 +314,7 @@ function DiscussionDetailPage({
             }
           : prev
       )
+      onSummaryPatch?.({ answered: true })
       showToast("已标记为最佳答案", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("标记失败：" + String(e?.message || e), "error")
@@ -335,7 +359,21 @@ function DiscussionDetailPage({
         ) : undefined,
       }}
     >
-      {error ? (
+      {!hasToken() ? (
+        <Section>
+          <VStack alignment="leading" spacing={6} padding={{ vertical: 4 }}>
+            <HStack alignment="center" spacing={6}>
+              <Image systemName="key.fill" font={14} foregroundStyle={COLOR_ACCENT} />
+              <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                需要配置 GitHub Token
+              </Text>
+            </HStack>
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+              查看与回复 Discussions 需要配置 GitHub Token（GraphQL 接口要求鉴权），请先前往「设置」页配置。
+            </Text>
+          </VStack>
+        </Section>
+      ) : error ? (
         <Section>
           <Text foregroundStyle={COLOR_RED}>加载失败：{error}</Text>
         </Section>
@@ -605,11 +643,19 @@ export function DiscussionsPage({
   }
 
   async function load(reset = true, categoryOverride?: string) {
-    const seq = ++listReqRef.current
+    if (!hasToken()) {
+      setLoading(false)
+      setLoadingMore(false)
+      setError(null)
+      return
+    }
+    if (!reset && (loading || loadingMore)) return
+    const seq = reset ? ++listReqRef.current : listReqRef.current
     const activeCat = categoryOverride !== undefined ? categoryOverride : selectedCategoryId
     const pageCursor = reset ? null : cursor
     if (reset) {
       setLoading(true)
+      setLoadingMore(false)
       setError(null)
     } else {
       setLoadingMore(true)
@@ -631,7 +677,7 @@ export function DiscussionsPage({
       if (aliveRef.current && seq === listReqRef.current) setError(String(e?.message || e))
     } finally {
       if (aliveRef.current && seq === listReqRef.current) {
-        setLoading(false)
+        if (reset) setLoading(false)
         setLoadingMore(false)
       }
     }
@@ -731,6 +777,12 @@ export function DiscussionsPage({
             number={selectedNumber}
             isArchived={isArchived}
             canRepoWrite={canRepoWrite}
+            onSummaryPatch={(patch) => {
+              const targetNum = selectedNumber
+              setItems((prev) =>
+                prev.map((d) => (d.number === targetNum ? { ...d, ...patch } : d))
+              )
+            }}
           />
         ) : <Text />,
       }}
@@ -770,7 +822,21 @@ export function DiscussionsPage({
         </Section>
       ) : null}
 
-      {error ? (
+      {!hasToken() ? (
+        <Section>
+          <VStack alignment="leading" spacing={6} padding={{ vertical: 4 }}>
+            <HStack alignment="center" spacing={6}>
+              <Image systemName="key.fill" font={14} foregroundStyle={COLOR_ACCENT} />
+              <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                需要配置 GitHub Token
+              </Text>
+            </HStack>
+            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+              GitHub Discussions 依赖 GraphQL API，请先前往「设置」页配置个人访问令牌（Token）后再浏览与参与社区讨论。
+            </Text>
+          </VStack>
+        </Section>
+      ) : error ? (
         <Section>
           <Text foregroundStyle={COLOR_RED}>加载失败：{error}</Text>
         </Section>
