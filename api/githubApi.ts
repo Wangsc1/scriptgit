@@ -2266,14 +2266,39 @@ export async function listRepoCommits(
   if (options.author && options.author.trim()) {
     params.push(`author=${encodeURIComponent(options.author.trim())}`)
   }
-  const data = await ghFetch(
+  const { data, link } = await ghFetchWithLink(
     `/repos/${encodeRepo(fullName)}/commits?${params.join("&")}`,
     { requireToken: false }
   )
   if (!Array.isArray(data)) return { commits: [], hasMore: false }
   return {
     commits: data.map(mapCommitSummary),
-    hasMore: data.length >= perPage,
+    hasMore: hasMoreFromLink(link, data.length, perPage),
+  }
+}
+
+/** 精准查询指定分支 / 文件路径 / 作者筛选下的真实提交总数（轻量 per_page=1 + Link rel="last"） */
+export async function getRepoCommitsCount(
+  fullName: string,
+  options: { sha?: string; path?: string; author?: string } = {}
+): Promise<number | null> {
+  const params = ["per_page=1"]
+  if (options.sha) params.push(`sha=${encodeURIComponent(options.sha)}`)
+  if (options.path) params.push(`path=${encodeURIComponent(options.path)}`)
+  if (options.author && options.author.trim()) {
+    params.push(`author=${encodeURIComponent(options.author.trim())}`)
+  }
+  try {
+    const { data, link } = await ghFetchWithLink(
+      `/repos/${encodeRepo(fullName)}/commits?${params.join("&")}`,
+      { requireToken: false }
+    )
+    if (!Array.isArray(data)) return null
+    const lastPage = parseLastPageFromLink(link)
+    return lastPage !== null ? lastPage : data.length
+  } catch (e: any) {
+    if (e?.status === 409) return 0
+    return null
   }
 }
 

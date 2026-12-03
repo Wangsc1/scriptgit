@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.69')
+    assert.equal(pkg.version, '2.70')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -2065,6 +2065,10 @@ async function main() {
       assert.deepEqual(unexpectedUndefs, [], 'Zero undefined identifiers across entire codebase')
       const ghMarkSrc = fs.readFileSync(path.join(root, 'components/GitHubMarkIcon.tsx'), 'utf8')
       assert.ok(ghMarkSrc.includes('resizable') && ghMarkSrc.includes('viewBox="0 0 24 24"'), 'GitHubMarkIcon sets resizable and standard non-negative viewBox')
+      // (31) v2.70 提交历史页精确显示总提交数（getRepoCommitsCount）
+      assert.equal(typeof apiMod.getRepoCommitsCount, 'function', 'api/githubApi.ts exports getRepoCommitsCount')
+      const commitsPageSrc = fs.readFileSync(path.join(root, 'pages/RemoteCommitsPage.tsx'), 'utf8')
+      assert.ok(commitsPageSrc.includes('getRepoCommitsCount') && commitsPageSrc.includes('totalCount'), 'RemoteCommitsPage displays exact total commits count')
     }
   })
 

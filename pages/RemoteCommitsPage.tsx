@@ -27,9 +27,11 @@ import {
 } from "scripting"
 import {
   getCommitCheckStatuses,
+  getRepoCommitsCount,
   listRepoBranches,
   listRepoCommits,
 } from "../api/githubApi"
+import { getRepoSnapshot } from "../services/detailCache"
 import type {
   CommitCheckState,
   CommitCheckStatusMap,
@@ -69,6 +71,14 @@ export function RemoteCommitsPage({
   const [branches, setBranches] = useState<string[]>([])
   const [branch, setBranch] = useState(initialBranch)
   const [commits, setCommits] = useState<GitHubCommitSummary[]>([])
+  const [totalCount, setTotalCount] = useState<number | null>(() => {
+    if (filePath) return null
+    const snap = getRepoSnapshot(fullName)
+    if (snap && snap.summary?.commitsCount != null && (!initialBranch || snap.branch === initialBranch)) {
+      return snap.summary.commitsCount
+    }
+    return null
+  })
   const [checks, setChecks] = useState<CommitCheckStatusMap>({})
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -101,6 +111,7 @@ export function RemoteCommitsPage({
       setBranches(names)
       if (names.length === 0 && !initialBranch) {
         setCommits([])
+        setTotalCount(0)
         setHasMore(false)
         setLoading(false)
         return
@@ -134,20 +145,39 @@ export function RemoteCommitsPage({
       setLoadingMore(true)
     }
     try {
-      const res = await listRepoCommits(fullName, {
+      const listPromise = listRepoCommits(fullName, {
         sha: targetBranch || undefined,
         path: filePath || undefined,
         author: effectiveAuthor || undefined,
         page: nextPage,
         perPage: 25,
       })
+      const countPromise = reset
+        ? getRepoCommitsCount(fullName, {
+            sha: targetBranch || undefined,
+            path: filePath || undefined,
+            author: effectiveAuthor || undefined,
+          })
+        : Promise.resolve(undefined)
+      const [res, exactCount] = await Promise.all([listPromise, countPromise])
       if (!aliveRef.current || seq !== reqRef.current) return
       setPage(nextPage)
       setHasMore(res.hasMore)
+      if (reset) {
+        if (!res.hasMore) {
+          setTotalCount(res.commits.length)
+        } else if (typeof exactCount === "number") {
+          setTotalCount(exactCount)
+        } else {
+          setTotalCount(null)
+        }
+      }
       setCommits((prev) => {
         if (reset) return res.commits
         const seen = new Set(prev.map((c) => c.sha))
-        return prev.concat(res.commits.filter((c) => !seen.has(c.sha)))
+        const nextList = prev.concat(res.commits.filter((c) => !seen.has(c.sha)))
+        if (!res.hasMore) setTotalCount(nextList.length)
+        return nextList
       })
       const shas = res.commits.map((c) => c.sha)
       if (shas.length > 0) {
@@ -163,6 +193,7 @@ export function RemoteCommitsPage({
       if (aliveRef.current && seq === reqRef.current) {
         if (e?.status === 409 || /Git Repository is empty/i.test(String(e?.message || ""))) {
           setCommits([])
+          setTotalCount(0)
           setHasMore(false)
           setError(null)
         } else {
@@ -233,7 +264,11 @@ export function RemoteCommitsPage({
       <Section
         header={
           <HStack alignment="center">
-            <Text>提交（{visibleCommits.length}{hasMore ? "+" : ""}）</Text>
+            <Text>
+              {query.trim()
+                ? `提交（匹配 ${visibleCommits.length}${totalCount != null ? ` / 共 ${totalCount}` : ""}）`
+                : `提交（${totalCount != null ? totalCount : `${commits.length}${hasMore ? "+" : ""}`}）`}
+            </Text>
             <Spacer />
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
               {branch || "默认分支"}
