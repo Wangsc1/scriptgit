@@ -75,7 +75,10 @@ import type {
   GitHubRelease,
   GitHubReleaseAsset,
   GitHubGist,
+  GitHubGistComment,
   GitHubGistFile,
+  GitHubGistFork,
+  GitHubGistRevision,
   GitHubNotification,
   NotificationActivity,
 } from "../types/github"
@@ -2551,16 +2554,32 @@ function mapGist(data: any): GitHubGist {
       content: typeof f.content === "string" ? f.content : undefined,
     }))
     .sort((a, b) => a.filename.localeCompare(b.filename))
+  const forkOfRaw = data.fork_of && typeof data.fork_of === "object" ? data.fork_of : null
+  const historyList = Array.isArray(data.history) ? data.history : null
+  const forksList = Array.isArray(data.forks) ? data.forks : null
   return {
     id: String(data.id || ""),
     description: String(data.description || ""),
     public: !!data.public,
     htmlUrl: String(data.html_url || ""),
+    gitPullUrl: data.git_pull_url ? String(data.git_pull_url) : undefined,
+    gitPushUrl: data.git_push_url ? String(data.git_push_url) : undefined,
     createdAt: String(data.created_at || ""),
     updatedAt: String(data.updated_at || data.created_at || ""),
     comments: Number(data.comments || 0),
     owner: mapActor(data.owner),
     files,
+    forkOf: forkOfRaw?.id
+      ? {
+          id: String(forkOfRaw.id),
+          ownerLogin: String(forkOfRaw.owner?.login || ""),
+          description: String(forkOfRaw.description || ""),
+          htmlUrl: String(forkOfRaw.html_url || `https://gist.github.com/${forkOfRaw.id}`),
+        }
+      : null,
+    forksCount: forksList ? forksList.length : undefined,
+    historyCount: historyList ? historyList.length : undefined,
+    latestVersion: historyList?.[0]?.version ? String(historyList[0].version) : undefined,
   }
 }
 
@@ -2569,11 +2588,45 @@ export async function listMyGists(
   page = 1,
   perPage = 30
 ): Promise<{ gists: GitHubGist[]; hasMore: boolean }> {
-  const data = await ghFetch(`/gists?per_page=${perPage}&page=${page}`)
+  const { data, link } = await ghFetchWithLink(`/gists?per_page=${perPage}&page=${page}`)
   if (!Array.isArray(data)) return { gists: [], hasMore: false }
   return {
     gists: data.map(mapGist),
-    hasMore: data.length >= perPage,
+    hasMore: hasMoreFromLink(link, data.length, perPage),
+  }
+}
+
+/** 分页发现全网最新公开 Gist（对应 gist.github.com/discover） */
+export async function listPublicGists(
+  page = 1,
+  perPage = 30
+): Promise<{ gists: GitHubGist[]; hasMore: boolean }> {
+  const { data, link } = await ghFetchWithLink(`/gists/public?per_page=${perPage}&page=${page}`, {
+    requireToken: false,
+  })
+  if (!Array.isArray(data)) return { gists: [], hasMore: false }
+  return {
+    gists: data.map(mapGist),
+    hasMore: hasMoreFromLink(link, data.length, perPage),
+  }
+}
+
+/** 分页拉取指定用户的公开 Gist 列表 */
+export async function listUserGists(
+  username: string,
+  page = 1,
+  perPage = 30
+): Promise<{ gists: GitHubGist[]; hasMore: boolean }> {
+  const clean = username.trim()
+  if (!clean) throw new Error("用户名不能为空")
+  const { data, link } = await ghFetchWithLink(
+    `/users/${encodeURIComponent(clean)}/gists?per_page=${perPage}&page=${page}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { gists: [], hasMore: false }
+  return {
+    gists: data.map(mapGist),
+    hasMore: hasMoreFromLink(link, data.length, perPage),
   }
 }
 
@@ -2641,9 +2694,9 @@ export async function listStarredGists(
   page = 1,
   perPage = 30
 ): Promise<{ gists: GitHubGist[]; hasMore: boolean }> {
-  const data = await ghFetch(`/gists/starred?per_page=${perPage}&page=${page}`)
+  const { data, link } = await ghFetchWithLink(`/gists/starred?per_page=${perPage}&page=${page}`)
   if (!Array.isArray(data)) return { gists: [], hasMore: false }
-  return { gists: data.map(mapGist), hasMore: data.length >= perPage }
+  return { gists: data.map(mapGist), hasMore: hasMoreFromLink(link, data.length, perPage) }
 }
 
 /** 查询当前账号是否已为目标 Gist 点星标 */
@@ -2672,6 +2725,189 @@ export async function unstarGist(gistId: string): Promise<void> {
   const id = gistId.trim()
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
   await ghFetch(`/gists/${encodeURIComponent(id)}/star`, { method: "DELETE" })
+}
+
+function mapGistComment(data: any): GitHubGistComment {
+  return {
+    id: Number(data?.id || 0),
+    body: String(data?.body || ""),
+    createdAt: String(data?.created_at || ""),
+    updatedAt: String(data?.updated_at || data?.created_at || ""),
+    authorAssociation: String(data?.author_association || ""),
+    user: mapActor(data?.user),
+  }
+}
+
+/** 分页拉取 Gist 评论列表 */
+export async function listGistComments(
+  gistId: string,
+  page = 1,
+  perPage = 30
+): Promise<{ comments: GitHubGistComment[]; hasMore: boolean }> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  const { data, link } = await ghFetchWithLink(
+    `/gists/${encodeURIComponent(id)}/comments?per_page=${perPage}&page=${page}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { comments: [], hasMore: false }
+  return {
+    comments: data.map(mapGistComment),
+    hasMore: hasMoreFromLink(link, data.length, perPage),
+  }
+}
+
+/** 发表 Gist 评论 */
+export async function createGistComment(gistId: string, body: string): Promise<GitHubGistComment> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  const trimmed = body.trim()
+  if (!trimmed) throw new Error("评论内容不能为空")
+  const data = await ghFetch(`/gists/${encodeURIComponent(id)}/comments`, {
+    method: "POST",
+    body: { body: trimmed },
+  })
+  return mapGistComment(data)
+}
+
+/** 编辑自己的 Gist 评论 */
+export async function updateGistComment(
+  gistId: string,
+  commentId: number,
+  body: string
+): Promise<GitHubGistComment> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  const trimmed = body.trim()
+  if (!trimmed) throw new Error("评论内容不能为空")
+  const data = await ghFetch(`/gists/${encodeURIComponent(id)}/comments/${commentId}`, {
+    method: "PATCH",
+    body: { body: trimmed },
+  })
+  return mapGistComment(data)
+}
+
+/** 删除 Gist 评论 */
+export async function deleteGistComment(gistId: string, commentId: number): Promise<void> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  await ghFetch(`/gists/${encodeURIComponent(id)}/comments/${commentId}`, { method: "DELETE" })
+}
+
+/** 分页拉取 Gist 修订历史（Revisions） */
+export async function listGistCommits(
+  gistId: string,
+  page = 1,
+  perPage = 30
+): Promise<{ revisions: GitHubGistRevision[]; hasMore: boolean }> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  const { data, link } = await ghFetchWithLink(
+    `/gists/${encodeURIComponent(id)}/commits?per_page=${perPage}&page=${page}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { revisions: [], hasMore: false }
+  const revisions: GitHubGistRevision[] = data.map((item: any) => ({
+    version: String(item?.version || ""),
+    committedAt: String(item?.committed_at || ""),
+    url: String(item?.url || ""),
+    user: mapActor(item?.user),
+    changeStatus: {
+      total: Number(item?.change_status?.total || 0),
+      additions: Number(item?.change_status?.additions || 0),
+      deletions: Number(item?.change_status?.deletions || 0),
+    },
+  }))
+  return {
+    revisions,
+    hasMore: hasMoreFromLink(link, data.length, perPage),
+  }
+}
+
+/** 读取 Gist 某个历史修订版本的完整文件快照 */
+export async function getGistRevision(gistId: string, sha: string): Promise<GitHubGist> {
+  const id = gistId.trim()
+  const rev = sha.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  if (!/^[a-fA-F0-9]{4,64}$/.test(rev)) throw new Error("修订版本号无效")
+  const data = await ghFetch(`/gists/${encodeURIComponent(id)}/${encodeURIComponent(rev)}`, {
+    requireToken: false,
+  })
+  return mapGist(data)
+}
+
+/** 分页拉取 Gist 的 Forks 列表 */
+export async function listGistForks(
+  gistId: string,
+  page = 1,
+  perPage = 30
+): Promise<{ forks: GitHubGistFork[]; hasMore: boolean }> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  const { data, link } = await ghFetchWithLink(
+    `/gists/${encodeURIComponent(id)}/forks?per_page=${perPage}&page=${page}`,
+    { requireToken: false }
+  )
+  if (!Array.isArray(data)) return { forks: [], hasMore: false }
+  const forks: GitHubGistFork[] = data.map((item: any) => ({
+    id: String(item?.id || ""),
+    htmlUrl: String(item?.html_url || `https://gist.github.com/${item?.id || ""}`),
+    createdAt: String(item?.created_at || ""),
+    updatedAt: String(item?.updated_at || item?.created_at || ""),
+    user: mapActor(item?.owner || item?.user),
+  }))
+  return {
+    forks,
+    hasMore: hasMoreFromLink(link, data.length, perPage),
+  }
+}
+
+/** Fork 他人的 Gist 到当前账号 */
+export async function forkGist(gistId: string): Promise<GitHubGist> {
+  const id = gistId.trim()
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Gist ID 无效")
+  const data = await ghFetch(`/gists/${encodeURIComponent(id)}/forks`, { method: "POST" })
+  return mapGist(data)
+}
+
+/** 读取被 GitHub 截断的 Gist Raw 全文（限制 1.5 MiB 防内存过大） */
+export async function fetchGistRawContent(rawUrl: string): Promise<string> {
+  const url = rawUrl.trim()
+  if (!/^https:\/\/gist\.githubusercontent\.com\//i.test(url)) {
+    throw new Error("无效的 Gist Raw 地址")
+  }
+  const res = await fetch(url, { headers: { Accept: "text/plain, */*" } })
+  if (!res.ok) throw new Error(`拉取 Raw 内容失败（HTTP ${res.status}）`)
+  const len = Number(res.headers.get("content-length") || 0)
+  if (len > 1.5 * 1024 * 1024) {
+    throw new Error("文件超过 1.5 MB，建议复制 Raw 链接在浏览器查看")
+  }
+  const text = await res.text()
+  if (text.length > 1.5 * 1024 * 1024) {
+    throw new Error("文件超过 1.5 MB，建议复制 Raw 链接在浏览器查看")
+  }
+  return text
+}
+
+/** 生成网页版 Gist Embed 嵌入脚本代码 */
+export function getGistEmbedCode(gistId: string, ownerLogin?: string): string {
+  const id = gistId.trim()
+  const owner = (ownerLogin || "").trim()
+  const src = owner
+    ? `https://gist.github.com/${encodeURIComponent(owner)}/${encodeURIComponent(id)}.js`
+    : `https://gist.github.com/${encodeURIComponent(id)}.js`
+  return `<script src="${src}"></script>`
+}
+
+/** 生成网页版 Gist ZIP 归档下载地址 */
+export function getGistZipDownloadUrl(gistId: string, ownerLogin?: string, sha?: string): string {
+  const id = gistId.trim()
+  const owner = (ownerLogin || "").trim()
+  const rev = (sha || "").trim()
+  if (owner && rev) {
+    return `https://gist.github.com/${encodeURIComponent(owner)}/${encodeURIComponent(id)}/archive/${encodeURIComponent(rev)}.zip`
+  }
+  return `https://gist.github.com/${encodeURIComponent(id)}/download`
 }
 
 // ===== GitHub Notifications（消息通知 / 收件箱）API =====

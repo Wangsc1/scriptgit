@@ -364,16 +364,58 @@ export interface GitHubGistFile {
   content?: string
 }
 
+export interface GitHubGistForkOf {
+  id: string
+  ownerLogin: string
+  description: string
+  htmlUrl: string
+}
+
 export interface GitHubGist {
   id: string
   description: string
   public: boolean
   htmlUrl: string
+  gitPullUrl?: string
+  gitPushUrl?: string
   createdAt: string
   updatedAt: string
   comments: number
   owner: GitHubActor
   files: GitHubGistFile[]
+  forkOf?: GitHubGistForkOf | null
+  forksCount?: number
+  historyCount?: number
+  latestVersion?: string
+}
+
+export interface GitHubGistComment {
+  id: number
+  body: string
+  createdAt: string
+  updatedAt: string
+  authorAssociation: string
+  user: GitHubActor
+}
+
+export interface GitHubGistRevision {
+  version: string
+  committedAt: string
+  url: string
+  user: GitHubActor
+  changeStatus: {
+    total: number
+    additions: number
+    deletions: number
+  }
+}
+
+export interface GitHubGistFork {
+  id: string
+  htmlUrl: string
+  createdAt: string
+  updatedAt: string
+  user: GitHubActor
 }
 
 export interface GitHubNotification {

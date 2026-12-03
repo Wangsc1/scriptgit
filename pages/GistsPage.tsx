@@ -65,8 +65,10 @@ import { FormSheet } from "../components/FormSheet"
 import { FormRow } from "../components/FormRow"
 import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
+import { useObservableField } from "../hooks/useObservableField"
 import { useToast } from "../hooks/useToast"
 import { GistDetailPage } from "./GistDetailPage"
+import { GistExplorePage, type GistExploreMode } from "./GistExplorePage"
 import { relativeTime } from "../utils/format"
 import { ACTIVE_BORDER, CARD_BORDER, SOFT_BG } from "../constants/theme"
 import {
@@ -311,6 +313,172 @@ function GistRow({
   )
 }
 
+interface DraftGistFileItem {
+  id: number
+  filename: string
+  content: string
+}
+
+function CreateGistFileRow({
+  index,
+  canRemove,
+  initialFilename,
+  initialContent,
+  onChangeFilename,
+  onChangeContent,
+  onRemove,
+}: {
+  index: number
+  canRemove: boolean
+  initialFilename: string
+  initialContent: string
+  onChangeFilename: (v: string) => void
+  onChangeContent: (v: string) => void
+  onRemove: () => void
+}) {
+  const filename = useObservableField(initialFilename)
+  const content = useObservableField(initialContent)
+  return (
+    <Section
+      header={
+        <HStack alignment="center">
+          <Text>文件 {index + 1}</Text>
+          <Spacer />
+          {canRemove ? (
+            <Button title="移除" role="destructive" action={onRemove} />
+          ) : null}
+        </HStack>
+      }
+    >
+      <FormRow
+        label="文件名"
+        value={filename.value}
+        onChanged={(v) => {
+          filename.onChanged(v)
+          onChangeFilename(v)
+        }}
+        prompt="例如 notes.md"
+      />
+      <TextField
+        title="粘贴或输入代码/文本内容"
+        value={content.value}
+        onChanged={(v) => {
+          content.onChanged(v)
+          onChangeContent(v)
+        }}
+        axis="vertical"
+        lineLimit={{ min: 5, max: 14 }}
+      />
+    </Section>
+  )
+}
+
+function CreateGistSheet({
+  busy,
+  error,
+  onCancel,
+  onSubmit,
+}: {
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onSubmit: (payload: {
+    description: string
+    isPublic: boolean
+    files: Array<{ filename: string; content: string }>
+  }) => void
+}) {
+  const desc = useObservableField("")
+  const [isPublic, setIsPublic] = useState(false)
+  const nextIdRef = useRef(2)
+  const filesDataRef = useRef<Map<number, { filename: string; content: string }>>(
+    new Map([[1, { filename: "snippet.txt", content: "" }]])
+  )
+  const [fileIds, setFileIds] = useState<number[]>([1])
+
+  function handleAddFile() {
+    const id = nextIdRef.current++
+    filesDataRef.current.set(id, { filename: `file${fileIds.length + 1}.txt`, content: "" })
+    setFileIds((prev) => prev.concat(id))
+  }
+
+  function handleRemoveFile(id: number) {
+    if (fileIds.length <= 1) return
+    filesDataRef.current.delete(id)
+    setFileIds((prev) => prev.filter((item) => item !== id))
+  }
+
+  function handleConfirm() {
+    const files: Array<{ filename: string; content: string }> = []
+    for (const id of fileIds) {
+      const entry = filesDataRef.current.get(id)
+      if (entry) files.push({ filename: entry.filename, content: entry.content })
+    }
+    onSubmit({
+      description: desc.getValue(),
+      isPublic,
+      files,
+    })
+  }
+
+  return (
+    <FormSheet
+      navigationTitle="新建 Gist"
+      confirmTitle={busy ? "创建中…" : "创建"}
+      confirmDisabled={busy}
+      interactiveDismissDisabled={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={handleConfirm}
+    >
+      <Section>
+        <FormRow
+          label="描述"
+          value={desc.value}
+          onChanged={desc.onChanged}
+          prompt="可选描述"
+          multiline
+        />
+        <Toggle title="公开 Gist" value={isPublic} onChanged={setIsPublic} />
+      </Section>
+
+      {fileIds.map((id, idx) => {
+        const seed = filesDataRef.current.get(id) || { filename: "", content: "" }
+        return (
+          <CreateGistFileRow
+            key={id}
+            index={idx}
+            canRemove={fileIds.length > 1}
+            initialFilename={seed.filename}
+            initialContent={seed.content}
+            onChangeFilename={(v) => {
+              const cur = filesDataRef.current.get(id) || { filename: "", content: "" }
+              filesDataRef.current.set(id, { ...cur, filename: v })
+            }}
+            onChangeContent={(v) => {
+              const cur = filesDataRef.current.get(id) || { filename: "", content: "" }
+              filesDataRef.current.set(id, { ...cur, content: v })
+            }}
+            onRemove={() => handleRemoveFile(id)}
+          />
+        )
+      })}
+
+      <Section>
+        <Button
+          title="＋ 添加更多文件"
+          disabled={busy || fileIds.length >= 10}
+          action={handleAddFile}
+        />
+      </Section>
+    </FormSheet>
+  )
+}
+
+type GistsNavTarget =
+  | { kind: "detail"; gist: GitHubGist; starred: boolean }
+  | { kind: "explore"; mode: GistExploreMode }
+
 export function GistsPage() {
   const dismiss = Navigation.useDismiss()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
@@ -326,15 +494,11 @@ export function GistsPage() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
-  const [selectedGist, setSelectedGist] = useState<{ gist: GitHubGist; starred: boolean } | null>(null)
+  const [navTarget, setNavTarget] = useState<GistsNavTarget | null>(null)
   const [renderLimit, setRenderLimit] = useState(30)
 
   // 新建 Gist 表单
   const [showCreate, setShowCreate] = useState(false)
-  const [newDesc, setNewDesc] = useState("")
-  const [newFilename, setNewFilename] = useState("snippet.txt")
-  const [newContent, setNewContent] = useState("")
-  const [newPublic, setNewPublic] = useState(false)
   const [createBusy, setCreateBusy] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
@@ -543,7 +707,7 @@ export function GistsPage() {
       const nextBookmarks = upsertBookmarkedGist(detail)
       if (!aliveRef.current) return
       setBookmarked(nextBookmarks)
-      setSelectedGist({ gist: detail, starred: starredSet.has(detail.id) })
+      setNavTarget({ kind: "detail", gist: detail, starred: starredSet.has(detail.id) })
     } catch (e: any) {
       if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
     } finally {
@@ -551,38 +715,66 @@ export function GistsPage() {
     }
   }
 
-  async function handleCreateGist() {
-    const filename = newFilename.trim()
-    if (!filename) {
-      setCreateError("请输入文件名")
-      return
+  async function handleCreateGist(payload: {
+    description: string
+    isPublic: boolean
+    files: Array<{ filename: string; content: string }>
+  }) {
+    const filesMap: Record<string, { content: string }> = {}
+    const seen = new Set<string>()
+    for (const item of payload.files) {
+      const name = item.filename.trim()
+      if (!name) {
+        setCreateError("每个文件都必须填写文件名")
+        return
+      }
+      if (name.includes("/")) {
+        setCreateError(`文件名「${name}」不能包含斜杠 /`)
+        return
+      }
+      const key = name.toLowerCase()
+      if (seen.has(key)) {
+        setCreateError(`存在重复文件名「${name}」`)
+        return
+      }
+      seen.add(key)
+      if (!item.content) {
+        setCreateError(`文件「${name}」内容不能为空（GitHub Gist 不允许空文件）`)
+        return
+      }
+      filesMap[name] = { content: item.content }
     }
-    if (!newContent) {
-      setCreateError("文件内容不能为空")
+    if (Object.keys(filesMap).length === 0) {
+      setCreateError("请至少添加一个文件")
       return
     }
     setCreateBusy(true)
     setCreateError(null)
     try {
       const created = await createGist({
-        description: newDesc.trim(),
-        public: newPublic,
-        files: { [filename]: { content: newContent } },
+        description: payload.description.trim(),
+        public: payload.isPublic,
+        files: filesMap,
       })
       if (!aliveRef.current) return
       const next = [created, ...myGists.filter((g) => g.id !== created.id)]
       setMyGists(next)
       writeCachedGists(next)
       setShowCreate(false)
-      setNewDesc("")
-      setNewFilename("snippet.txt")
-      setNewContent("")
-      showToast("Gist 已创建", "success")
+      showToast(`Gist 已创建（${created.files.length} 个文件）`, "success")
     } catch (e: any) {
       if (aliveRef.current) setCreateError(String(e?.message || e))
     } finally {
       if (aliveRef.current) setCreateBusy(false)
     }
+  }
+
+  function handleForkCreated(forked: GitHubGist) {
+    setMyGists((prev) => {
+      const next = [forked, ...prev.filter((g) => g.id !== forked.id)]
+      try { writeCachedGists(next) } catch { /* 忽略 */ }
+      return next
+    })
   }
 
   function handleTogglePin(gist: GitHubGist) {
@@ -654,60 +846,71 @@ export function GistsPage() {
       refreshable={() => refreshGists(false)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
       navigationDestination={{
-        isPresented: selectedGist !== null,
-        onChanged: (presented: boolean) => { if (!presented) setSelectedGist(null) },
-        content: selectedGist ? (
-          <GistDetailPage
-            key={selectedGist.gist.id}
-            gistId={selectedGist.gist.id}
-            initialGist={selectedGist.gist}
-            initialStarred={selectedGist.starred}
-            onUpdated={(updated) => {
-              const hasDiff = (g: GitHubGist) =>
-                g.description !== updated.description ||
-                g.updatedAt !== updated.updatedAt ||
-                g.files.length !== updated.files.length ||
-                g.files.some((f, idx) => g.files[idx]?.filename !== f.filename)
-              setMyGists((prev) => {
-                const idx = prev.findIndex((g) => g.id === updated.id)
-                if (idx < 0 || !hasDiff(prev[idx])) return prev
-                const next = prev.slice()
-                next[idx] = updated
-                try { writeCachedGists(next) } catch { /* 忽略 */ }
-                return next
-              })
-              setStarredGists((prev) => {
-                const idx = prev.findIndex((g) => g.id === updated.id)
-                if (idx < 0 || !hasDiff(prev[idx])) return prev
-                const next = prev.slice()
-                next[idx] = updated
-                try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
-                return next
-              })
-            }}
-            onDeleted={(deletedId) => {
-              setMyGists((prev) => {
-                const next = prev.filter((g) => g.id !== deletedId)
-                try { writeCachedGists(next) } catch { /* 忽略 */ }
-                return next
-              })
-              setStarredGists((prev) => {
-                const next = prev.filter((g) => g.id !== deletedId)
-                try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
-                return next
-              })
-              setBookmarked(removeBookmarkedGist(deletedId))
-              setPinned(removePinnedGist(deletedId))
-            }}
-            onStarChanged={(targetId, nowStarred, nextGist) => {
-              setStarredGists((prev) => {
-                const filtered = prev.filter((g) => g.id !== targetId)
-                const next = nowStarred && nextGist ? [nextGist, ...filtered] : filtered
-                try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
-                return next
-              })
-            }}
-          />
+        isPresented: navTarget !== null,
+        onChanged: (presented: boolean) => { if (!presented) setNavTarget(null) },
+        content: navTarget ? (
+          navTarget.kind === "detail" ? (
+            <GistDetailPage
+              key={navTarget.gist.id}
+              gistId={navTarget.gist.id}
+              initialGist={navTarget.gist}
+              initialStarred={navTarget.starred}
+              onForkCreated={handleForkCreated}
+              onUpdated={(updated) => {
+                const hasDiff = (g: GitHubGist) =>
+                  g.description !== updated.description ||
+                  g.updatedAt !== updated.updatedAt ||
+                  g.comments !== updated.comments ||
+                  g.files.length !== updated.files.length ||
+                  g.files.some((f, idx) => g.files[idx]?.filename !== f.filename)
+                setMyGists((prev) => {
+                  const idx = prev.findIndex((g) => g.id === updated.id)
+                  if (idx < 0 || !hasDiff(prev[idx])) return prev
+                  const next = prev.slice()
+                  next[idx] = updated
+                  try { writeCachedGists(next) } catch { /* 忽略 */ }
+                  return next
+                })
+                setStarredGists((prev) => {
+                  const idx = prev.findIndex((g) => g.id === updated.id)
+                  if (idx < 0 || !hasDiff(prev[idx])) return prev
+                  const next = prev.slice()
+                  next[idx] = updated
+                  try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
+                  return next
+                })
+              }}
+              onDeleted={(deletedId) => {
+                setMyGists((prev) => {
+                  const next = prev.filter((g) => g.id !== deletedId)
+                  try { writeCachedGists(next) } catch { /* 忽略 */ }
+                  return next
+                })
+                setStarredGists((prev) => {
+                  const next = prev.filter((g) => g.id !== deletedId)
+                  try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
+                  return next
+                })
+                setBookmarked(removeBookmarkedGist(deletedId))
+                setPinned(removePinnedGist(deletedId))
+              }}
+              onStarChanged={(targetId, nowStarred, nextGist) => {
+                setStarredGists((prev) => {
+                  const filtered = prev.filter((g) => g.id !== targetId)
+                  const next = nowStarred && nextGist ? [nextGist, ...filtered] : filtered
+                  try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
+                  return next
+                })
+              }}
+            />
+          ) : (
+            <GistExplorePage
+              key={`explore:${navTarget.mode}`}
+              initialMode={navTarget.mode}
+              onBookmarked={() => setBookmarked(readBookmarkedGists())}
+              onForkCreated={handleForkCreated}
+            />
+          )
         ) : <Text />,
       }}
       toast={
@@ -724,32 +927,14 @@ export function GistsPage() {
       sheet={{
         isPresented: showCreate,
         onChanged: (presented: boolean) => { if (!presented && !createBusy) setShowCreate(false) },
-        content: (
-          <FormSheet
-            navigationTitle="新建 Gist"
-            confirmTitle={createBusy ? "创建中…" : "创建"}
-            confirmDisabled={createBusy || !newFilename.trim() || !newContent}
-            interactiveDismissDisabled={createBusy}
+        content: showCreate ? (
+          <CreateGistSheet
+            busy={createBusy}
             error={createError}
             onCancel={() => setShowCreate(false)}
-            onConfirm={handleCreateGist}
-          >
-            <Section>
-              <FormRow label="文件名" value={newFilename} onChanged={setNewFilename} prompt="例如 notes.md" />
-              <FormRow label="描述" value={newDesc} onChanged={setNewDesc} prompt="可选描述" multiline />
-              <Toggle title="公开 Gist" value={newPublic} onChanged={setNewPublic} />
-            </Section>
-            <Section header={<Text>文件内容</Text>}>
-              <TextField
-                title="粘贴或输入代码/文本内容"
-                value={newContent}
-                onChanged={setNewContent}
-                axis="vertical"
-                lineLimit={{ min: 6, max: 16 }}
-              />
-            </Section>
-          </FormSheet>
-        ),
+            onSubmit={(payload) => void handleCreateGist(payload)}
+          />
+        ) : <></>,
       }}
       alert={{
         title: pendingDelete
@@ -795,6 +980,16 @@ export function GistsPage() {
                   action={() => { setCreateError(null); setShowCreate(true) }}
                 />
               ) : null}
+              <Button
+                title="发现公开 Gist"
+                systemImage="globe"
+                action={() => setNavTarget({ kind: "explore", mode: "discover" })}
+              />
+              <Button
+                title="按用户名查看 Gist"
+                systemImage="person.crop.circle.badge.magnifyingglass"
+                action={() => setNavTarget({ kind: "explore", mode: "user" })}
+              />
               <Button
                 title="打开任意 Gist（ID / 链接）"
                 systemImage="magnifyingglass"
@@ -845,13 +1040,22 @@ export function GistsPage() {
             <Text font="subheadline" foregroundStyle={COLOR_SECONDARY_LABEL} multilineTextAlignment="center">
               在底部「设置」页配置带 gist 权限的 Token 后，即可直接管理你的公开、私密与星标 Gist。
             </Text>
-            <Button buttonStyle="plain" action={() => void handleOpenAnyGist()}>
-              <ZStack alignment="center" background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}>
-                <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} padding={{ horizontal: 16, vertical: 10 }}>
-                  先浏览公开 Gist（ID / 链接）
-                </Text>
-              </ZStack>
-            </Button>
+            <HStack spacing={10}>
+              <Button buttonStyle="plain" action={() => setNavTarget({ kind: "explore", mode: "discover" })}>
+                <ZStack alignment="center" background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}>
+                  <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} padding={{ horizontal: 14, vertical: 10 }}>
+                    发现公开 Gist
+                  </Text>
+                </ZStack>
+              </Button>
+              <Button buttonStyle="plain" action={() => void handleOpenAnyGist()}>
+                <ZStack alignment="center" background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.tile} />}>
+                  <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_LABEL} padding={{ horizontal: 14, vertical: 10 }}>
+                    按 ID / 链接打开
+                  </Text>
+                </ZStack>
+              </Button>
+            </HStack>
           </VStack>
         </Section>
       ) : (
@@ -958,7 +1162,7 @@ export function GistsPage() {
                   <Button
                     buttonStyle="plain"
                     frame={{ maxWidth: "infinity", alignment: "leading" }}
-                    action={() => setSelectedGist({ gist, starred: isStarred })}
+                    action={() => setNavTarget({ kind: "detail", gist, starred: isStarred })}
                   >
                     <HStack
                       alignment="center"

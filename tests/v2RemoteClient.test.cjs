@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.70')
+    assert.equal(pkg.version, '2.71')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -2069,6 +2069,42 @@ async function main() {
       assert.equal(typeof apiMod.getRepoCommitsCount, 'function', 'api/githubApi.ts exports getRepoCommitsCount')
       const commitsPageSrc = fs.readFileSync(path.join(root, 'pages/RemoteCommitsPage.tsx'), 'utf8')
       assert.ok(commitsPageSrc.includes('getRepoCommitsCount') && commitsPageSrc.includes('totalCount'), 'RemoteCommitsPage displays exact total commits count')
+
+      // (32) v2.71 Gist 完整网页版能力（评论 CRUD、修订历史 Diff、Fork/Forks、Embed/Clone/ZIP、公开发现与多文件创建）
+      for (const fnName of [
+        'listPublicGists',
+        'listUserGists',
+        'listGistComments',
+        'createGistComment',
+        'updateGistComment',
+        'deleteGistComment',
+        'listGistCommits',
+        'getGistRevision',
+        'listGistForks',
+        'forkGist',
+        'fetchGistRawContent',
+        'getGistEmbedCode',
+        'getGistZipDownloadUrl',
+      ]) {
+        assert.equal(typeof apiMod[fnName], 'function', `api/githubApi.ts exports ${fnName}`)
+      }
+      assert.equal(
+        apiMod.getGistEmbedCode('abc123', 'octocat'),
+        '<script src="https://gist.github.com/octocat/abc123.js"></script>'
+      )
+      assert.equal(
+        apiMod.getGistZipDownloadUrl('abc123', 'octocat', 'deadbeef'),
+        'https://gist.github.com/octocat/abc123/archive/deadbeef.zip'
+      )
+      const gistDetailSrc = fs.readFileSync(path.join(root, 'pages/GistDetailPage.tsx'), 'utf8')
+      assert.ok(gistDetailSrc.includes('GistRevisionsPage') && gistDetailSrc.includes('GistForksPage'), 'GistDetailPage integrates revisions and forks pages')
+      assert.ok(gistDetailSrc.includes('createGistComment') && gistDetailSrc.includes('updateGistComment') && gistDetailSrc.includes('deleteGistComment'), 'GistDetailPage supports full comment CRUD')
+      assert.ok(gistDetailSrc.includes('getGistEmbedCode') && gistDetailSrc.includes('handleDownloadZip') && gistDetailSrc.includes('fetchGistRawContent'), 'GistDetailPage supports Embed, Clone, ZIP download and truncated raw preview')
+      const gistsPageSrc = fs.readFileSync(path.join(root, 'pages/GistsPage.tsx'), 'utf8')
+      assert.ok(gistsPageSrc.includes('GistExplorePage') && gistsPageSrc.includes('CreateGistSheet') && gistsPageSrc.includes('添加更多文件'), 'GistsPage supports Discover/User explore and multi-file Gist creation')
+      for (const newPage of ['pages/GistRevisionsPage.tsx', 'pages/GistForksPage.tsx', 'pages/GistExplorePage.tsx']) {
+        assert.equal(fs.existsSync(path.join(root, newPage)), true, `${newPage} exists`)
+      }
     }
   })
 
