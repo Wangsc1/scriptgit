@@ -103,7 +103,7 @@ function BrandIcon({ size, tinted = false }: { size: number; tinted?: boolean })
   if (!hasLocalIcon) {
     return (
       <Image
-        systemName="point.topleft.down.to.point.bottomright.curvepath"
+        systemName="arrow.triangle.branch"
         font={fallbackFont}
         foregroundStyle={COLOR_ACCENT}
         widgetAccentable

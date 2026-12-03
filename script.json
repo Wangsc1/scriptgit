@@ -16,7 +16,7 @@
     "de" : ""
   },
   "entry" : "index.tsx",
-  "version" : "2.66",
+  "version" : "2.67",
   "localizedNames" : {
     "de" : "",
     "es" : "",
@@ -32,9 +32,9 @@
 
   ],
   "description" : "面向 iPhone Scripting 的纯远端 GitHub 客户端：支持仓库/人员/组织搜索、PR 创建与代码审查、分支与标签管理、单文件历史、在线编辑与 Diff、多色语言占比与流量统计、贡献热力图/置顶/动态、Issues/Discussions/Releases/Actions/Gist/消息通知及 iOS 分享直达。",
-  "icon" : "point.topleft.down.to.point.bottomright.curvepath",
+  "icon" : "arrow.triangle.branch",
   "permissions" : null,
-  "iconImage" : "https://raw.githubusercontent.com/Wangsc1/scriptgit/main/icon-white.png?v=266",
+  "iconImage" : "https://raw.githubusercontent.com/Wangsc1/scriptgit/main/icon-mark.png",
   "author" : {
     "email" : null,
     "homepage" : "https:\/\/github.com\/Wangsc1",

@@ -32,6 +32,7 @@ import {
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
 import { AvatarView } from "../components/AvatarView"
+import { GitHubMarkIcon } from "../components/GitHubMarkIcon"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import {
@@ -921,15 +922,24 @@ export function SettingsPage() {
           <ZStack
             alignment="center"
             frame={{ width: 40, height: 40 }}
-            background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}
+            background={
+              <RoundedRectangle
+                cornerRadius={10}
+                fill={{ light: "#18191c", dark: "#24292f" }}
+              />
+            }
+            overlay={
+              <RoundedRectangle
+                cornerRadius={10}
+                stroke={{
+                  shapeStyle: { light: "rgba(0,0,0,0.08)", dark: "rgba(255,255,255,0.14)" },
+                  strokeStyle: { lineWidth: 0.75 },
+                }}
+              />
+            }
             fixedSize
           >
-            <Image
-              systemName="point.topleft.down.to.point.bottomright.curvepath"
-              font={18}
-              fontWeight="semibold"
-              foregroundStyle={COLOR_ACCENT}
-            />
+            <GitHubMarkIcon size={24} />
           </ZStack>
           <VStack alignment="leading" spacing={2}>
             <Text font={16} fontWeight="bold" foregroundStyle={COLOR_LABEL}>
