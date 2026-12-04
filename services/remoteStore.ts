@@ -360,6 +360,43 @@ export function writeCachedStarredGists(gists: GitHubGist[]): boolean {
 
 // === 消息通知缓存 ===
 
+const notificationsCacheListeners = new Set<(unreadCount: number) => void>()
+let notificationsNotifyScheduled = false
+
+function scheduleNotificationsUnreadNotify(): void {
+  if (notificationsNotifyScheduled || notificationsCacheListeners.size === 0) return
+  notificationsNotifyScheduled = true
+  void Promise.resolve().then(() => {
+    notificationsNotifyScheduled = false
+    const count = getCachedUnreadNotificationCount()
+    for (const fn of notificationsCacheListeners) {
+      try {
+        fn(count)
+      } catch {
+        // 忽略单个监听异常
+      }
+    }
+  })
+}
+
+export function getCachedUnreadNotificationCount(): number {
+  const list = readCachedNotifications()
+  let count = 0
+  for (const item of list) {
+    if (item && item.unread) count++
+  }
+  return count
+}
+
+export function subscribeNotificationsCache(
+  listener: (unreadCount: number) => void
+): () => void {
+  notificationsCacheListeners.add(listener)
+  return () => {
+    notificationsCacheListeners.delete(listener)
+  }
+}
+
 export function readCachedNotifications(): GitHubNotification[] {
   const list = getCached<GitHubNotification[]>(
     KEYS.cachedNotifications,
@@ -374,7 +411,9 @@ export function readCachedNotifications(): GitHubNotification[] {
 
 export function writeCachedNotifications(items: GitHubNotification[]): boolean {
   if (!memCache.has(KEYS.cachedNotifications)) readCachedNotifications()
-  return setCached(KEYS.cachedNotifications, items, notificationsSignature(items))
+  const changed = setCached(KEYS.cachedNotifications, items, notificationsSignature(items))
+  scheduleNotificationsUnreadNotify()
+  return changed
 }
 
 export function readCachedNotificationActivities(): Record<string, NotificationActivity> {
@@ -435,4 +474,5 @@ export function clearRemoteCaches(): void {
     removeCached(key)
   }
   lastPersistedReposAt = 0
+  scheduleNotificationsUnreadNotify()
 }

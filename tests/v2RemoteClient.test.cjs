@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.72')
+    assert.equal(pkg.version, '2.73')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -2166,6 +2166,52 @@ async function main() {
       assert.equal(escapeDoc.includes('sec</script>'), false, 'initialAnchor escapes </script> breakout')
       const exploreSrc = fs.readFileSync(path.join(root, 'pages/GistExplorePage.tsx'), 'utf8')
       assert.ok(exploreSrc.includes('title: "发现公开 Gist"') && !exploreSrc.includes('label: "发现公开 Gist"'), 'GistExplorePage passes title to FilledSegmentedControl')
+
+      // (34) v2.73 未读消息 Tab 右上角红点（badge + 缓存实时订阅）
+      {
+        const storeMod = load('services/remoteStore.ts')
+        const seenCounts = []
+        const unsub = storeMod.subscribeNotificationsCache((c) => seenCounts.push(c))
+        storeMod.writeCachedNotifications([
+          {
+            id: 'n-unread-1',
+            unread: true,
+            reason: 'subscribed',
+            updatedAt: '2026-12-04T00:00:00Z',
+            lastReadAt: null,
+            subject: { title: 'v0.36.16', url: null, latestCommentUrl: null, type: 'Release' },
+            repository: { fullName: 'danger-dream/Parrot', name: 'Parrot', ownerLogin: 'danger-dream', ownerAvatarUrl: '', private: false },
+          },
+          {
+            id: 'n-read-2',
+            unread: false,
+            reason: 'subscribed',
+            updatedAt: '2026-12-03T00:00:00Z',
+            lastReadAt: '2026-12-03T01:00:00Z',
+            subject: { title: 'v0.36.15', url: null, latestCommentUrl: null, type: 'Release' },
+            repository: { fullName: 'danger-dream/Parrot', name: 'Parrot', ownerLogin: 'danger-dream', ownerAvatarUrl: '', private: false },
+          },
+        ])
+        assert.equal(storeMod.getCachedUnreadNotificationCount(), 1, 'unread count reflects unread items in cache')
+        await Promise.resolve()
+        assert.equal(seenCounts[seenCounts.length - 1], 1, 'subscribeNotificationsCache notifies unread count 1')
+        storeMod.writeCachedNotifications([
+          {
+            id: 'n-unread-1',
+            unread: false,
+            reason: 'subscribed',
+            updatedAt: '2026-12-04T00:00:00Z',
+            lastReadAt: '2026-12-04T01:00:00Z',
+            subject: { title: 'v0.36.16', url: null, latestCommentUrl: null, type: 'Release' },
+            repository: { fullName: 'danger-dream/Parrot', name: 'Parrot', ownerLogin: 'danger-dream', ownerAvatarUrl: '', private: false },
+          },
+        ])
+        await Promise.resolve()
+        assert.equal(seenCounts[seenCounts.length - 1], 0, 'subscribeNotificationsCache drops to 0 after marking read')
+        unsub()
+        const indexSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
+        assert.ok(indexSrc.includes('subscribeNotificationsCache') && indexSrc.includes('badge={unreadCount > 0'), 'index.tsx wires unread dot badge on 消息 tab')
+      }
     }
   })
 
