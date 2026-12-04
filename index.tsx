@@ -3,15 +3,21 @@
  *
  * 纯远端 GitHub 客户端：底部四标签原生液态玻璃 TabView（仓库 / Gist / 消息 / 设置）。
  * - 启动时自动后台并行预加载仓库、Gist、消息通知及常用详情快照，切换页面秒开不等待；
- * - 实时订阅未读消息计数，有未读消息时在「消息」Tab 右上角显示红点提示，全部已读或退出登录后自动消失。
+ * - 实时订阅未读消息计数，有未读消息时在「消息」Tab 图标右上角渲染 8pt 精致红点，全部已读或退出登录后自动恢复原图标。
  */
 
 import {
+  Circle,
+  Image,
+  ImageRenderer,
   Label,
-  Script,
   Navigation,
   NavigationStack,
+  Script,
   TabView,
+  Text,
+  VStack,
+  ZStack,
   useEffect,
   useState,
 } from "scripting"
@@ -30,10 +36,70 @@ import {
   subscribePreload,
 } from "./services/preloader"
 
+interface UnreadTabIcons {
+  lightIdle: UIImage
+  lightActive: UIImage
+  darkIdle: UIImage
+  darkActive: UIImage
+}
+
+let cachedUnreadTabIcons: UnreadTabIcons | null = null
+let unreadTabIconsPromise: Promise<UnreadTabIcons | null> | null = null
+
+async function renderInboxDotIcon(iconColor: string, dotColor: string): Promise<UIImage | null> {
+  if (typeof ImageRenderer === "undefined" || typeof ImageRenderer.toUIImage !== "function") {
+    return null
+  }
+  const img = await ImageRenderer.toUIImage(
+    <ZStack alignment="center" frame={{ width: 30, height: 23 }}>
+      <Image
+        systemName="tray.fill"
+        font={19}
+        foregroundStyle={iconColor as any}
+      />
+      <ZStack alignment="topTrailing" frame={{ width: 30, height: 23 }}>
+        <Circle fill={dotColor as any} frame={{ width: 8, height: 8 }} />
+      </ZStack>
+    </ZStack>,
+    { opaque: false }
+  )
+  if (!img) return null
+  return typeof img.withRenderingMode === "function"
+    ? (img.withRenderingMode("alwaysOriginal") ?? img)
+    : img
+}
+
+function getOrCreateUnreadTabIcons(): Promise<UnreadTabIcons | null> {
+  if (cachedUnreadTabIcons) return Promise.resolve(cachedUnreadTabIcons)
+  if (unreadTabIconsPromise) return unreadTabIconsPromise
+  unreadTabIconsPromise = Promise.all([
+    renderInboxDotIcon("#000000", "#FF3B30"),
+    renderInboxDotIcon("#007AFF", "#FF3B30"),
+    renderInboxDotIcon("#FFFFFF", "#FF453A"),
+    renderInboxDotIcon("#0A84FF", "#FF453A"),
+  ])
+    .then(([lightIdle, lightActive, darkIdle, darkActive]) => {
+      if (!lightIdle || !lightActive || !darkIdle || !darkActive) {
+        unreadTabIconsPromise = null
+        return null
+      }
+      cachedUnreadTabIcons = { lightIdle, lightActive, darkIdle, darkActive }
+      return cachedUnreadTabIcons
+    })
+    .catch(() => {
+      unreadTabIconsPromise = null
+      return null
+    })
+  return unreadTabIconsPromise
+}
+
 function View() {
   const [tabIndex, setTabIndex] = useState(0)
   const [unreadCount, setUnreadCount] = useState<number>(() =>
     hasToken() ? getCachedUnreadNotificationCount() : 0
+  )
+  const [unreadTabIcons, setUnreadTabIcons] = useState<UnreadTabIcons | null>(
+    () => cachedUnreadTabIcons
   )
 
   useEffect(() => {
@@ -58,6 +124,17 @@ function View() {
     }
   }, [])
 
+  useEffect(() => {
+    if (unreadCount <= 0 || unreadTabIcons) return
+    let active = true
+    void getOrCreateUnreadTabIcons().then((icons) => {
+      if (active && icons) setUnreadTabIcons(icons)
+    })
+    return () => {
+      active = false
+    }
+  }, [unreadCount > 0, unreadTabIcons])
+
   return (
     <TabView tabIndex={tabIndex} onTabIndexChanged={setTabIndex}>
       <NavigationStack
@@ -74,8 +151,23 @@ function View() {
       </NavigationStack>
       <NavigationStack
         tag={2}
-        tabItem={<Label title="消息" systemImage="tray.fill" />}
-        badge={unreadCount > 0 ? "\u00A0" : undefined}
+        tabItem={
+          unreadCount > 0 && unreadTabIcons ? (
+            <VStack>
+              <Image
+                image={
+                  tabIndex === 2
+                    ? { light: unreadTabIcons.lightActive, dark: unreadTabIcons.darkActive }
+                    : { light: unreadTabIcons.lightIdle, dark: unreadTabIcons.darkIdle }
+                }
+                renderingMode="original"
+              />
+              <Text>消息</Text>
+            </VStack>
+          ) : (
+            <Label title="消息" systemImage="tray.fill" />
+          )
+        }
       >
         <NotificationsPage />
       </NavigationStack>
