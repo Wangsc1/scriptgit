@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.74')
+    assert.equal(pkg.version, '2.75')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -2213,8 +2213,9 @@ async function main() {
         assert.ok(
           indexSrc.includes('subscribeNotificationsCache') &&
             indexSrc.includes('ImageRenderer.toUIImage') &&
-            indexSrc.includes('width: 8, height: 8'),
-          'index.tsx renders compact 8pt red dot icon for unread messages on 消息 tab'
+            indexSrc.includes('width: 7.5, height: 7.5') &&
+            indexSrc.includes('<Spacer minLength={0} />'),
+          'index.tsx renders compact 7.5pt red dot pinned to top-right corner on 消息 tab'
         )
       }
     }

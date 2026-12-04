@@ -8,12 +8,14 @@
 
 import {
   Circle,
+  HStack,
   Image,
   ImageRenderer,
   Label,
   Navigation,
   NavigationStack,
   Script,
+  Spacer,
   TabView,
   Text,
   VStack,
@@ -51,15 +53,19 @@ async function renderInboxDotIcon(iconColor: string, dotColor: string): Promise<
     return null
   }
   const img = await ImageRenderer.toUIImage(
-    <ZStack alignment="center" frame={{ width: 30, height: 23 }}>
+    <ZStack alignment="center" frame={{ width: 34, height: 26 }}>
       <Image
         systemName="tray.fill"
-        font={19}
+        font={21}
         foregroundStyle={iconColor as any}
       />
-      <ZStack alignment="topTrailing" frame={{ width: 30, height: 23 }}>
-        <Circle fill={dotColor as any} frame={{ width: 8, height: 8 }} />
-      </ZStack>
+      <VStack spacing={0} frame={{ width: 34, height: 26 }}>
+        <HStack spacing={0}>
+          <Spacer minLength={0} />
+          <Circle fill={dotColor as any} frame={{ width: 7.5, height: 7.5 }} />
+        </HStack>
+        <Spacer minLength={0} />
+      </VStack>
     </ZStack>,
     { opaque: false }
   )
