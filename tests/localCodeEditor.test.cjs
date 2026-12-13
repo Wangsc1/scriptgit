@@ -9,8 +9,10 @@ function load(file, mocks = {}) {
   new Function('require','module','exports',code)(name => {if (name in mocks) return mocks[name]; throw Error('Unmocked '+name)}, module, module.exports)
   return module.exports
 }
-const bundle = load('vendor/local-code-editor-bundle.ts')
-const service = load('services/localCodeEditor.ts', {'../vendor/local-code-editor-bundle':bundle})
+let reads = 0
+global.FileManager = {readAsStringSync(file) { reads++; return fs.readFileSync(file, 'utf8') }}
+const service = load('services/localCodeEditor.ts', {scripting:{Path:path,Script:{directory:root}}})
+assert.equal(reads, 0)
 if (process.argv[2] === '--html' || process.argv[2] === '--html-stdin') {
   process.stdout.write(service.localCodeEditorHTML({content:process.argv[2] === '--html-stdin' ? fs.readFileSync(0,'utf8') : process.argv[4] ?? 'const 中文 = 1\n', ext:process.argv[3] || 'tsx', readOnly:process.argv[5] === 'true'}))
 } else {
@@ -39,6 +41,10 @@ if (process.argv[2] === '--html' || process.argv[2] === '--html-stdin') {
     await test('safe HTML encoding; no remote script/resources or floating native Editor',async()=>{
       const payload='</script><script>window.PWN=1</script>\u2028\u2029中文 & <b>'
       const html=service.localCodeEditorHTML({content:payload,ext:'tsx',readOnly:false})
+      assert.equal(reads, 1)
+      assert.ok(html.includes('localCodeEditorChange') && html.length > 400000)
+      service.localCodeEditorHTML({content:'',ext:'txt',readOnly:true})
+      assert.equal(reads, 1)
       assert.ok(!html.includes(payload));assert.equal((html.match(/<script>/g)||[]).length,2)
       assert.match(html,/connect-src 'none'/);assert.doesNotMatch(html,/<script[^>]+src=/i)
       assert.equal(JSON.parse(service.encodeLocalEditorValue(payload)),payload)

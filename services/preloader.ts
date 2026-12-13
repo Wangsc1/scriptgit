@@ -126,6 +126,10 @@ export function resetPreloadState(): void {
   }
 }
 
+export function warmHomeRepos(mine: GitHubRepo[], starred: GitHubRepo[]): void {
+  if (mine.length) void warmTopRepos(mine, starred, runSeq, true)
+}
+
 async function warmTopRepos(
   myRepos: GitHubRepo[],
   starredRepos: GitHubRepo[],
@@ -216,7 +220,7 @@ async function warmTopGists(
 }
 
 /** 启动全局错峰预加载（幂等：同一 Token 在同一会话内不重复触发） */
-export async function startAppPreload(force = false, stagger = true): Promise<void> {
+export async function startAppPreload(force = false, stagger = true, options: { homeLoadsRepos?: boolean } = {}): Promise<void> {
   if (!hasToken()) return
   const token = getToken()
   if (!force && startedToken === token) return
@@ -336,7 +340,7 @@ export async function startAppPreload(force = false, stagger = true): Promise<vo
     }
   }
 
-  await Promise.allSettled([preloadRepos(), preloadGists(), preloadNotifications()])
+  await Promise.allSettled([options.homeLoadsRepos ? undefined : preloadRepos(), preloadGists(), preloadNotifications()])
   // 若启动时因断网导致全部通道均未成功完成，释放 startedToken 允许恢复网络后重试预热
   if (
     seq === runSeq &&

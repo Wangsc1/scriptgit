@@ -1,4 +1,4 @@
-// Source for local-code-editor-bundle.ts. MIT; dependency licenses beside it.
+// Source for local-code-editor-bundle.txt. MIT; dependency licenses beside it.
 import {EditorState, Compartment} from '@codemirror/state'
 import {EditorView, lineNumbers, highlightActiveLine, drawSelection, keymap} from '@codemirror/view'
 import {history, historyKeymap, defaultKeymap, indentWithTab} from '@codemirror/commands'

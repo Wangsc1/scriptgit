@@ -99,11 +99,10 @@ function getOrCreateUnreadTabIcons(): Promise<UnreadTabIcons | null> {
   return unreadTabIconsPromise
 }
 
-function View() {
+export function View() {
   const [tabIndex, setTabIndex] = useState(0)
-  const [unreadCount, setUnreadCount] = useState<number>(() =>
-    hasToken() ? getCachedUnreadNotificationCount() : 0
-  )
+  const [visited, setVisited] = useState<number[]>([0])
+  const [unreadCount, setUnreadCount] = useState(0)
   const [unreadTabIcons, setUnreadTabIcons] = useState<UnreadTabIcons | null>(
     () => cachedUnreadTabIcons
   )
@@ -121,9 +120,10 @@ function View() {
     const unsubStore = subscribeNotificationsCache((count) => syncUnread(count))
     const unsubPreload = subscribePreload("notifications", () => syncUnread())
     const unsubReset = subscribeCacheReset(() => setUnreadCount(0))
-    syncUnread()
-    void startAppPreload()
+    const timer = setTimeout(() => syncUnread(), 120)
+    void startAppPreload(false, true, { homeLoadsRepos: true })
     return () => {
+      clearTimeout(timer)
       unsubStore()
       unsubPreload()
       unsubReset()
@@ -141,8 +141,13 @@ function View() {
     }
   }, [unreadCount > 0, unreadTabIcons])
 
+  function selectTab(next: number) {
+    setVisited((prev) => prev.includes(next) ? prev : [...prev, next])
+    setTabIndex(next)
+  }
+
   return (
-    <TabView tabIndex={tabIndex} onTabIndexChanged={setTabIndex}>
+    <TabView tabIndex={tabIndex} onTabIndexChanged={selectTab}>
       <NavigationStack
         tag={0}
         tabItem={<Label title="仓库" systemImage="folder.fill" />}
@@ -153,7 +158,7 @@ function View() {
         tag={1}
         tabItem={<Label title="Gist" systemImage="doc.plaintext.fill" />}
       >
-        <GistsPage />
+        {visited.includes(1) ? <GistsPage /> : <Text />}
       </NavigationStack>
       <NavigationStack
         tag={2}
@@ -175,13 +180,13 @@ function View() {
           )
         }
       >
-        <NotificationsPage />
+        {visited.includes(2) ? <NotificationsPage /> : <Text />}
       </NavigationStack>
       <NavigationStack
         tag={3}
         tabItem={<Label title="设置" systemImage="gearshape.fill" />}
       >
-        <SettingsPage />
+        {visited.includes(3) ? <SettingsPage /> : <Text />}
       </NavigationStack>
     </TabView>
   )

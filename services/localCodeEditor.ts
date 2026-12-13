@@ -1,4 +1,15 @@
-import { localCodeEditorBundle } from "../vendor/local-code-editor-bundle"
+import { Path, Script } from "scripting"
+
+let editorSource: string | undefined
+
+function getEditorSource(): string {
+  if (editorSource) return editorSource
+  const file = Path.join(Script.directory, "vendor/local-code-editor-bundle.txt")
+  const source = FileManager.readAsStringSync(file)
+  if (!source?.trim()) throw new Error("本地编辑器资源缺失，请重新下载脚本更新")
+  editorSource = source.replace(/<\/script/gi, "<\\/script")
+  return editorSource
+}
 
 /** Official APIs (checked 2026-10-17):
  * https://scriptingapp.github.io/guide/Device%20Capabilities/WebViewController.md
@@ -37,7 +48,7 @@ export function encodeLocalEditorValue(value: unknown): string {
 }
 export function localCodeEditorHTML(options: {content: string; ext: string; readOnly: boolean}): string {
   // Any closing script sequence in third-party strings/comments must not end the HTML element.
-  const bundle = localCodeEditorBundle.replace(/<\/script/gi, "<\\/script")
+  const bundle = getEditorSource()
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'"><style>
 html,body,#editor{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#ffffff;color-scheme:light dark}
 #editor{position:fixed;inset:0}

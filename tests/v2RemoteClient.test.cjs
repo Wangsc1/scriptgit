@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.75')
+    assert.equal(pkg.version, '2.76')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -320,6 +320,39 @@ async function main() {
     assert.equal(rs2.readCachedGists().length, 1)
     assert.equal(rs2.readCachedNotifications().length, 2)
     assert.ok(dc.getRepoSnapshot('Wangsc1/scriptgit'), 'preloader warms top repo detail snapshot')
+  })
+
+  await test('cached home renders before requests; tabs mount once on demand', async () => {
+    const cache = new Map()
+    let mine = 0, stars = 0
+    const mocks = {
+      '../api/githubApi': {
+        listAllMyRepos: async () => { mine++; return [] },
+        listStarredRepos: async () => { stars++; return [] },
+      },
+    }
+    const store = load('services/remoteStore.ts', mocks, cache)
+    store.writeCachedRepos([{...store.readCachedRepos().repos[0], name:'cached-home',fullName:'user/cached-home'}])
+    const { View } = load('index.tsx', mocks, cache)
+    const rootView = mount(View)
+    const tabs = () => rootView.tree.children.map(n => n.children[0].type)
+    const [Home, ...rest] = tabs()
+    assert.deepEqual(rest, ['Text', 'Text', 'Text'])
+    const home = mount(Home)
+    home.tree.props.onAppear()
+    assert.ok(all(home.tree).some(node => node.props?.key === 'all:user/cached-home'))
+    assert.deepEqual([mine, stars], [0, 0])
+    await new Promise(resolve => setTimeout(resolve, 150))
+    assert.deepEqual([mine, stars], [1, 1])
+    for (const i of [1, 2, 3, 0]) {
+      rootView.tree.props.onTabIndexChanged(i)
+      rootView.render()
+      assert.equal(typeof tabs()[i], 'function')
+    }
+    assert.ok(tabs().every(t => typeof t === 'function'))
+    home.unmount()
+    rootView.unmount()
+    load('services/preloader.ts', mocks, cache).resetPreloadState()
   })
 
   // 5. Render smoke tests for all primary v2.0 UI pages

@@ -61,6 +61,7 @@ import {
   markChannelSynced,
   subscribeCacheReset,
   subscribePreload,
+  warmHomeRepos,
 } from "../services/preloader"
 import { deleteRepoSnapshot, prefetchRepoReadmeHtml } from "../services/detailCache"
 import { AvatarView } from "../components/AvatarView"
@@ -414,7 +415,8 @@ export function RepoListPage() {
     | { kind: "repo"; repo: GitHubRepo; starred: boolean }
     | null
   >(null)
-  const [renderLimit, setRenderLimit] = useState(30)
+  const [renderLimit, setRenderLimit] = useState(10)
+  const starting = useRef(true)
 
   const [pendingDelete, setPendingDelete] = useState<GitHubRepo | null>(null)
 
@@ -441,13 +443,21 @@ export function RepoListPage() {
       lastRefreshAtRef.current = Date.now()
     })
     const unsubReset = subscribeCacheReset(() => {
+      loadSeqRef.current++
+      inFlightRef.current = false
+      setLoading(false)
       syncFromStore()
       lastRefreshAtRef.current = 0
     })
-    if (!isPreloadInFlight("repos") && !isPreloadFresh("repos")) {
-      void refreshRepos(myRepos.length > 0 || starredRepos.length > 0)
-    }
+    const timer = setTimeout(() => {
+      setRenderLimit((limit) => Math.max(limit, 30))
+      if (starting.current && !isPreloadInFlight("repos") && !isPreloadFresh("repos")) {
+        void refreshRepos(myRepos.length > 0 || starredRepos.length > 0, true)
+      }
+      starting.current = false
+    }, 80)
     return () => {
+      clearTimeout(timer)
       aliveRef.current = false
       loadSeqRef.current++
       unsub()
@@ -455,7 +465,8 @@ export function RepoListPage() {
     }
   }, [])
 
-  async function refreshRepos(silent = false) {
+  async function refreshRepos(silent = false, warm = false) {
+    starting.current = false
     if (inFlightRef.current && silent) return
     const seq = ++loadSeqRef.current
     const tokenNow = hasToken()
@@ -497,6 +508,7 @@ export function RepoListPage() {
       setBookmarked(readBookmarkedRepos())
       setPinned(readPinnedRepos())
       markChannelSynced("repos")
+      if (warm) warmHomeRepos(mineRes.value, starredRes.status === "fulfilled" ? starredRes.value : [])
     } catch (e: any) {
       if (!aliveRef.current || seq !== loadSeqRef.current) return
       setError(String(e?.message || e))
@@ -507,6 +519,7 @@ export function RepoListPage() {
   }
 
   function handleAppear() {
+    if (starting.current) return
     setPinned(readPinnedRepos())
     setBookmarked(readBookmarkedRepos())
     const tokenChanged = hasToken() !== lastTokenPresentRef.current
