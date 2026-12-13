@@ -53,11 +53,14 @@ import {
   writeCachedStarredGists,
 } from "../services/remoteStore"
 import {
+  beginPageSync,
+  cachedPagination,
   isPreloadFresh,
   isPreloadInFlight,
   markChannelSynced,
   subscribeCacheReset,
   subscribePreload,
+  warmHomeGists,
 } from "../services/preloader"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
@@ -533,8 +536,8 @@ export function GistsPage() {
   const [pinned, setPinned] = useState<string[]>(() => readPinnedGists())
   const [filter, setFilter] = useState<GistFilter>("all")
   const [query, setQuery] = useState("")
-  const [page, setPage] = useState(1)
-  const [hasMore, setHasMore] = useState(false)
+  const [page, setPage] = useState(() => cachedPagination("gists")?.page ?? 1)
+  const [hasMore, setHasMore] = useState(() => cachedPagination("gists")?.hasMore ?? false)
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -550,6 +553,9 @@ export function GistsPage() {
   const [pendingDelete, setPendingDelete] = useState<GitHubGist | null>(null)
 
   const aliveRef = useRef(true)
+  const generation = useRef(0)
+  const account = generation.current
+  const isCurrent = () => aliveRef.current && generation.current === account
   const reqRef = useRef(0)
   const loadMoreReqRef = useRef(0)
   const inFlightRef = useRef(false)
@@ -561,6 +567,9 @@ export function GistsPage() {
     aliveRef.current = true
     const syncFromStore = () => {
       if (!aliveRef.current) return
+      const cursor = cachedPagination("gists")
+      setPage(cursor?.page ?? 1)
+      setHasMore(cursor?.hasMore ?? false)
       setMyGists(readCachedGists())
       setStarredGists(readCachedStarredGists())
       setBookmarked(readBookmarkedGists())
@@ -573,15 +582,29 @@ export function GistsPage() {
       lastRefreshAtRef.current = Date.now()
     })
     const unsubReset = subscribeCacheReset(() => {
+      generation.current++
+      reqRef.current++
+      loadMoreReqRef.current++
+      setNavTarget(null)
+      setPendingDelete(null)
+      setShowCreate(false)
+      setCreateBusy(false)
+      setCreateError(null)
+      setQuery("")
+      inFlightRef.current = false
+      lastTokenPresentRef.current = hasToken()
+      setLoading(false)
+      setLoadingMore(false)
+      setBusyMessage(null)
       syncFromStore()
-      setHasMore(false)
       lastRefreshAtRef.current = 0
     })
     if (!isPreloadInFlight("gists") && !isPreloadFresh("gists")) {
-      void refreshGists(myGists.length > 0 || starredGists.length > 0)
+      void refreshGists(myGists.length > 0 || starredGists.length > 0, true)
     }
     return () => {
       aliveRef.current = false
+      generation.current++
       reqRef.current++
       loadMoreReqRef.current++
       unsub()
@@ -589,8 +612,8 @@ export function GistsPage() {
     }
   }, [])
 
-  async function refreshGists(silent = false) {
-    if (inFlightRef.current && silent) return
+  async function refreshGists(silent = false, warm = false) {
+    if (!isCurrent() || inFlightRef.current || isPreloadInFlight("gists")) return
     const seq = ++reqRef.current
     loadMoreReqRef.current++
     setLoadingMore(false)
@@ -605,6 +628,7 @@ export function GistsPage() {
       return
     }
     inFlightRef.current = true
+    const finishSync = beginPageSync("gists")
     lastRefreshAtRef.current = Date.now()
     if (!silent) setLoading(true)
     setError(null)
@@ -628,26 +652,30 @@ export function GistsPage() {
       }
       setBookmarked(readBookmarkedGists())
       setPinned(readPinnedGists())
-      markChannelSynced("gists")
+      markChannelSynced("gists", { page: 1, hasMore: mineRes.value.hasMore })
+      if (warm) warmHomeGists(mineRes.value.gists, readCachedStarredGists())
     } catch (e: any) {
       if (aliveRef.current && seq === reqRef.current) setError(String(e?.message || e))
     } finally {
+      finishSync()
       if (seq === reqRef.current) inFlightRef.current = false
       if (aliveRef.current && seq === reqRef.current) setLoading(false)
     }
   }
 
   async function loadMoreGists() {
-    if (loadingMore || !hasMore || !hasToken()) return
+    if (!isCurrent() || inFlightRef.current || isPreloadInFlight("gists") || loadingMore || !hasMore || !hasToken()) return
     const seq = ++loadMoreReqRef.current
     setLoadingMore(true)
     try {
       const nextPage = page + 1
       const res = await listMyGists(nextPage, 50)
       if (!aliveRef.current || seq !== loadMoreReqRef.current) return
+      markChannelSynced("gists", { page: nextPage, hasMore: res.hasMore })
       setPage(nextPage)
       setHasMore(res.hasMore)
       setMyGists((prev) => {
+        if (!isCurrent() || seq !== loadMoreReqRef.current) return prev
         const next = prev.concat(res.gists.filter((g) => !prev.some((p) => p.id === g.id)))
         try { writeCachedGists(next) } catch { /* 忽略 */ }
         return next
@@ -744,19 +772,19 @@ export function GistsPage() {
       confirmLabel: "打开",
       cancelLabel: "取消",
     })
-    if (!input || !input.trim()) return
+    if (!isCurrent() || !input || !input.trim()) return
     const id = parseGistIdInput(input)
     setBusyMessage(`正在读取 Gist ${id.slice(0, 8)}…`)
     try {
       const detail = await getGist(id)
+      if (!isCurrent()) return
       const nextBookmarks = upsertBookmarkedGist(detail)
-      if (!aliveRef.current) return
       setBookmarked(nextBookmarks)
       setNavTarget({ kind: "detail", gist: detail, starred: starredSet.has(detail.id) })
     } catch (e: any) {
-      if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
+      if (isCurrent()) showToast("读取失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (isCurrent()) setBusyMessage(null)
     }
   }
 
@@ -801,7 +829,7 @@ export function GistsPage() {
         public: payload.isPublic,
         files: filesMap,
       })
-      if (!aliveRef.current) return
+      if (!isCurrent()) return
       setMyGists((prev) => {
         const next = [created, ...prev.filter((g) => g.id !== created.id)]
         try { writeCachedGists(next) } catch { /* 忽略 */ }
@@ -810,13 +838,14 @@ export function GistsPage() {
       setShowCreate(false)
       showToast(`Gist 已创建（${created.files.length} 个文件）`, "success")
     } catch (e: any) {
-      if (aliveRef.current) setCreateError(String(e?.message || e))
+      if (isCurrent()) setCreateError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) setCreateBusy(false)
+      if (isCurrent()) setCreateBusy(false)
     }
   }
 
   function handleForkCreated(forked: GitHubGist) {
+    if (!isCurrent()) return
     setMyGists((prev) => {
       const next = [forked, ...prev.filter((g) => g.id !== forked.id)]
       try { writeCachedGists(next) } catch { /* 忽略 */ }
@@ -837,7 +866,7 @@ export function GistsPage() {
     setBusyMessage(`正在取消星标「${name}」…`)
     try {
       await unstarGist(gist.id)
-      if (!aliveRef.current) return
+      if (!isCurrent()) return
       setStarredGists((prev) => {
         const next = prev.filter((g) => g.id !== gist.id)
         try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
@@ -845,9 +874,9 @@ export function GistsPage() {
       })
       showToast(`已取消星标 ${name}`, "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("取消星标失败：" + String(e?.message || e), "error")
+      if (isCurrent()) showToast("取消星标失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (isCurrent()) setBusyMessage(null)
     }
   }
 
@@ -865,7 +894,7 @@ export function GistsPage() {
     setBusyMessage("正在删除 Gist…")
     try {
       await deleteGist(target.id)
-      if (!aliveRef.current) return
+      if (!isCurrent()) return
       setMyGists((prev) => {
         const next = prev.filter((g) => g.id !== target.id)
         try { writeCachedGists(next) } catch { /* 忽略 */ }
@@ -880,9 +909,9 @@ export function GistsPage() {
       setPinned(removePinnedGist(target.id))
       showToast("已删除 Gist", "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("删除失败：" + String(e?.message || e), "error")
+      if (isCurrent()) showToast("删除失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (isCurrent()) setBusyMessage(null)
     }
   }
 
@@ -908,6 +937,7 @@ export function GistsPage() {
               initialStarred={navTarget.starred}
               onForkCreated={handleForkCreated}
               onUpdated={(updated) => {
+                if (!isCurrent()) return
                 const hasDiff = (g: GitHubGist) =>
                   g.description !== updated.description ||
                   g.updatedAt !== updated.updatedAt ||
@@ -932,6 +962,7 @@ export function GistsPage() {
                 })
               }}
               onDeleted={(deletedId) => {
+                if (!isCurrent()) return
                 setMyGists((prev) => {
                   const next = prev.filter((g) => g.id !== deletedId)
                   try { writeCachedGists(next) } catch { /* 忽略 */ }
@@ -946,6 +977,7 @@ export function GistsPage() {
                 setPinned(removePinnedGist(deletedId))
               }}
               onStarChanged={(targetId, nowStarred, nextGist) => {
+                if (!isCurrent()) return
                 setStarredGists((prev) => {
                   const filtered = prev.filter((g) => g.id !== targetId)
                   const next = nowStarred && nextGist ? [nextGist, ...filtered] : filtered

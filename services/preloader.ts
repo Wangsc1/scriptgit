@@ -49,6 +49,8 @@ export type PreloadChannel = "repos" | "gists" | "notifications"
 interface ChannelState {
   inFlight: boolean
   completedAt: number
+  pagination?: { page: number; hasMore: boolean }
+  pageRequest?: symbol
 }
 
 const channelStates: Record<PreloadChannel, ChannelState> = {
@@ -57,7 +59,8 @@ const channelStates: Record<PreloadChannel, ChannelState> = {
   notifications: { inFlight: false, completedAt: 0 },
 }
 
-const listeners = new Map<PreloadChannel, Set<() => void>>()
+type PreloadEvent = PreloadChannel | "activities"
+const listeners = new Map<PreloadEvent, Set<() => void>>()
 const resetListeners = new Set<() => void>()
 let startedToken: string | null = null
 let runSeq = 0
@@ -66,7 +69,7 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function emit(channel: PreloadChannel): void {
+function emit(channel: PreloadEvent): void {
   const set = listeners.get(channel)
   if (!set) return
   for (const fn of set) {
@@ -78,7 +81,7 @@ function emit(channel: PreloadChannel): void {
   }
 }
 
-export function subscribePreload(channel: PreloadChannel, listener: () => void): () => void {
+export function subscribePreload(channel: PreloadEvent, listener: () => void): () => void {
   let set = listeners.get(channel)
   if (!set) {
     set = new Set()
@@ -99,8 +102,27 @@ export function isPreloadFresh(channel: PreloadChannel, maxAgeMs = 15_000): bool
   return at > 0 && Date.now() - at < maxAgeMs
 }
 
-export function markChannelSynced(channel: PreloadChannel): void {
+export function markChannelSynced(channel: PreloadChannel, pagination?: ChannelState["pagination"]): void {
   channelStates[channel].completedAt = Date.now()
+  channelStates[channel].pagination = pagination
+}
+
+export function cachedPagination(channel: PreloadChannel) {
+  return channelStates[channel].pagination
+}
+
+// 页面先于错峰定时器发出首屏请求时，后台不再重复拉取。
+export function beginPageSync(channel: PreloadChannel): () => void {
+  const state = channelStates[channel]
+  const id = Symbol()
+  state.pageRequest = id
+  return () => {
+    if (state.pageRequest === id) state.pageRequest = undefined
+  }
+}
+
+function shouldSkipPreload(channel: PreloadChannel, force: boolean): boolean {
+  return Boolean(channelStates[channel].pageRequest) || (!force && isPreloadFresh(channel))
 }
 
 export function subscribeCacheReset(listener: () => void): () => void {
@@ -183,6 +205,10 @@ async function warmTopRepos(
   }
 }
 
+export function warmHomeGists(mine: GitHubGist[], starred: GitHubGist[]): void {
+  if (mine.length) void warmTopGists(mine, starred, runSeq, true)
+}
+
 async function warmTopGists(
   myGists: GitHubGist[],
   starredGists: GitHubGist[],
@@ -232,6 +258,7 @@ export async function startAppPreload(force = false, stagger = true, options: { 
   if (seq !== runSeq) return
 
   const preloadRepos = async () => {
+    if (shouldSkipPreload("repos", force)) return
     channelStates.repos.inFlight = true
     try {
       const [mineRes, starredRes] = await Promise.allSettled([
@@ -276,6 +303,7 @@ export async function startAppPreload(force = false, stagger = true, options: { 
   const preloadGists = async () => {
     if (stagger) await delay(450)
     if (seq !== runSeq) return
+    if (shouldSkipPreload("gists", force)) return
     channelStates.gists.inFlight = true
     try {
       const [mineRes, starredRes] = await Promise.allSettled([
@@ -292,10 +320,12 @@ export async function startAppPreload(force = false, stagger = true, options: { 
       if (starredRes.status === "fulfilled") {
         try { if (writeCachedStarredGists(starred)) changed = true } catch { /* 忽略 */ }
       }
-      if (mineRes.status === "fulfilled" || starredRes.status === "fulfilled") {
-        channelStates.gists.completedAt = Date.now()
-        if (changed) emit("gists")
+      if (mineRes.status === "fulfilled") {
+        const prev = cachedPagination("gists")
+        if (prev?.hasMore !== mineRes.value.hasMore || prev?.page !== 1) changed = true
+        markChannelSynced("gists", { page: 1, hasMore: mineRes.value.hasMore })
       }
+      if (changed) emit("gists")
       if (mine.length > 0) {
         void warmTopGists(mine, starred, seq, stagger)
       }
@@ -307,6 +337,7 @@ export async function startAppPreload(force = false, stagger = true, options: { 
   const preloadNotifications = async () => {
     if (stagger) await delay(550)
     if (seq !== runSeq) return
+    if (shouldSkipPreload("notifications", force)) return
     channelStates.notifications.inFlight = true
     try {
       const res = await listNotifications({ all: true, participating: false, page: 1, perPage: 50 })
@@ -314,7 +345,9 @@ export async function startAppPreload(force = false, stagger = true, options: { 
       const listChanged = (() => {
         try { return writeCachedNotifications(res.notifications) } catch { return true }
       })()
-      channelStates.notifications.completedAt = Date.now()
+      const prev = cachedPagination("notifications")
+      markChannelSynced("notifications", { page: 1, hasMore: res.hasMore })
+      if (listChanged || prev?.hasMore !== res.hasMore || prev?.page !== 1) emit("notifications")
       const acts = await fetchNotificationActivities(res.notifications, 50)
       if (seq !== runSeq) return
       let actsChanged = false
@@ -328,8 +361,7 @@ export async function startAppPreload(force = false, stagger = true, options: { 
           // 忽略
         }
       }
-      // 合并通知与 GraphQL 摘要为单次广播，避免消息页连续闪绘两次
-      if (listChanged || actsChanged) emit("notifications")
+      if (actsChanged) emit("activities")
       if (listChanged && typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
         try { Widget.reloadAll() } catch { /* 忽略 */ }
       }

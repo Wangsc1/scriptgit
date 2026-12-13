@@ -48,6 +48,8 @@ import {
   writeCachedNotifications,
 } from "../services/remoteStore"
 import {
+  beginPageSync,
+  cachedPagination,
   isPreloadFresh,
   isPreloadInFlight,
   markChannelSynced,
@@ -183,8 +185,8 @@ export function NotificationsPage() {
   )
   const [filter, setFilter] = useState<InboxFilter>("all")
   const [repoFilter, setRepoFilter] = useState<string>("__all__")
-  const [page, setPage] = useState(1)
-  const [hasMore, setHasMore] = useState(false)
+  const [page, setPage] = useState(() => cachedPagination("notifications")?.page ?? 1)
+  const [hasMore, setHasMore] = useState(() => cachedPagination("notifications")?.hasMore ?? false)
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
@@ -192,6 +194,10 @@ export function NotificationsPage() {
   const [selectedNotification, setSelectedNotification] = useState<GitHubNotification | null>(null)
 
   const aliveRef = useRef(true)
+  const generation = useRef(0)
+  const account = generation.current
+  const isCurrent = () => aliveRef.current && generation.current === account
+  const filterRef = useRef(filter)
   const seqRef = useRef(0)
   const inFlightRef = useRef(false)
   const lastRefreshRef = useRef(0)
@@ -201,18 +207,35 @@ export function NotificationsPage() {
     aliveRef.current = true
     const syncFromStore = () => {
       if (!aliveRef.current) return
+      const cursor = cachedPagination("notifications")
+      setPage(cursor?.page ?? 1)
+      setHasMore(cursor?.hasMore ?? false)
       setItems(readCachedNotifications())
       setActivities(readCachedNotificationActivities())
       setError(null)
     }
+    const unsubActivities = subscribePreload("activities", () => {
+      setActivities(readCachedNotificationActivities())
+    })
     const unsub = subscribePreload("notifications", () => {
+      if (filterRef.current === "participating") return
       syncFromStore()
       setLoading(false)
       lastRefreshRef.current = Date.now()
     })
     const unsubReset = subscribeCacheReset(() => {
+      generation.current++
+      seqRef.current++
+      setSelectedNotification(null)
+      filterRef.current = "all"
+      setFilter("all")
+      setRepoFilter("__all__")
+      inFlightRef.current = false
+      lastTokenRef.current = hasToken()
+      setLoading(false)
+      setLoadingMore(false)
+      setBusyMessage(null)
       syncFromStore()
-      setHasMore(false)
       lastRefreshRef.current = 0
     })
     if (!isPreloadInFlight("notifications") && !isPreloadFresh("notifications")) {
@@ -220,8 +243,10 @@ export function NotificationsPage() {
     }
     return () => {
       aliveRef.current = false
+      generation.current++
       seqRef.current++
       unsub()
+      unsubActivities()
       unsubReset()
     }
   }, [])
@@ -232,8 +257,18 @@ export function NotificationsPage() {
     silent = false,
     filterOverride?: InboxFilter
   ) {
-    if (inFlightRef.current && silent) return
+    if (!isCurrent() || (inFlightRef.current && filterOverride === undefined)) return
     const effectiveFilter = filterOverride ?? filter
+    if (effectiveFilter !== "participating" && isPreloadInFlight("notifications") && !isPreloadFresh("notifications")) {
+      seqRef.current++
+      inFlightRef.current = false
+      setItems(readCachedNotifications())
+      setPage(1)
+      setHasMore(false)
+      setLoading(false)
+      setLoadingMore(false)
+      return
+    }
     const seq = ++seqRef.current
     const tokenNow = hasToken()
     lastTokenRef.current = tokenNow
@@ -245,6 +280,7 @@ export function NotificationsPage() {
       return
     }
     inFlightRef.current = true
+    const finishSync = effectiveFilter !== "participating" && !append ? beginPageSync("notifications") : undefined
     lastRefreshRef.current = Date.now()
     if (append) setLoadingMore(true)
     else if (!silent) setLoading(true)
@@ -258,6 +294,7 @@ export function NotificationsPage() {
       })
       if (!aliveRef.current || seq !== seqRef.current) return
       setItems((prev) => {
+        if (!isCurrent()) return prev
         if (!append) return res.notifications
         const seen = new Set(prev.map((e) => e.id))
         return prev.concat(res.notifications.filter((n) => !seen.has(n.id)))
@@ -266,13 +303,14 @@ export function NotificationsPage() {
       setHasMore(res.hasMore)
       if (!append && effectiveFilter !== "participating") {
         try { writeCachedNotifications(res.notifications) } catch { /* 忽略缓存错误 */ }
-        markChannelSynced("notifications")
+        markChannelSynced("notifications", { page: 1, hasMore: res.hasMore })
         reloadWidgetsSafely()
       }
       void fetchNotificationActivities(res.notifications).then((map) => {
         if (!aliveRef.current || seq !== seqRef.current) return
         if (Object.keys(map).length > 0) {
           setActivities((prev) => {
+            if (!isCurrent() || seq !== seqRef.current) return prev
             const merged = { ...prev, ...map }
             try { writeCachedNotificationActivities(merged) } catch { /* 忽略 */ }
             return merged
@@ -288,6 +326,7 @@ export function NotificationsPage() {
         setError(raw)
       }
     } finally {
+      finishSync?.()
       if (seq === seqRef.current) inFlightRef.current = false
       if (aliveRef.current && seq === seqRef.current) {
         setLoading(false)
@@ -299,7 +338,7 @@ export function NotificationsPage() {
   function handleAppear() {
     const tokenChanged = hasToken() !== lastTokenRef.current
     if (!tokenChanged && filter !== "participating" && (isPreloadInFlight("notifications") || isPreloadFresh("notifications"))) {
-      setItems(readCachedNotifications())
+      if (page === 1) setItems(readCachedNotifications())
       setActivities(readCachedNotificationActivities())
       return
     }
@@ -313,6 +352,7 @@ export function NotificationsPage() {
     const needRefetch =
       (filter === "participating" && next !== "participating") ||
       (filter !== "participating" && next === "participating")
+    filterRef.current = next
     setFilter(next)
     if (needRefetch) {
       void loadPage(1, false, false, next)
@@ -322,6 +362,7 @@ export function NotificationsPage() {
   async function handleMarkRead(n: GitHubNotification, silent = false) {
     if (!n.unread) return
     setItems((prev) => {
+      if (!isCurrent()) return prev
       const next = prev.map((x) => (x.id === n.id ? { ...x, unread: false } : x))
       try {
         const cachedBase = filter === "participating" ? readCachedNotifications() : next
@@ -333,10 +374,11 @@ export function NotificationsPage() {
     })
     try {
       await markNotificationRead(n.id)
-      if (!silent && aliveRef.current) showToast("已标为已读", "success")
+      if (!silent && isCurrent()) showToast("已标为已读", "success")
     } catch (e: any) {
-      if (aliveRef.current) {
+      if (isCurrent()) {
         setItems((prev) => {
+          if (!isCurrent()) return prev
           const restored = prev.map((x) => (x.id === n.id ? { ...x, unread: true } : x))
           try {
             const cachedBase = filter === "participating" ? readCachedNotifications() : restored
@@ -355,8 +397,9 @@ export function NotificationsPage() {
     setBusyMessage("正在标为完成…")
     try {
       await markNotificationDone(n.id)
-      if (!aliveRef.current) return
+      if (!isCurrent()) return
       setItems((prev) => {
+        if (!isCurrent()) return prev
         const next = prev.filter((x) => x.id !== n.id)
         try {
           const cachedBase = filter === "participating" ? readCachedNotifications() : next
@@ -368,9 +411,9 @@ export function NotificationsPage() {
       })
       showToast("已标为完成", "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("操作失败：" + String(e?.message || e), "error")
+      if (isCurrent()) showToast("操作失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (isCurrent()) setBusyMessage(null)
     }
   }
 
@@ -378,8 +421,9 @@ export function NotificationsPage() {
     setBusyMessage("正在全部标为已读…")
     try {
       await markAllNotificationsRead()
-      if (!aliveRef.current) return
+      if (!isCurrent()) return
       setItems((prev) => {
+        if (!isCurrent()) return prev
         const next = prev.map((x) => ({ ...x, unread: false }))
         try {
           const cachedBase = filter === "participating" ? readCachedNotifications() : next
@@ -390,9 +434,9 @@ export function NotificationsPage() {
       })
       showToast("全部消息已标为已读", "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("操作失败：" + String(e?.message || e), "error")
+      if (isCurrent()) showToast("操作失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (isCurrent()) setBusyMessage(null)
     }
   }
 

@@ -217,8 +217,7 @@ export function readCachedRepos(): RemoteReposCache {
     () => {
       const raw = Storage.get<GitHubRepo[]>(KEYS.cachedRepos)
       return Array.isArray(raw) ? raw : []
-    },
-    reposSignature
+    }
   )
   const updatedAt = getCached<number>(KEYS.cachedReposAt, () => {
     const v = Number(Storage.get<number>(KEYS.cachedReposAt) ?? 0)
@@ -232,11 +231,18 @@ export function readCachedRepos(): RemoteReposCache {
   }
 }
 
+// 仅写回时比较签名，不在首屏读取缓存时遍历全部仓库字段。
+function writeRepoList(key: string, repos: GitHubRepo[]): boolean {
+  syncStorageRef()
+  if (!lastWriteSig.has(key)) {
+    const previous = key === KEYS.cachedRepos ? readCachedRepos().repos : readCachedStarredRepos()
+    lastWriteSig.set(key, reposSignature(previous))
+  }
+  return setCached(key, repos.map((r) => ({ ...r })), reposSignature(repos))
+}
+
 export function writeCachedRepos(repos: GitHubRepo[]): boolean {
-  const clean = repos.map((r) => ({ ...r }))
-  // 确保先载入磁盘已有签名，避免冷启动首次同步无变化却强制落盘与广播
-  if (!memCache.has(KEYS.cachedRepos)) readCachedRepos()
-  const changed = setCached(KEYS.cachedRepos, clean, reposSignature(clean))
+  const changed = writeRepoList(KEYS.cachedRepos, repos)
   const now = Date.now()
   if (changed || now - lastPersistedReposAt > 5 * 60_000) {
     lastPersistedReposAt = now
@@ -255,16 +261,13 @@ export function readCachedStarredRepos(): GitHubRepo[] {
     () => {
       const raw = Storage.get<GitHubRepo[]>(KEYS.cachedStarredRepos)
       return Array.isArray(raw) ? raw : []
-    },
-    reposSignature
+    }
   )
   return repos.slice()
 }
 
 export function writeCachedStarredRepos(repos: GitHubRepo[]): boolean {
-  const clean = repos.map((r) => ({ ...r }))
-  if (!memCache.has(KEYS.cachedStarredRepos)) readCachedStarredRepos()
-  return setCached(KEYS.cachedStarredRepos, clean, reposSignature(clean))
+  return writeRepoList(KEYS.cachedStarredRepos, repos)
 }
 
 // === Gist 置顶、外部关注与列表缓存 ===

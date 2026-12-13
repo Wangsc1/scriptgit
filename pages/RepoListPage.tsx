@@ -56,6 +56,7 @@ import {
   writeCachedStarredRepos,
 } from "../services/remoteStore"
 import {
+  beginPageSync,
   isPreloadFresh,
   isPreloadInFlight,
   markChannelSynced,
@@ -401,7 +402,8 @@ export function RepoListPage() {
   const [pinned, setPinned] = useState<string[]>(() => readPinnedRepos())
   const [filter, setFilter] = useState<RepoFilter>("all")
   const [query, setQuery] = useState("")
-  const [loading, setLoading] = useState(false)
+  const configured = hasToken()
+  const [loading, setLoading] = useState(() => configured && !myRepos.length && !bookmarked.length)
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
 
@@ -424,7 +426,7 @@ export function RepoListPage() {
   const loadSeqRef = useRef(0)
   const inFlightRef = useRef(false)
   const lastRefreshAtRef = useRef(0)
-  const lastTokenPresentRef = useRef(hasToken())
+  const lastTokenPresentRef = useRef(configured)
   const currentLogin = getVerifiedUser()?.login || ""
 
   useEffect(() => {
@@ -444,6 +446,8 @@ export function RepoListPage() {
     })
     const unsubReset = subscribeCacheReset(() => {
       loadSeqRef.current++
+      starting.current = false
+      lastTokenPresentRef.current = hasToken()
       inFlightRef.current = false
       setLoading(false)
       syncFromStore()
@@ -452,7 +456,7 @@ export function RepoListPage() {
     const timer = setTimeout(() => {
       setRenderLimit((limit) => Math.max(limit, 30))
       if (starting.current && !isPreloadInFlight("repos") && !isPreloadFresh("repos")) {
-        void refreshRepos(myRepos.length > 0 || starredRepos.length > 0, true)
+        void refreshRepos(myRepos.length > 0 || bookmarked.length > 0, true)
       }
       starting.current = false
     }, 80)
@@ -467,7 +471,7 @@ export function RepoListPage() {
 
   async function refreshRepos(silent = false, warm = false) {
     starting.current = false
-    if (inFlightRef.current && silent) return
+    if (inFlightRef.current || isPreloadInFlight("repos")) return
     const seq = ++loadSeqRef.current
     const tokenNow = hasToken()
     lastTokenPresentRef.current = tokenNow
@@ -482,37 +486,42 @@ export function RepoListPage() {
     lastRefreshAtRef.current = Date.now()
     if (!silent) setLoading(true)
     setError(null)
+    const finishSync = beginPageSync("repos")
+    const current = () => aliveRef.current && seq === loadSeqRef.current
     try {
-      const [mineRes, starredRes] = await Promise.allSettled([
-        listAllMyRepos(),
-        listStarredRepos(),
+      const [mine, stars] = await Promise.allSettled([
+        listAllMyRepos().then((repos) => {
+          if (!current()) return repos
+          setMyRepos(repos)
+          setLoading(false)
+          try {
+            if (writeCachedRepos(repos) && typeof Widget !== "undefined") Widget.reloadAll()
+          } catch { /* 忽略缓存或小组件异常 */ }
+          return repos
+        }),
+        listStarredRepos().then((repos) => {
+          if (!current()) return repos
+          setStarredRepos(repos)
+          try { writeCachedStarredRepos(repos) } catch { /* 忽略 */ }
+          return repos
+        }),
       ])
-      if (!aliveRef.current || seq !== loadSeqRef.current) return
-      if (mineRes.status === "fulfilled") {
-        setMyRepos(mineRes.value)
-        try {
-          writeCachedRepos(mineRes.value)
-          if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
-            Widget.reloadAll()
-          }
-        } catch {
-          // 忽略缓存失败
-        }
+      if (!current()) return
+      if (mine.status === "fulfilled" && stars.status === "fulfilled") {
+        markChannelSynced("repos")
       } else {
-        throw mineRes.reason
+        const failures: string[] = []
+        if (mine.status === "rejected") failures.push(`我的仓库：${mine.reason?.message || mine.reason}`)
+        if (stars.status === "rejected") failures.push(`星标：${stars.reason?.message || stars.reason}`)
+        setError(failures.join("；"))
       }
-      if (starredRes.status === "fulfilled") {
-        setStarredRepos(starredRes.value)
-        try { writeCachedStarredRepos(starredRes.value) } catch { /* 忽略 */ }
+      if (warm && mine.status === "fulfilled") {
+        warmHomeRepos(mine.value, stars.status === "fulfilled" ? stars.value : readCachedStarredRepos())
       }
-      setBookmarked(readBookmarkedRepos())
-      setPinned(readPinnedRepos())
-      markChannelSynced("repos")
-      if (warm) warmHomeRepos(mineRes.value, starredRes.status === "fulfilled" ? starredRes.value : [])
     } catch (e: any) {
-      if (!aliveRef.current || seq !== loadSeqRef.current) return
-      setError(String(e?.message || e))
+      if (current()) setError(String(e?.message || e))
     } finally {
+      finishSync()
       if (seq === loadSeqRef.current) inFlightRef.current = false
       if (aliveRef.current && seq === loadSeqRef.current) setLoading(false)
     }
@@ -522,6 +531,7 @@ export function RepoListPage() {
     if (starting.current) return
     setPinned(readPinnedRepos())
     setBookmarked(readBookmarkedRepos())
+    if (inFlightRef.current) return
     const tokenChanged = hasToken() !== lastTokenPresentRef.current
     if (!tokenChanged && (isPreloadInFlight("repos") || isPreloadFresh("repos"))) {
       setMyRepos(readCachedRepos().repos)
@@ -539,38 +549,28 @@ export function RepoListPage() {
   const starredSet = useMemo(() => new Set(starredRepos.map((r) => r.fullName.toLowerCase())), [starredRepos])
 
   const personalRepos = useMemo(() => {
-    const merged = mergeRepos(myRepos, bookmarked)
-    return merged.sort((a, b) => {
-      const pa = pinSet.has(a.fullName.toLowerCase()) ? 0 : 1
-      const pb = pinSet.has(b.fullName.toLowerCase()) ? 0 : 1
-      if (pa !== pb) return pa - pb
-      const ta = new Date(a.pushedAt || a.updatedAt || 0).getTime() || 0
-      const tb = new Date(b.pushedAt || b.updatedAt || 0).getTime() || 0
-      return tb - ta
-    })
+    return mergeRepos(myRepos, bookmarked)
+      .map((repo) => ({
+        repo,
+        priority: pinSet.has(repo.fullName.toLowerCase()) ? 0 : 1,
+        time: new Date(repo.pushedAt || repo.updatedAt || 0).getTime() || 0,
+      }))
+      .sort((a, b) => a.priority - b.priority || b.time - a.time)
+      .map((item) => item.repo)
   }, [myRepos, bookmarked, pinSet])
 
-  const allUniqueRepos = useMemo(
-    () => mergeRepos(personalRepos, starredRepos),
-    [personalRepos, starredRepos]
-  )
+  const pinnedRepos = useMemo(() => {
+    if (!pinSet.size) return []
+    const isPinned = (repo: GitHubRepo) => pinSet.has(repo.fullName.toLowerCase())
+    return mergeRepos(personalRepos.filter(isPinned), starredRepos.filter(isPinned))
+  }, [personalRepos, starredRepos, pinSet])
 
-  const stats = useMemo(() => {
-    let pinnedCount = 0
-    let privateCount = 0
-    for (const r of allUniqueRepos) {
-      if (pinSet.has(r.fullName.toLowerCase())) pinnedCount++
-    }
-    for (const r of personalRepos) {
-      if (r.private) privateCount++
-    }
-    return {
-      myCount: personalRepos.length,
-      starredCount: starredRepos.length,
-      pinnedCount,
-      privateCount,
-    }
-  }, [allUniqueRepos, personalRepos, starredRepos, pinSet])
+  const stats = useMemo(() => ({
+    myCount: personalRepos.length,
+    starredCount: starredRepos.length,
+    pinnedCount: pinnedRepos.length,
+    privateCount: personalRepos.reduce((count, repo) => count + (repo.private ? 1 : 0), 0),
+  }), [personalRepos, starredRepos, pinnedRepos])
 
   const visibleRepos = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -578,7 +578,7 @@ export function RepoListPage() {
       filter === "starred"
         ? starredRepos
         : filter === "pinned"
-          ? allUniqueRepos.filter((r) => pinSet.has(r.fullName.toLowerCase()))
+          ? pinnedRepos
           : filter === "private"
             ? personalRepos.filter((r) => r.private)
             : personalRepos
@@ -589,7 +589,7 @@ export function RepoListPage() {
         (r.description || "").toLowerCase().includes(q) ||
         (r.language || "").toLowerCase().includes(q)
     )
-  }, [personalRepos, starredRepos, allUniqueRepos, filter, query, pinSet])
+  }, [personalRepos, starredRepos, pinnedRepos, filter, query])
 
   async function handleCreateRepo(payload: {
     name: string
@@ -733,7 +733,6 @@ export function RepoListPage() {
     }
   }
 
-  const configured = hasToken()
   const hasAnyRepos = stats.myCount > 0 || stats.starredCount > 0
 
   return (

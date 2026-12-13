@@ -343,6 +343,12 @@ export async function loadWidgetSnapshot(options?: {
       ),
     ])
 
+    if (token !== getToken()) {
+      return buildWidgetSnapshot({
+        myRepos: [], starredRepos: [], bookmarkedRepos: [], pinnedFullNames: [],
+        notifications: [], updatedAt: 0, hasToken: Boolean(getToken()),
+      })
+    }
     let didUpdate = false
     if (reposRes && Array.isArray(reposRes.data)) {
       const freshTop = reposRes.data
