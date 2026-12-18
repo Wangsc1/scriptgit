@@ -429,6 +429,7 @@ export function GitHubSearchPage({
           <Image systemName="magnifyingglass" font={15} foregroundStyle={COLOR_SECONDARY_LABEL} />
           <TextField
             title="搜索仓库、人员或组织"
+            autofocus={!initialQuery}
             value={query}
             onChanged={setQuery}
           />
