@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.79')
+    assert.equal(pkg.version, '2.80')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -520,6 +520,13 @@ async function main() {
     const { SettingsPage } = load('pages/SettingsPage.tsx')
     const h5 = mount(SettingsPage, {})
     assert.ok(JSON.stringify(expand(h5.tree)).includes('纯远端 GitHub 客户端'))
+    const about = all(h5.tree).find(node => JSON.stringify(node.props?.header)?.includes('关于 scriptgit'))
+    const iconPath = new URL(JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8')).iconImage).pathname
+    const localIcon = path.join(root, iconPath.split('/main/')[1])
+    const mark = all(about).find(node => node.props?.filePath === localIcon)
+    assert.ok(mark && fs.existsSync(localIcon), 'About loads the bundled script icon without a network request')
+    assert.equal(mark.props.frame.width, 32)
+    assert.equal(mark.props.frame.height, 32)
     h5.unmount()
 
     for (const [filePath, exportName, props] of [

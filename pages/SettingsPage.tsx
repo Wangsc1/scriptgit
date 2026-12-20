@@ -13,6 +13,7 @@ import {
   Image,
   List,
   Navigation,
+  Path,
   ProgressView,
   RoundedRectangle,
   Script,
@@ -32,7 +33,6 @@ import {
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
 import { AvatarView } from "../components/AvatarView"
-import { GitHubMarkIcon } from "../components/GitHubMarkIcon"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import {
@@ -927,28 +927,12 @@ export function SettingsPage() {
       {/* 关于 */}
       <Section header={<Text>关于 scriptgit</Text>}>
         <HStack alignment="center" spacing={12} padding={{ vertical: 3 }}>
-          <ZStack
-            alignment="center"
+          <Image
+            filePath={Path.join(Script.directory, "assets", "icon-84.png")}
+            resizable
+            scaleToFit
             frame={{ width: 32, height: 32 }}
-            background={
-              <RoundedRectangle
-                cornerRadius={8.5}
-                fill={{ light: "#18191c", dark: "#24292f" }}
-              />
-            }
-            overlay={
-              <RoundedRectangle
-                cornerRadius={8.5}
-                stroke={{
-                  shapeStyle: { light: "rgba(0,0,0,0.08)", dark: "rgba(255,255,255,0.14)" },
-                  strokeStyle: { lineWidth: 0.75 },
-                }}
-              />
-            }
-            fixedSize
-          >
-            <GitHubMarkIcon size={18} />
-          </ZStack>
+          />
           <VStack alignment="leading" spacing={2}>
             <Text font={16} fontWeight="bold" foregroundStyle={COLOR_LABEL}>
               scriptgit
