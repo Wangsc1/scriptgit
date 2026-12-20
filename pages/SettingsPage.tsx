@@ -932,6 +932,7 @@ export function SettingsPage() {
             resizable
             scaleToFit
             frame={{ width: 32, height: 32 }}
+            clipShape={{ type: "rect", cornerRadius: 8.5, style: "continuous" }}
           />
           <VStack alignment="leading" spacing={2}>
             <Text font={16} fontWeight="bold" foregroundStyle={COLOR_LABEL}>
