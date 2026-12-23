@@ -3,7 +3,7 @@
  *
  * 纯远端 GitHub 客户端：底部四标签原生液态玻璃 TabView（仓库 / Gist / 消息 / 设置）。
  * - 启动时自动后台并行预加载仓库、Gist、消息通知及常用详情快照，切换页面秒开不等待；
- * - 实时订阅未读消息计数，有未读消息时在「消息」Tab 图标右上角渲染 8pt 精致红点，全部已读或退出登录后自动恢复原图标。
+ * - 实时订阅未读消息计数，有未读消息时在「消息」Tab 图标右上角渲染 7.5pt 黑白未读点，全部已读或退出登录后自动恢复原图标。
  */
 
 import {
@@ -80,10 +80,10 @@ function getOrCreateUnreadTabIcons(): Promise<UnreadTabIcons | null> {
   if (cachedUnreadTabIcons) return Promise.resolve(cachedUnreadTabIcons)
   if (unreadTabIconsPromise) return unreadTabIconsPromise
   unreadTabIconsPromise = Promise.all([
-    renderInboxDotIcon("#000000", "#FF3B30"),
-    renderInboxDotIcon(BRANCH.accent.light, "#FF3B30"),
-    renderInboxDotIcon("#FFFFFF", "#FF453A"),
-    renderInboxDotIcon(BRANCH.accent.dark, "#FF453A"),
+    renderInboxDotIcon(BRANCH.muted.light, BRANCH.accent.light),
+    renderInboxDotIcon(BRANCH.accent.light, BRANCH.accent.light),
+    renderInboxDotIcon(BRANCH.muted.dark, BRANCH.accent.dark),
+    renderInboxDotIcon(BRANCH.accent.dark, BRANCH.accent.dark),
   ])
     .then(([lightIdle, lightActive, darkIdle, darkActive]) => {
       if (!lightIdle || !lightActive || !darkIdle || !darkActive) {

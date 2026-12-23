@@ -69,8 +69,10 @@ import { GistForksPage } from "./GistForksPage"
 import { GistRevisionsPage } from "./GistRevisionsPage"
 import { MemberProfilePage } from "./RepoMorePages"
 import { countDiffLines, diffTextsToFileDiff, type FileDiff } from "../utils/patchDiff"
+import { SOFT_BG as BADGE_BG } from "../constants/theme"
 import { formatBytes, relativeTime } from "../utils/format"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
@@ -80,13 +82,6 @@ import {
   COLOR_SECONDARY_LABEL,
   COLOR_TERTIARY_LABEL,
 } from "../constants/colors"
-
-const BADGE_BG = {
-  blue: { light: "rgba(0, 122, 255, 0.12)", dark: "rgba(10, 132, 255, 0.22)" },
-  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
-  orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
-  purple: { light: "rgba(175, 82, 222, 0.12)", dark: "rgba(191, 90, 242, 0.22)" },
-} as const
 
 function MetaPill({
   text,
@@ -284,9 +279,9 @@ function GistFileEditorView({
         ) : undefined,
       }}
     >
-      {editor.error ? <Text font="caption" foregroundStyle="red" padding={8}>{editor.error}</Text> : null}
+      {editor.error ? <Text font="caption" foregroundStyle="label" padding={8}>{editor.error}</Text> : null}
       {status ? (
-        <Text font="caption" foregroundStyle={status.startsWith("已") ? "systemGreen" : "systemRed"} padding={{ horizontal: 12, vertical: 6 }}>
+        <Text font="caption" foregroundStyle={status.startsWith("已") ? "secondaryLabel" : "label"} padding={{ horizontal: 12, vertical: 6 }}>
           {status}
         </Text>
       ) : null}
@@ -1416,7 +1411,7 @@ export function GistDetailPage({
                   actions: [
                     <Button
                       title="Raw 链接"
-                      tint="systemBlue"
+                      tint={SWIPE.normal}
                       action={async () => {
                         await Pasteboard.setString(file.rawUrl)
                         showToast("已复制 Raw 链接", "success")
@@ -1426,7 +1421,7 @@ export function GistDetailPage({
                       ? [
                           <Button
                             title="重命名"
-                            tint="systemOrange"
+                            tint={SWIPE.alternate}
                             action={() => void handleRenameFile(file)}
                           />,
                         ]
@@ -1435,7 +1430,7 @@ export function GistDetailPage({
                       ? [
                           <Button
                             title="删除"
-                            tint="systemRed"
+                            tint={SWIPE.destructive}
                             action={() => void handleDeleteFile(file)}
                           />,
                         ]
@@ -1569,7 +1564,7 @@ export function GistDetailPage({
                             ? [
                                 <Button
                                   title="编辑"
-                                  tint="systemOrange"
+                                  tint={SWIPE.alternate}
                                   action={() => {
                                     setSheetError(null)
                                     setSheetMode({ kind: "comment", editing: comment })
@@ -1579,7 +1574,7 @@ export function GistDetailPage({
                             : []),
                           <Button
                             title="删除"
-                            tint="systemRed"
+                            tint={SWIPE.destructive}
                             action={() => setPendingDeleteComment(comment)}
                           />,
                         ],

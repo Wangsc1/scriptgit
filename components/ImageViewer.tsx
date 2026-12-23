@@ -16,8 +16,8 @@ import {
 // Local-only canvas follows the system appearance: slightly gray off-white by
 // day, dark gray (page background) by night. Native layers use the dynamic pair; the WebView page
 // mirrors it with prefers-color-scheme so no layer shows a different color.
-export const LOCAL_IMAGE_BACKGROUND_LIGHT = "#F7F9FA"
-export const LOCAL_IMAGE_BACKGROUND_DARK = "#1C1C1E"
+export const LOCAL_IMAGE_BACKGROUND_LIGHT = "#F8F8F8"
+export const LOCAL_IMAGE_BACKGROUND_DARK = "#1C1C1C"
 export const LOCAL_IMAGE_BACKGROUND = { light: LOCAL_IMAGE_BACKGROUND_LIGHT, dark: LOCAL_IMAGE_BACKGROUND_DARK }
 
 export function isSafeImageViewerUrl(url: string): boolean {
@@ -97,7 +97,7 @@ export function buildHTML(url: string, compactImage: boolean): string {
     to { transform: rotate(360deg); }
   }
   .failed {
-    color: ${compactImage ? "#3c3c43" : "#fff"};
+    color: ${compactImage ? "#3c3c3c" : "#fff"};
     font: 15px -apple-system;
   }
 </style>

@@ -1,7 +1,7 @@
 /**
  * components/LanguageBadge.tsx - 通用视觉精修组件
  *
- * - LanguageDot：GitHub 风格的彩色圆点 + 编程语言名称
+ * - LanguageDot：灰阶圆点 + 编程语言名称
  * - FileTypeIcon：按文件名/扩展名区分的柔和圆角图标块
  */
 
@@ -60,7 +60,7 @@ export function FileTypeIcon({
     bg = SOFT_BG.green
   } else if (DOC_EXT_RE.test(lower) || lower === "license" || lower.startsWith("readme")) {
     icon = "doc.richtext"
-    fg = { light: "#0b7a8f", dark: "#40c8e0" }
+    fg = COLOR_ACCENT
     bg = SOFT_BG.teal
   } else if (SHELL_EXT_RE.test(lower) || lower === "makefile" || lower === "dockerfile") {
     icon = "terminal.fill"
@@ -100,7 +100,7 @@ function estimateLabelUnits(text: string): number {
   return units
 }
 
-/** GitHub 真实配色彩色胶囊标签组（自动适配浅/深色高对比度并按宽度自然换行） */
+/** GitHub 灰阶胶囊标签组（自动适配浅/深色高对比度并按宽度自然换行） */
 export function GitHubLabelPills({
   labels,
   maxVisible,

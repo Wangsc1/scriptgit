@@ -65,6 +65,7 @@ import {
   type RerunMode,
 } from "../utils/actionsRerun"
 import {
+  SWIPE,
   COLOR_GREEN,
   COLOR_LABEL,
   COLOR_ORANGE,
@@ -132,7 +133,7 @@ function ActionRunRow({
       <Button
         title="取消运行"
         systemImage="stop.circle"
-        tint="systemOrange"
+        tint={SWIPE.alternate}
         action={onCancel}
       />
     )
@@ -141,7 +142,7 @@ function ActionRunRow({
       <Button
         title="重新运行"
         systemImage="arrow.clockwise"
-        tint="systemBlue"
+        tint={SWIPE.normal}
         action={onRerun}
       />
     )
@@ -151,7 +152,7 @@ function ActionRunRow({
       <Button
         title="删除"
         systemImage="trash"
-        tint="systemRed"
+        tint={SWIPE.destructive}
         action={onDelete}
       />
     )

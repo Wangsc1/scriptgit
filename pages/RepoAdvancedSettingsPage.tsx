@@ -62,6 +62,7 @@ import { useToast } from "../hooks/useToast"
 import { relativeTime } from "../utils/format"
 import { SOFT_BG } from "../constants/theme"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
@@ -628,7 +629,7 @@ export function RepoAdvancedSettingsPage({
                           actions: [
                             <Button
                               title="移除"
-                              tint="systemRed"
+                              tint={SWIPE.destructive}
                               action={() => void handleRemoveCollab(c.login)}
                             />,
                           ],
@@ -687,7 +688,7 @@ export function RepoAdvancedSettingsPage({
                           actions: [
                             <Button
                               title="删除"
-                              tint="systemRed"
+                              tint={SWIPE.destructive}
                               action={() => void handleDeleteHook(h)}
                             />,
                           ],
@@ -768,7 +769,7 @@ export function RepoAdvancedSettingsPage({
                           actions: [
                             <Button
                               title="删除"
-                              tint="systemRed"
+                              tint={SWIPE.destructive}
                               action={() => void handleDeleteVariable(v.name)}
                             />,
                           ],
@@ -822,7 +823,7 @@ export function RepoAdvancedSettingsPage({
                           actions: [
                             <Button
                               title="删除"
-                              tint="systemRed"
+                              tint={SWIPE.destructive}
                               action={() => void handleDeleteSecret(s.name)}
                             />,
                           ],

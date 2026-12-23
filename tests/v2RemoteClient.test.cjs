@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.82')
+    assert.equal(pkg.version, '2.83')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -838,12 +838,12 @@ async function main() {
 
     // (j) 统一主题色板、语言色点与文件类型图标校验
     const theme = load('constants/theme.ts')
-    assert.equal(theme.languageColor('TypeScript'), '#3178c6')
-    assert.equal(theme.languageColor('Swift'), '#f05138')
+    assert.equal(theme.languageColor('TypeScript'), '#585858')
+    assert.equal(theme.languageColor('Swift'), '#808080')
     assert.equal(theme.formatCompactCount(1864), '1.9k')
     const badgeMod = load('components/LanguageBadge.tsx')
     const dotTree = JSON.stringify(expand(badgeMod.LanguageDot({ language: 'TypeScript' })))
-    assert.ok(dotTree.includes('#3178c6') && dotTree.includes('TypeScript'))
+    assert.ok(dotTree.includes('#585858') && dotTree.includes('TypeScript'))
     const fileIconTree = JSON.stringify(expand(badgeMod.FileTypeIcon({ name: 'index.tsx', isDir: false })))
     assert.ok(fileIconTree.includes('chevron.left.forwardslash.chevron.right'))
 
@@ -914,7 +914,7 @@ async function main() {
     assert.equal(hProf.tree.props.navigationDestination.content.props.mode, 'following')
     hProf.unmount()
 
-    // (m) GitHub 标签彩色胶囊与自适应明暗对比度配色校验
+    // (m) GitHub 标签灰阶胶囊与自适应明暗对比度配色校验
     const bugPal = theme.githubLabelPalette('d73a4a')
     assert.ok(bugPal.bg.light.startsWith('rgba(') && bugPal.bg.dark.startsWith('rgba('))
     assert.ok(bugPal.fg.light.startsWith('#') && bugPal.fg.dark.startsWith('#'))

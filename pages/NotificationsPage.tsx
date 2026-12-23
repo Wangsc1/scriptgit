@@ -70,6 +70,7 @@ import { RepoDetailPage } from "./RepoDetailPage"
 import { relativeTime } from "../utils/format"
 import { BRANCH, SOFT_BG } from "../constants/theme"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
@@ -596,7 +597,7 @@ export function NotificationsPage() {
               background={
                 <RoundedRectangle
                   cornerRadius={14}
-                  fill={{ light: "rgba(0, 122, 255, 0.11)", dark: "rgba(10, 132, 255, 0.20)" }}
+                  fill={BRANCH.wash}
                 />
               }
             >
@@ -654,14 +655,14 @@ export function NotificationsPage() {
                           ? [
                               <Button
                                 title="已读"
-                                tint="systemBlue"
+                                tint={SWIPE.normal}
                                 action={() => void handleMarkRead(n, false)}
                               />,
                             ]
                           : []),
                         <Button
                           title="完成"
-                          tint="systemGreen"
+                          tint={SWIPE.alternate}
                           action={() => void handleMarkDone(n)}
                         />,
                       ],

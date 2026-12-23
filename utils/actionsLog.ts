@@ -19,6 +19,7 @@
  * 块按出现顺序依次对应 API 返回的用户步骤列表（跳过 skipped 步骤，它们无输出）。
  */
 
+import { COLOR_ACCENT, COLOR_GREEN, COLOR_ORANGE, COLOR_RED } from "../constants/colors"
 import type { ActionStep } from "../types/github"
 
 /** 单个日志分段 */
@@ -233,23 +234,23 @@ function isPostActionStep(content: string): boolean {
 /** 步骤状态图标 */
 function stepStatusIcon(step: ActionStep): { icon: string; color: string } {
   if (step.status === "in_progress") {
-    return { icon: "arrow.triangle.2.circlepath", color: "systemOrange" }
+    return { icon: "arrow.triangle.2.circlepath", color: COLOR_ORANGE }
   }
   if (step.status === "queued") {
-    return { icon: "clock", color: "systemOrange" }
+    return { icon: "clock", color: COLOR_ORANGE }
   }
   switch (step.conclusion) {
     case "success":
-      return { icon: "checkmark.circle.fill", color: "systemGreen" }
+      return { icon: "checkmark.circle.fill", color: COLOR_GREEN }
     case "failure":
     case "startup_failure":
-      return { icon: "xmark.circle.fill", color: "systemRed" }
+      return { icon: "xmark.circle.fill", color: COLOR_RED }
     case "cancelled":
       return { icon: "minus.circle.fill", color: "secondaryLabel" }
     case "skipped":
       return { icon: "forward.circle.fill", color: "secondaryLabel" }
     case "timed_out":
-      return { icon: "exclamationmark.triangle.fill", color: "systemRed" }
+      return { icon: "exclamationmark.triangle.fill", color: COLOR_RED }
     default:
       return { icon: "circle.fill", color: "secondaryLabel" }
   }
@@ -541,7 +542,7 @@ export function buildStepOptions(
     stepNumber: null,
     label: "全部日志",
     icon: "list.bullet",
-    color: "systemBlue",
+    color: COLOR_ACCENT,
     lineCount: allLineCount,
     errors: allErrors,
     warnings: allWarnings,

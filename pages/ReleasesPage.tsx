@@ -46,8 +46,10 @@ import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { downloadAndPresentFile } from "../services/fileDownloader"
+import { SOFT_BG as TAG_BG } from "../constants/theme"
 import { formatBytes, relativeTime } from "../utils/format"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
@@ -55,12 +57,6 @@ import {
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
-
-const TAG_BG = {
-  green: { light: "rgba(52, 199, 89, 0.13)", dark: "rgba(48, 209, 88, 0.22)" },
-  orange: { light: "rgba(255, 149, 0, 0.13)", dark: "rgba(255, 159, 10, 0.22)" },
-  gray: { light: "rgba(142, 142, 147, 0.12)", dark: "rgba(142, 142, 147, 0.22)" },
-} as const
 
 function ReleaseBadge({ text, fgColor, bgColor }: { text: string; fgColor: string; bgColor: { light: string; dark: string } }) {
   return (
@@ -654,7 +650,7 @@ export function ReleasesPage({
                   actions: [
                     <Button
                       title="复制链接"
-                      tint="systemBlue"
+                      tint={SWIPE.normal}
                       action={async () => {
                         await Pasteboard.setString(asset.browserDownloadUrl)
                         showToast(`已复制 ${asset.name} 下载链接`, "success")
@@ -664,7 +660,7 @@ export function ReleasesPage({
                       ? [
                           <Button
                             title="删除"
-                            tint="systemRed"
+                            tint={SWIPE.destructive}
                             action={() => void handleDeleteAsset(rel, asset.id, asset.name)}
                           />,
                         ]

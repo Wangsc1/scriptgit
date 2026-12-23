@@ -2054,7 +2054,7 @@ export function RepoDetailPage({
               >
                 <Spacer minLength={0} />
                 <HStack alignment="center" spacing={5}>
-                  <ForkIcon size={13} lightColor="#1c1c1e" darkColor="#f2f2f7" />
+                  <ForkIcon size={13} lightColor={BRANCH.ink.light} darkColor={BRANCH.ink.dark} />
                   <Text
                     font={13}
                     fontWeight="semibold"
@@ -2087,7 +2087,7 @@ export function RepoDetailPage({
                         stroke={{
                           shapeStyle:
                             subscription === "all"
-                              ? { light: "rgba(0, 122, 255, 0.45)", dark: "rgba(10, 132, 255, 0.58)" }
+                              ? CARD_BORDER.pillStar
                               : BADGE_BG.pillBorderIdle,
                           strokeStyle: { lineWidth: 1 },
                         }}
@@ -2387,7 +2387,7 @@ export function RepoDetailPage({
               icon="eye.fill"
               title="关注者"
               trailing={repo?.subscribersCount != null ? String(repo.subscribersCount) : undefined}
-              fgColor={{ light: "#b58100", dark: "#ffd60a" }}
+              fgColor={BRANCH.gold}
               bgColor={BADGE_BG.amber}
             />
           </NavigationLink>
@@ -2404,7 +2404,7 @@ export function RepoDetailPage({
           >
             <NavItemRow
               icon="arrow.triangle.branch"
-              iconNode={<ForkIcon size={15} lightColor="#248a3d" darkColor="#30d158" />}
+              iconNode={<ForkIcon size={15} lightColor={BRANCH.accent.light} darkColor={BRANCH.accent.dark} />}
               title="Fork 列表"
               trailing={repo?.forksCount != null ? String(repo.forksCount) : undefined}
               fgColor={COLOR_GREEN}

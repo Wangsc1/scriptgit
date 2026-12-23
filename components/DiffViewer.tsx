@@ -17,7 +17,6 @@ import {
   type Color,
   type ShapeStyle,
 } from "scripting"
-import { BRANCH } from "../constants/theme"
 import type { DiffLine, FileDiff, InlineSegment } from "../utils/patchDiff"
 import { wrapSegments } from "../utils/inlineDiff"
 import { ImageDiffPreview } from "./ImageDiffPreview"
@@ -37,35 +36,22 @@ interface DiffColors {
   codeFg: Color
 }
 
-/**
- * 颜色取自 GitHub Primer `diffBlob` token
- * @see https://primer.style/product/getting-started/react/theme-reference/
- * light: line #e6ffec / #ffebe9，word #abf2bc / rgba(255,129,130,0.4)
- * dark: 深色实底 line #203b27 / #422b2b，word #285438 / #683936
- */
+/** 增删行使用不同底色，并在所有布局保留 +/- 标记。 */
 function diffPalette(isDark: boolean, explicit = true): DiffColors {
   return {
-    // 夜间采用更深的红绿实底，避免透明叠加受容器背景影响。
-    addBg: (isDark ? "#203b27" : "#e6ffec") as ShapeStyle,
-    delBg: (isDark ? "#422b2b" : "#ffebe9") as ShapeStyle,
-    addInlineBg: (isDark ? "#285438" : "#abf2bc") as ShapeStyle,
-    delInlineBg: (isDark
-      ? "#683936"
-      : "rgba(255, 129, 130, 0.4)") as ShapeStyle,
-    skipBg: (isDark
-      ? "rgba(120, 130, 150, 0.22)"
-      : "rgba(120, 130, 150, 0.1)") as ShapeStyle,
-    skipFg: (isDark ? "#8b949e" : "#656d76") as Color,
-    // +/- 标记：Primer success / danger emphasis
-    addFg: (isDark ? "#3fb950" : "#1a7f37") as Color,
-    delFg: (isDark ? "#f85149" : "#cf222e") as Color,
-    gutter: (isDark ? "rgba(120,120,120,0.25)" : "rgba(180,180,180,0.25)") as ShapeStyle,
-    lineNoFg: (explicit ? (isDark ? "#8b949e" : "#656d76") : "secondaryLabel") as Color,
-    // 正文用默认色（与 GitHub 一致，不整行染绿/红）
-    codeFg: (explicit ? (isDark ? "#ffffff" : "#24292f") : "label") as Color,
+    addBg: isDark ? "#303030" : "#eeeeee",
+    delBg: isDark ? "#454545" : "#dcdcdc",
+    addInlineBg: isDark ? "#505050" : "#d2d2d2",
+    delInlineBg: isDark ? "#606060" : "#bcbcbc",
+    skipBg: isDark ? "#292929" : "#f6f6f6",
+    skipFg: isDark ? "#bdbdbd" : "#595959",
+    addFg: isDark ? "#ffffff" : "#121212",
+    delFg: isDark ? "#fafafa" : "#191919",
+    gutter: isDark ? "#464646" : "#dadada",
+    lineNoFg: explicit ? (isDark ? "#c5c5c5" : "#555555") : "secondaryLabel",
+    codeFg: explicit ? (isDark ? "#ffffff" : "#151515") : "label",
   }
 }
-
 
 /** Local full-screen pages resolve dynamic colors in the native view environment,
  * not the process-global system appearance returned by useColorScheme(). */
@@ -259,7 +245,6 @@ function DiffLineView({
   const isDel = line.type === "del"
   const sign = isAdd ? "+" : isDel ? "-" : " "
   const bg = isAdd ? colors.addBg : isDel ? colors.delBg : undefined
-  // 与 GitHub 一致：正文用默认字色，仅 +/- 用绿/红
   const signFg = isAdd ? colors.addFg : isDel ? colors.delFg : colors.codeFg
   const inlineBg = isAdd ? colors.addInlineBg : colors.delInlineBg
 
@@ -272,7 +257,7 @@ function DiffLineView({
     >
       {/* 编辑器内对照采用截图式单行号；其他差异页保持双行号。 */}
       {compact ? <Text font="caption" foregroundStyle={colors.lineNoFg}
-        frame={{ width: branchStyle ? 28 : 34, alignment: "trailing" }} padding={{ trailing: branchStyle ? 3 : 10, top: 2, bottom: 2 }}>
+        frame={{ width: 28, alignment: "trailing" }} padding={{ trailing: 3, top: 2, bottom: 2 }}>
         {String(line.type === "del" ? line.oldLineNo ?? "" : line.newLineNo ?? "")}
       </Text> : <>
       <Text
@@ -292,21 +277,11 @@ function DiffLineView({
       >
         {line.newLineNo ? String(line.newLineNo) : " "}
       </Text>
-      {/* +/- 标记 */}
-      <Text
-        font="caption"
-        foregroundStyle={signFg}
-        frame={{ width: 14, alignment: "center" }}
-        padding={{ top: 2, bottom: 2 }}
-      >
+      </>}
+      <Text font="caption" fontDesign="monospaced" foregroundStyle={signFg}
+        frame={{ width: compact ? 12 : 14, alignment: "center" }} padding={{ vertical: 2 }}>
         {sign}
       </Text>
-      </>}
-      {compact && branchStyle ? (
-        <Text font="caption" fontDesign="monospaced" foregroundStyle={signFg} frame={{ width: 12 }} padding={{ vertical: 2 }}>
-          {sign}
-        </Text>
-      ) : null}
       <DiffLineContent
         content={line.content}
         segments={isAdd || isDel ? line.segments : undefined}
@@ -335,11 +310,7 @@ export function DiffViewer({
   /** 点击图片时上抛 data URL，由页面全屏展示 */
   onOpenImage?: (dataUrl: string) => void
 }) {
-  const palette = useDiffColors(appearance, nativeAppearance || branchStyle)
-  const colors = branchStyle ? {
-    ...palette, addFg: BRANCH.accent, delFg: BRANCH.red, addBg: BRANCH.wash,
-    delBg: { light: "#ffedeb", dark: "#3e2525" }, lineNoFg: BRANCH.muted, codeFg: BRANCH.ink,
-  } as unknown as DiffColors : palette
+  const colors = useDiffColors(appearance, nativeAppearance || branchStyle)
   // 用 lines state 实现展开：点击 skip 时将其 hiddenLines 插入并移除 skip；diff 更新时同步重置
   const [lines, setLines] = useState(diff.lines)
   useEffect(() => {

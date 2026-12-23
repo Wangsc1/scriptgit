@@ -46,6 +46,7 @@ import { MemberProfilePage } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
 import { BRANCH, SOFT_BG, formatCompactCount } from "../constants/theme"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_LABEL,
   COLOR_ORANGE,
@@ -238,7 +239,7 @@ function SearchReposResultPage({ query }: { query: string }) {
                 actions: [
                   <Button
                     title="加入列表"
-                    tint="systemBlue"
+                    tint={SWIPE.normal}
                     action={() => {
                       upsertBookmarkedRepo(repo)
                       showToast(`已将 ${repo.fullName} 加入首页`, "success")
@@ -246,7 +247,7 @@ function SearchReposResultPage({ query }: { query: string }) {
                   />,
                   <Button
                     title="置顶"
-                    tint="systemOrange"
+                    tint={SWIPE.alternate}
                     action={() => {
                       upsertBookmarkedRepo(repo)
                       togglePinnedRepo(repo.fullName)

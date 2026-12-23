@@ -76,6 +76,7 @@ import { GistExplorePage, type GistExploreMode } from "./GistExplorePage"
 import { relativeTime } from "../utils/format"
 import { BRANCH, SOFT_BG } from "../constants/theme"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_LABEL,
   COLOR_ORANGE,
@@ -1112,24 +1113,24 @@ export function GistsPage() {
                       ? [
                           <Button
                             title={isPinned ? "取消置顶" : "置顶"}
-                            tint="systemOrange"
+                            tint={SWIPE.alternate}
                             action={() => handleTogglePin(gist)}
                           />,
                           <Button
                             title="取消星标"
-                            tint="systemRed"
+                            tint={SWIPE.destructive}
                             action={() => void handleUnstar(gist)}
                           />,
                         ]
                       : [
                           <Button
                             title={isPinned ? "取消置顶" : "置顶"}
-                            tint="systemOrange"
+                            tint={SWIPE.alternate}
                             action={() => handleTogglePin(gist)}
                           />,
                           <Button
                             title="复制链接"
-                            tint="systemBlue"
+                            tint={SWIPE.normal}
                             action={async () => {
                               await Pasteboard.setString(gist.htmlUrl)
                               showToast("已复制 Gist 链接", "success")
@@ -1137,7 +1138,7 @@ export function GistsPage() {
                           />,
                           <Button
                             title={isOwned ? "删除" : "移除"}
-                            tint="systemRed"
+                            tint={SWIPE.destructive}
                             action={() => setPendingDelete(gist)}
                           />,
                         ],

@@ -33,6 +33,7 @@ import { useToast } from "../hooks/useToast"
 import { GistDetailPage } from "./GistDetailPage"
 import { relativeTime } from "../utils/format"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_LABEL,
   COLOR_RED,
@@ -265,7 +266,7 @@ export function GistExplorePage({
                   actions: [
                     <Button
                       title="收藏到列表"
-                      tint="systemBlue"
+                      tint={SWIPE.normal}
                       action={() => {
                         upsertBookmarkedGist(gist)
                         onBookmarked?.()
@@ -274,7 +275,7 @@ export function GistExplorePage({
                     />,
                     <Button
                       title="复制链接"
-                      tint="systemOrange"
+                      tint={SWIPE.alternate}
                       action={async () => {
                         await Pasteboard.setString(gist.htmlUrl)
                         showToast("已复制链接", "success")

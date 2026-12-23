@@ -37,6 +37,7 @@ import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { SOFT_BG } from "../constants/theme"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
@@ -278,12 +279,12 @@ export function MilestonesPage({
                         actions: [
                           <Button
                             title={m.state === "open" ? "关闭" : "重开"}
-                            tint="systemOrange"
+                            tint={SWIPE.alternate}
                             action={() => void handleToggleState(m)}
                           />,
                           <Button
                             title="删除"
-                            tint="systemRed"
+                            tint={SWIPE.destructive}
                             action={() => void handleDelete(m)}
                           />,
                         ],

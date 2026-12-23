@@ -33,7 +33,42 @@ const preload = get('services/preloader.ts')
 const find = (tree, name) => all(tree).find(n => n.type?.name === name)
 const keys = tree => all(tree).filter(n => n.props?.trailingSwipeActions).map(n => n.props.key)
 
+function assertMonochrome(data) {
+  const text = JSON.stringify(data)
+  for (const [hex, r, g, b] of text.matchAll(/#([\da-f]{2})([\da-f]{2})([\da-f]{2})\b/gi)) {
+    assert.ok(r === g && r === b, hex)
+  }
+  for (const [rgba, r, g, b] of text.matchAll(/rgba\((\d+),\s*(\d+),\s*(\d+),/g)) {
+    assert.ok(r === g && r === b, rgba)
+  }
+  assert.doesNotMatch(text, /system(Green|Orange|Blue|Red|Purple|Yellow|Teal|Pink|Indigo|Mint)/)
+}
+
 async function main() {
+  const theme = get('constants/theme.ts')
+  assertMonochrome([theme, get('constants/colors.ts'), theme.githubLabelPalette('00ff00')])
+  const luminance = hex => Math.pow((parseInt(hex.slice(1,3),16) / 255 + 0.055) / 1.055, 2.4)
+  for (const mode of ['light', 'dark']) {
+    const palette = theme.BRANCH
+    for (const [fg,bg] of [[palette.ink, palette.surface], [palette.muted, palette.paper],
+      [palette.muted, palette.surface], [palette.accent, palette.wash]]) {
+      const a = luminance(fg[mode]), b = luminance(bg[mode])
+      assert.ok((Math.max(a,b) + 0.05) / (Math.min(a,b) + 0.05) >= 4.5)
+    }
+  }
+  const { DiffViewer } = get('components/DiffViewer.tsx')
+  for (const compact of [false, true]) {
+    const viewer = mount(DiffViewer, { compact, nativeAppearance: true, diff: { lines: [
+      {type: 'del', content: 'old', oldLineNo: 1}, {type: 'add', content: 'new', newLineNo: 1},
+    ] } })
+    const tree = expand(viewer.tree)
+    assertMonochrome(tree)
+    const texts = all(tree).filter(n => n.type === 'Text').flatMap(n => n.children)
+    assert.ok(texts.includes('+') && texts.includes('-'))
+    assert.notDeepEqual(tree.children[0].props.background, tree.children[1].props.background)
+    viewer.unmount()
+  }
+  console.log('PASS monochrome light/dark palettes, text contrast and +/- diff markings')
   store.writeCachedRepos(repos)
   store.writeCachedGists(gists)
   store.writeCachedStarredRepos([repos[1]])
@@ -102,6 +137,7 @@ async function main() {
     const raw = render(snapshot,family)
     assert.notDeepEqual(raw.props.widgetBackground.light, raw.props.widgetBackground.dark)
     const nodes = all(expand(raw))
+    assertMonochrome(nodes)
     assert.equal(nodes.filter(n => n.props.key?.startsWith('test/r')).length, size)
     assert.ok(nodes.some(n => n.props.filePath?.endsWith('icon-84.png')))
     assert.ok(JSON.stringify(nodes).includes('50+'))

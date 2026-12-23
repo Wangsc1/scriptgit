@@ -32,7 +32,7 @@ export function LocalCodeEditor({ controller, onBack }: {
     {controller.phase === "idle" || controller.phase === "loading" ? <VStack spacing={6} padding={12}>
       <ProgressView /><Text font="caption">正在加载本地编辑器…</Text>
     </VStack> : null}
-    {controller.error ? <Text font="caption" foregroundStyle="red" padding={8}>
+    {controller.error ? <Text font="caption" foregroundStyle="label" padding={8}>
       {controller.error}
     </Text> : null}
   </VStack>

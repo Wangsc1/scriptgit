@@ -211,8 +211,8 @@ export function UserRelationsPage({
   )
 }
 
-const HEATMAP_LIGHT = ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"] as const
-const HEATMAP_DARK = ["#2c2c2e", "#0e4429", "#006d32", "#26a641", "#39d353"] as const
+const HEATMAP_LIGHT = ["#eeeeee", "#cdcdcd", "#959595", "#585858", "#151515"] as const
+const HEATMAP_DARK = ["#2b2b2b", "#545454", "#858585", "#bababa", "#f6f6f6"] as const
 
 export function buildContributionHeatmapSvg(
   weeks: GitHubContributionDay[][],
@@ -670,7 +670,7 @@ export function MemberProfilePage({
                       stroke={{
                         shapeStyle: following
                           ? CARD_BORDER.pillIdle
-                          : { light: "rgba(0, 122, 255, 0.42)", dark: "rgba(10, 132, 255, 0.55)" },
+                          : CARD_BORDER.pillStar,
                         strokeStyle: { lineWidth: 1 },
                       }}
                     />

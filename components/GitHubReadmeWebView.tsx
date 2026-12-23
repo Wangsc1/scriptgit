@@ -432,21 +432,21 @@ export function buildGitHubReadmeDocument(
 <style>
   :root {
     color-scheme: light dark;
-    --fg-default: #1f2328;
-    --fg-muted: #59636e;
-    --accent: #0969da;
-    --border: #d1d9e0;
-    --border-muted: rgba(209, 217, 224, 0.7);
-    --bg-subtle: #f6f8fa;
-    --code-bg-solid: #f6f8fa;
-    --bg-code: rgba(175, 184, 193, 0.22);
-    --copy-btn-bg: #f6f8fa;
-    --anchor-flash: rgba(9, 105, 218, 0.14);
-    --alert-note: #0969da;
-    --alert-tip: #1a7f37;
-    --alert-important: #8250df;
-    --alert-warning: #9a6700;
-    --alert-caution: #d1242f;
+    --fg-default: #232323;
+    --fg-muted: #636363;
+    --accent: #161616;
+    --border: #d9d9d9;
+    --border-muted: rgba(217, 217, 217, 0.7);
+    --bg-subtle: #f8f8f8;
+    --code-bg-solid: #f8f8f8;
+    --bg-code: rgba(184, 184, 184, 0.22);
+    --copy-btn-bg: #f8f8f8;
+    --anchor-flash: rgba(105, 105, 105, 0.14);
+    --alert-note: #161616;
+    --alert-tip: #545454;
+    --alert-important: #505050;
+    --alert-warning: #676767;
+    --alert-caution: #242424;
     --pl-c: #59636e;
     --pl-k: #cf222e;
     --pl-s: #0a3069;
@@ -457,21 +457,21 @@ export function buildGitHubReadmeDocument(
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --fg-default: #f0f6fc;
-      --fg-muted: #9198a1;
-      --accent: #4493f8;
-      --border: #3d444d;
-      --border-muted: rgba(61, 68, 77, 0.7);
+      --fg-default: #f6f6f6;
+      --fg-muted: #989898;
+      --accent: #ffffff;
+      --border: #444444;
+      --border-muted: rgba(68, 68, 68, 0.7);
       --bg-subtle: rgba(255, 255, 255, 0.06);
-      --code-bg-solid: #26282e;
-      --bg-code: rgba(110, 118, 129, 0.32);
-      --copy-btn-bg: #2e3138;
-      --anchor-flash: rgba(68, 147, 248, 0.22);
-      --alert-note: #4493f8;
-      --alert-tip: #3fb950;
-      --alert-important: #ab7df8;
-      --alert-warning: #d29922;
-      --alert-caution: #f85149;
+      --code-bg-solid: #282828;
+      --bg-code: rgba(118, 118, 118, 0.32);
+      --copy-btn-bg: #313131;
+      --anchor-flash: rgba(147, 147, 147, 0.22);
+      --alert-note: #ffffff;
+      --alert-tip: #b9b9b9;
+      --alert-important: #d7d7d7;
+      --alert-warning: #bcbcbc;
+      --alert-caution: #f0f0f0;
       --pl-c: #9198a1;
       --pl-k: #ff7b72;
       --pl-s: #a5d6ff;
@@ -581,7 +581,7 @@ export function buildGitHubReadmeDocument(
   h3 { font-size: 1.15em; }
   h4 { font-size: 1.02em; }
   p { margin-top: 0; margin-bottom: 12px; }
-  a { color: var(--accent); text-decoration: none; }
+  a { color: var(--accent); text-decoration: underline; text-underline-offset: 0.16em; }
   a:active { opacity: 0.65; }
   hr {
     height: 1px;
@@ -615,7 +615,7 @@ export function buildGitHubReadmeDocument(
   dl dt { font-weight: 600; font-style: italic; margin-top: 12px; }
   dl dd { padding: 0 14px; margin: 0 0 10px 0; }
   del { opacity: 0.72; }
-  mark { background-color: rgba(255, 204, 0, 0.35); color: inherit; padding: 0.05em 0.2em; border-radius: 3px; }
+  mark { background-color: rgba(128, 128, 128, 0.25); color: inherit; padding: 0.05em 0.2em; border-radius: 3px; }
   video { max-width: 100%; height: auto; border-radius: 8px; margin: 4px 0 12px 0; }
   section.footnotes {
     margin-top: 20px;

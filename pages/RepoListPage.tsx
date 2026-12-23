@@ -86,6 +86,7 @@ import {
   formatCompactCount,
 } from "../constants/theme"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_LABEL,
   COLOR_ORANGE,
@@ -918,26 +919,26 @@ export function RepoListPage() {
                         ? [
                             <Button
                               title={isPinned ? "取消置顶" : "置顶"}
-                              tint="systemOrange"
+                              tint={SWIPE.alternate}
                               action={() => handleTogglePin(repo)}
                             />,
                             <Button
                               title="取消星标"
-                              tint="systemRed"
+                              tint={SWIPE.destructive}
                               action={() => void handleUnstar(repo)}
                             />,
                           ]
                         : [
                             <Button
                               title={isPinned ? "取消置顶" : "置顶"}
-                              tint="systemOrange"
+                              tint={SWIPE.alternate}
                               action={() => handleTogglePin(repo)}
                             />,
                             ...(isAdmin && !repo.archived
                               ? [
                                   <Button
                                     title={repo.private ? "设为公开" : "设为私有"}
-                                    tint="systemPurple"
+                                    tint={SWIPE.normal}
                                     action={() => void handleToggleVisibility(repo)}
                                   />,
                                 ]
@@ -946,7 +947,7 @@ export function RepoListPage() {
                               ? [
                                   <Button
                                     title={isOwned ? "删除" : "移除"}
-                                    tint="systemRed"
+                                    tint={SWIPE.destructive}
                                     action={() => setPendingDelete(repo)}
                                   />,
                                 ]

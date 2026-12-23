@@ -761,11 +761,11 @@ export function SettingsPage() {
                 spacing={6}
                 padding={{ vertical: 10 }}
                 frame={{ maxWidth: "infinity" }}
-                background={<RoundedRectangle cornerRadius={11} fill={COLOR_ACCENT} />}
+                background={<RoundedRectangle cornerRadius={11} fill={BRANCH.ink} />}
               >
                 <Spacer minLength={0} />
-                <Image systemName="key.fill" font={13} fontWeight="semibold" foregroundStyle="white" />
-                <Text font={14} fontWeight="semibold" foregroundStyle="white">
+                <Image systemName="key.fill" font={13} fontWeight="semibold" foregroundStyle={BRANCH.surface} />
+                <Text font={14} fontWeight="semibold" foregroundStyle={BRANCH.surface}>
                   {tokenConfigured ? "更新 GitHub Token" : "配置 GitHub Token"}
                 </Text>
                 <Spacer minLength={0} />

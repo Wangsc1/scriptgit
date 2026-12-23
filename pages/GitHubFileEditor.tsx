@@ -729,7 +729,7 @@ export function GitHubFileEditor({
       {status ? (
         <Text
           font="caption"
-          foregroundStyle={status.startsWith("已") ? "systemGreen" : "systemRed"}
+          foregroundStyle={status.startsWith("已") ? "secondaryLabel" : "label"}
           padding={{ horizontal: 12, vertical: 6 }}
         >
           {status}

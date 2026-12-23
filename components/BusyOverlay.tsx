@@ -50,7 +50,7 @@ export function BusyOverlay({
       }}
       ignoresSafeArea={{ regions: "all", edges: "all" }}
       background={{
-        light: "rgba(242, 242, 247, 0.62)",
+        light: "rgba(242, 242, 242, 0.62)",
         dark: "rgba(0, 0, 0, 0.48)",
       }}
     >

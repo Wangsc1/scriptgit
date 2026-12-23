@@ -25,7 +25,7 @@ function getCachedForkCode(light: string, dark: string): { light: string; dark: 
   return hit
 }
 
-const DEFAULT_FORK_CODE = getCachedForkCode("#59636e", "#9198a1")
+const DEFAULT_FORK_CODE = getCachedForkCode("#606060", "#b0b0b0")
 
 export function ForkIcon({
   size = 12,
@@ -38,7 +38,7 @@ export function ForkIcon({
 }) {
   const code =
     lightColor || darkColor
-      ? getCachedForkCode(lightColor || "#59636e", darkColor || "#9198a1")
+      ? getCachedForkCode(lightColor || "#606060", darkColor || "#b0b0b0")
       : DEFAULT_FORK_CODE
 
   return <SVG code={code} resizable frame={{ width: size, height: size }} />

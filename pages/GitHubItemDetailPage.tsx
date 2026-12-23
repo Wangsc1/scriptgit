@@ -161,7 +161,7 @@ function ReactionBar({
               <Capsule
                 stroke={{
                   shapeStyle: info.mine
-                    ? { light: "rgba(0, 122, 255, 0.45)", dark: "rgba(10, 132, 255, 0.58)" }
+                    ? CARD_BORDER.pillStar
                     : CARD_BORDER.subtle,
                   strokeStyle: { lineWidth: 0.9 },
                 }}

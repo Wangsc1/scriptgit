@@ -19,9 +19,16 @@ export const COLOR_TERTIARY_BG = "tertiarySystemBackground"
 // 分隔线
 export const COLOR_SEPARATOR = "separator"
 
-// 强调 / 状态语义色
-export const COLOR_ACCENT = "systemBlue"
-export const COLOR_GREEN = "systemGreen" // 已提交 / 同步成功
-export const COLOR_ORANGE = "systemOrange" // 未暂存 / 本地改动
-export const COLOR_RED = "systemRed" // 删除 / 错误 / 落后远端
-export const COLOR_PURPLE = "systemPurple" // 新增
+// 黑白主题使用原生自适应文字色，状态沿用各自的符号与文字。
+export const COLOR_ACCENT = COLOR_LABEL
+export const COLOR_GREEN = COLOR_LABEL
+export const COLOR_ORANGE = COLOR_SECONDARY_LABEL
+export const COLOR_RED = COLOR_LABEL
+export const COLOR_PURPLE = COLOR_LABEL
+
+// 左滑操作由系统绘制白字，深色模式下也使用深底。
+export const SWIPE = {
+  normal: "#434343",
+  alternate: "#5c5c5c",
+  destructive: "#161616",
+} as const

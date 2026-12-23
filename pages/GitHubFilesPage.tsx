@@ -72,6 +72,7 @@ import { canWriteRepo, githubRepoFromRemoteUrl } from "../utils/github"
 import { rawFileUrl, repoBlobUrl, repoTreeUrl, resolveSymlinkTarget } from "../utils/rawFileUrl"
 import { formatBytes, formatISODate } from "../utils/format"
 import {
+  SWIPE,
   COLOR_ACCENT,
   COLOR_BG,
   COLOR_LABEL,
@@ -1141,7 +1142,7 @@ export function GitHubFilesPage({
                     actions: [
                       <Button
                         title="目录链接"
-                        tint="systemBlue"
+                        tint={SWIPE.normal}
                         action={async () => {
                           try {
                             await Pasteboard.setString(repoTreeUrl(fullName, branch, entry.path))
@@ -1153,7 +1154,7 @@ export function GitHubFilesPage({
                       />,
                       <Button
                         title="复制路径"
-                        tint="systemPurple"
+                        tint={SWIPE.normal}
                         action={async () => {
                           await Pasteboard.setString(entry.path)
                           showToast("已复制目录路径", "success")
@@ -1199,7 +1200,7 @@ export function GitHubFilesPage({
                     actions: [
                       <Button
                         title="复制地址"
-                        tint="systemBlue"
+                        tint={SWIPE.normal}
                         action={async () => {
                           await Pasteboard.setString(entry.submoduleGitUrl || entry.htmlUrl || entry.path)
                           showToast("已复制子模块地址", "success")
@@ -1242,7 +1243,7 @@ export function GitHubFilesPage({
                     actions: [
                       <Button
                         title="复制路径"
-                        tint="systemBlue"
+                        tint={SWIPE.normal}
                         action={async () => {
                           await Pasteboard.setString(entry.path)
                           showToast("已复制路径", "success")
@@ -1287,7 +1288,7 @@ export function GitHubFilesPage({
                   actions: [
                     <Button
                       title={isTagRef ? "文件链接" : "Raw 链接"}
-                      tint="systemBlue"
+                      tint={SWIPE.normal}
                       action={async () => {
                         try {
                           const link = isTagRef
@@ -1302,14 +1303,14 @@ export function GitHubFilesPage({
                     />,
                     <Button
                       title="下载"
-                      tint="systemGreen"
+                      tint={SWIPE.alternate}
                       action={() => void handleDownloadFile(entry)}
                     />,
                     ...(isMd
                       ? [
                           <Button
                             title="源码"
-                            tint="systemPurple"
+                            tint={SWIPE.normal}
                             action={() => void openTextFileInEditor(entry.path)}
                           />,
                         ]
@@ -1318,12 +1319,12 @@ export function GitHubFilesPage({
                       ? [
                           <Button
                             title="重命名"
-                            tint="systemOrange"
+                            tint={SWIPE.alternate}
                             action={() => void handleRenameEntry(entry)}
                           />,
                           <Button
                             title="删除"
-                            tint="systemRed"
+                            tint={SWIPE.destructive}
                             action={() => void handleDeleteEntry(entry)}
                           />,
                         ]
