@@ -68,7 +68,7 @@ import { ReleasesPage } from "./ReleasesPage"
 import { ActionsPage } from "./ActionsPage"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { relativeTime } from "../utils/format"
-import { BRANCH, SOFT_BG } from "../constants/theme"
+import { BRANCH, rootListStyle, SOFT_BG } from "../constants/theme"
 import {
   SWIPE,
   COLOR_ACCENT,
@@ -483,9 +483,7 @@ export function NotificationsPage() {
 
   return (
     <List
-      scrollContentBackground="hidden"
-      background={BRANCH.paper}
-      tint={BRANCH.accent}
+      {...rootListStyle}
       navigationTitle="消息"
       navigationBarTitleDisplayMode="inline"
       onAppear={handleAppear}

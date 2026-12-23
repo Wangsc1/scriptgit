@@ -72,7 +72,7 @@ function reloadWidgetsSafely(): void {
 }
 import { RepoDetailPage } from "./RepoDetailPage"
 import type { GitHubRepo, VerifiedGithubUser } from "../types/git"
-import { BRANCH, CARD_BORDER, SOFT_BG } from "../constants/theme"
+import { BRANCH, rootListStyle, CARD_BORDER, SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -466,9 +466,7 @@ export function SettingsPage() {
 
   return (
     <List
-      scrollContentBackground="hidden"
-      background={BRANCH.paper}
-      tint={BRANCH.accent}
+      {...rootListStyle}
       navigationTitle="设置"
       navigationBarTitleDisplayMode="inline"
       refreshable={async () => {

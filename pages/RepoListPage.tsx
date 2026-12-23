@@ -20,7 +20,6 @@ import {
   Section,
   Spacer,
   Text,
-  TextField,
   Toggle,
   Toolbar,
   ToolbarItem,
@@ -66,7 +65,7 @@ import {
   warmHomeRepos,
 } from "../services/preloader"
 import { deleteRepoSnapshot, prefetchRepoReadmeHtml } from "../services/detailCache"
-import { BranchOverview, ListOrder } from "../components/BranchOverview"
+import { BranchOverview, BranchSearch, ListOrder, overviewLayout } from "../components/BranchOverview"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
@@ -82,6 +81,7 @@ import { relativeTime } from "../utils/format"
 import { canAdminRepo } from "../utils/github"
 import {
   BRANCH,
+  rootListStyle,
   SOFT_BG,
   formatCompactCount,
 } from "../constants/theme"
@@ -618,13 +618,21 @@ export function RepoListPage() {
 
   const hasAnyRepos = stats.myCount > 0 || stats.starredCount > 0
 
+  const listOrder = (
+    <ListOrder
+      title={`${filter === "starred" ? "星标仓库" : filter === "pinned" ? "置顶仓库" : filter === "private" ? "私有仓库" : "我的仓库"}（${visibleRepos.length}）`}
+      loading={loading}
+      oldest={oldest}
+      onToggle={() => { setOldest((v) => !v); setRenderLimit(30) }}
+    />
+  )
+
   return (
     <List
+      {...rootListStyle}
       navigationTitle="scriptgit"
       navigationBarTitleDisplayMode="inline"
-      tint={BRANCH.accent}
-      scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      listSectionSpacing={12}
       scrollDismissesKeyboard="interactively"
       onAppear={handleAppear}
       refreshable={() => refreshRepos(false)}
@@ -780,20 +788,16 @@ export function RepoListPage() {
             </Button>
           </ToolbarItem>
           <ToolbarItem placement="principal">
-            <HStack spacing={6}>
-              <Image filePath={Path.join(Script.directory, "assets", "icon-84.png")} resizable scaleToFit
-                frame={{ width: 25, height: 25 }} clipShape={{ type: "rect", cornerRadius: 6.6, style: "continuous" }} />
-              <Text font={18} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>scriptgit</Text>
-            </HStack>
+            <Text font={18} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>scriptgit</Text>
           </ToolbarItem>
           <ToolbarItem placement="topBarTrailing">
             <Button action={() => setActiveRoute({ kind: "search" })}>
               <Image systemName="magnifyingglass" fontWeight="semibold" foregroundStyle={BRANCH.ink} />
             </Button>
           </ToolbarItem>
-          <ToolbarItem placement="primaryAction">
-            <Menu title="更多" systemImage="plus.circle.fill">
-              {configured ? (
+          {configured ? (
+            <ToolbarItem placement="primaryAction">
+              <Menu title="更多" systemImage="plus.circle.fill">
                 <Button
                   title="新建 GitHub 仓库"
                   systemImage="plus.rectangle.on.folder"
@@ -803,52 +807,34 @@ export function RepoListPage() {
                     setShowCreate(true)
                   }}
                 />
-              ) : null}
-              <Button
-                title="搜索 GitHub 仓库"
-                systemImage="magnifyingglass"
-                action={() => setActiveRoute({ kind: "search" })}
-              />
-            </Menu>
-          </ToolbarItem>
+              </Menu>
+            </ToolbarItem>
+          ) : null}
         </Toolbar>
       }
     >
       {hasAnyRepos ? (
         <Section>
-          <BranchOverview
-            myCount={stats.myCount}
-            starredCount={stats.starredCount}
-            pinnedCount={stats.pinnedCount}
-            restrictedKey="private"
-            restrictedCount={stats.privateCount}
-            activeFilter={filter}
-            onSelectFilter={(next) => {
-              setFilter(next)
-              setRenderLimit(30)
-            }}
-          />
-        </Section>
-      ) : null}
-
-      {hasAnyRepos ? (
-        <Section>
-          <HStack alignment="center" spacing={8} listRowBackground={<RoundedRectangle cornerRadius={15} fill={BRANCH.surface} />}>
-            <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-            <TextField
-              title="搜索仓库名、简介或语言"
-              value={query}
-              onChanged={(v) => {
-                setQuery(v)
+          <VStack {...overviewLayout}>
+            <BranchOverview
+              myCount={stats.myCount}
+              starredCount={stats.starredCount}
+              pinnedCount={stats.pinnedCount}
+              restrictedKey="private"
+              restrictedCount={stats.privateCount}
+              activeFilter={filter}
+              onSelectFilter={(next) => {
+                setFilter(next)
                 setRenderLimit(30)
               }}
             />
-            {query ? (
-              <Button buttonStyle="plain" action={() => { setQuery(""); setRenderLimit(30) }}>
-                <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-              </Button>
-            ) : null}
-          </HStack>
+            <BranchSearch
+              title="搜索仓库名、简介或语言"
+              query={query}
+              onChange={(value) => { setQuery(value); setRenderLimit(30) }}
+            />
+            {!error ? <VStack padding={{ horizontal: 20 }}>{listOrder}</VStack> : null}
+          </VStack>
         </Section>
       ) : null}
 
@@ -887,14 +873,7 @@ export function RepoListPage() {
         </Section>
       ) : (
         <Section
-          header={
-            <ListOrder
-              title={`${filter === "starred" ? "星标仓库" : filter === "pinned" ? "置顶仓库" : filter === "private" ? "私有仓库" : "我的仓库"}（${visibleRepos.length}）`}
-              loading={loading}
-              oldest={oldest}
-              onToggle={() => { setOldest((v) => !v); setRenderLimit(30) }}
-            />
-          }
+          header={!hasAnyRepos || error ? listOrder : undefined}
         >
 
           {visibleRepos.length === 0 ? (

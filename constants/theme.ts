@@ -36,6 +36,17 @@ export const BRANCH = {
   },
 } as const
 
+// 只隐藏底栏背板，保留原生悬浮按钮和列表滚动到末行时的避让。
+export const rootListStyle = {
+  tint: BRANCH.accent,
+  background: BRANCH.paper,
+  scrollContentBackground: "hidden" as const,
+  scrollClipDisabled: true,
+  toolbarBackground: { style: BRANCH.paper, bars: ["navigationBar" as const] },
+  toolbarBackgroundVisibility: { visibility: "hidden" as const, bars: ["tabBar" as const] },
+  toolbarColorScheme: { colorScheme: null, bars: ["navigationBar" as const, "tabBar" as const] },
+}
+
 function overlay(light: number, dark: number): AdaptiveColor {
   return { light: `rgba(0, 0, 0, ${light})`, dark: `rgba(255, 255, 255, ${dark})` }
 }

@@ -1,4 +1,4 @@
-import { Button, HStack, Image, Path, Rectangle, RoundedRectangle, Script, Spacer, Text, VStack } from "scripting"
+import { Button, HStack, Image, Path, Rectangle, RoundedRectangle, Script, Spacer, Text, TextField, VStack } from "scripting"
 import { BRANCH } from "../constants/theme"
 
 export function StackArt({ width, gist = false }: { width: number; gist?: boolean }) {
@@ -9,6 +9,32 @@ export function StackArt({ width, gist = false }: { width: number; gist?: boolea
       scaleToFit
       frame={{ width, height: width * 13 / 18 }}
     />
+  )
+}
+
+// 同一行内排版，避免系统分别为搜索区和 Section 标题添加不同间距。
+export const overviewLayout = {
+  spacing: 16,
+  listRowInsets: 0,
+  listRowSeparator: "hidden",
+  listRowBackground: <Rectangle fill="clear" />,
+} as const
+
+export function BranchSearch({ title, query, onChange }: {
+  title: string; query: string; onChange: (value: string) => void
+}) {
+  return (
+    <HStack alignment="center" spacing={8} padding={{ horizontal: 20 }}
+      frame={{ maxWidth: "infinity", minHeight: 50 }}
+      background={<RoundedRectangle cornerRadius={25} fill={BRANCH.surface} />}>
+      <Image systemName="magnifyingglass" font={14} foregroundStyle="secondaryLabel" />
+      <TextField title={title} value={query} onChanged={onChange} />
+      {query ? (
+        <Button buttonStyle="plain" action={() => onChange("")}>
+          <Image systemName="xmark.circle.fill" font={14} foregroundStyle="secondaryLabel" />
+        </Button>
+      ) : null}
+    </HStack>
   )
 }
 
@@ -34,9 +60,6 @@ export function BranchOverview<T extends "private" | "secret">({
   return (
     <VStack
       spacing={0}
-      listRowInsets={{ leading: 0, trailing: 0, top: 0, bottom: 0 }}
-      listRowBackground={<Rectangle fill="clear" />}
-      listRowSeparator="hidden"
       background={<RoundedRectangle cornerRadius={25} fill={BRANCH.hero} />}
     >
       <Button buttonStyle="plain" action={() => onSelectFilter("all")}>

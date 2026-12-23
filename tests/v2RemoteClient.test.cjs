@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.83')
+    assert.equal(pkg.version, '2.84')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -328,6 +328,8 @@ async function main() {
     const mocks = {
       '../api/githubApi': {
         listAllMyRepos: async () => { mine++; return [] },
+        parseNotificationTarget: load('api/githubApi.ts').parseNotificationTarget,
+        checkTokenValidity: async () => ({ status: "error", message: "offline" }),
         listStarredRepos: async () => { stars++; return [] },
       },
     }
@@ -335,6 +337,11 @@ async function main() {
     store.writeCachedRepos([{...store.readCachedRepos().repos[0], name:'cached-home',fullName:'user/cached-home'}])
     const { View } = load('index.tsx', mocks, cache)
     const rootView = mount(View)
+    const { BRANCH } = load('constants/theme.ts', mocks, cache)
+    const tabStyle = rootView.tree.props
+    assert.deepEqual(tabStyle.background, BRANCH.paper)
+    assert.deepEqual(tabStyle.ignoresSafeArea, {regions: 'container', edges: 'bottom'})
+    assert.deepEqual(tabStyle.toolbarBackgroundVisibility, {visibility: 'hidden', bars: ['tabBar']})
     const tabs = () => rootView.tree.children.map(n => n.children[0].type)
     const [Home, ...rest] = tabs()
     assert.deepEqual(rest, ['Text', 'Text', 'Text'])
@@ -350,6 +357,18 @@ async function main() {
       assert.equal(typeof tabs()[i], 'function')
     }
     assert.ok(tabs().every(t => typeof t === 'function'))
+    for (const Page of tabs()) {
+      const page = Page === Home ? home : mount(Page)
+      const props = page.tree.props
+      assert.equal(page.tree.type, 'List')
+      assert.deepEqual(props.toolbarColorScheme, {colorScheme: null, bars: ['navigationBar','tabBar']})
+      assert.deepEqual(props.toolbarBackground, {style: BRANCH.paper, bars: ['navigationBar']})
+      assert.deepEqual(props.toolbarBackgroundVisibility, tabStyle.toolbarBackgroundVisibility)
+      assert.deepEqual(props.background, BRANCH.paper)
+      assert.equal(props.scrollClipDisabled, true)
+      assert.equal(props.safeAreaPadding?.bottom, undefined)
+      if (page !== home) page.unmount()
+    }
     home.unmount()
     rootView.unmount()
     load('services/preloader.ts', mocks, cache).resetPreloadState()
@@ -373,7 +392,7 @@ async function main() {
     assert.equal(listSrc.includes('FilledSegmentedControl'), false, 'RepoListPage uses top overview tiles instead of redundant segmented control')
     assert.equal(listSrc.includes('tuningfork'), false, 'RepoListPage uses custom ForkIcon instead of tuningfork')
     assert.ok(listSrc.includes('ForkIcon'), 'RepoListPage uses ForkIcon')
-    assert.ok(listSrc.includes('title="搜索 GitHub 仓库"'), 'RepoListPage top-right menu opens GitHub search')
+    assert.equal(listSrc.includes('title="搜索 GitHub 仓库"'), false, 'no duplicate GitHub search menu entry')
     assert.equal(listSrc.includes('打开任意仓库'), false, 'RepoListPage replaced open-any-repo prompt with GitHub search')
     h1.unmount()
 

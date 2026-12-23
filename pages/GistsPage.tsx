@@ -62,7 +62,7 @@ import {
   subscribePreload,
   warmHomeGists,
 } from "../services/preloader"
-import { BranchOverview, ListOrder } from "../components/BranchOverview"
+import { BranchOverview, BranchSearch, ListOrder, overviewLayout } from "../components/BranchOverview"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FormSheet } from "../components/FormSheet"
@@ -74,7 +74,7 @@ import { useToast } from "../hooks/useToast"
 import { GistDetailPage } from "./GistDetailPage"
 import { GistExplorePage, type GistExploreMode } from "./GistExplorePage"
 import { relativeTime } from "../utils/format"
-import { BRANCH, SOFT_BG } from "../constants/theme"
+import { BRANCH, rootListStyle, SOFT_BG } from "../constants/theme"
 import {
   SWIPE,
   COLOR_ACCENT,
@@ -813,13 +813,21 @@ export function GistsPage() {
   const configured = hasToken()
   const hasAnyGists = stats.myCount > 0 || stats.starredCount > 0
 
+  const listOrder = (
+    <ListOrder
+      title={`${filter === "starred" ? "星标 Gist" : filter === "pinned" ? "置顶 Gist" : filter === "secret" ? "私密 Gist" : "我的 Gist"}（${visibleGists.length}）`}
+      loading={loading}
+      oldest={oldest}
+      onToggle={() => { setOldest((v) => !v); setRenderLimit(30) }}
+    />
+  )
+
   return (
     <List
+      {...rootListStyle}
       navigationTitle="Gist"
       navigationBarTitleDisplayMode="inline"
-      tint={BRANCH.accent}
-      scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      listSectionSpacing={12}
       scrollDismissesKeyboard="interactively"
       onAppear={handleAppear}
       refreshable={() => refreshGists(false)}
@@ -984,39 +992,26 @@ export function GistsPage() {
     >
       {hasAnyGists ? (
         <Section>
-          <BranchOverview
-            myCount={stats.myCount}
-            starredCount={stats.starredCount}
-            pinnedCount={stats.pinnedCount}
-            restrictedKey="secret"
-            restrictedCount={stats.secretCount}
-            activeFilter={filter}
-            onSelectFilter={(next) => {
-              setFilter(next)
-              setRenderLimit(30)
-            }}
-          />
-        </Section>
-      ) : null}
-
-      {hasAnyGists ? (
-        <Section>
-          <HStack alignment="center" spacing={8} listRowBackground={<RoundedRectangle cornerRadius={15} fill={BRANCH.surface} />}>
-            <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-            <TextField
-              title="搜索文件名、描述或语言"
-              value={query}
-              onChanged={(v) => {
-                setQuery(v)
+          <VStack {...overviewLayout}>
+            <BranchOverview
+              myCount={stats.myCount}
+              starredCount={stats.starredCount}
+              pinnedCount={stats.pinnedCount}
+              restrictedKey="secret"
+              restrictedCount={stats.secretCount}
+              activeFilter={filter}
+              onSelectFilter={(next) => {
+                setFilter(next)
                 setRenderLimit(30)
               }}
             />
-            {query ? (
-              <Button buttonStyle="plain" action={() => { setQuery(""); setRenderLimit(30) }}>
-                <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-              </Button>
-            ) : null}
-          </HStack>
+            <BranchSearch
+              title="搜索文件名、描述或语言"
+              query={query}
+              onChange={(value) => { setQuery(value); setRenderLimit(30) }}
+            />
+            {!error ? <VStack padding={{ horizontal: 20 }}>{listOrder}</VStack> : null}
+          </VStack>
         </Section>
       ) : null}
 
@@ -1064,14 +1059,7 @@ export function GistsPage() {
         </Section>
       ) : (
         <Section
-          header={
-            <ListOrder
-              title={`${filter === "starred" ? "星标 Gist" : filter === "pinned" ? "置顶 Gist" : filter === "secret" ? "私密 Gist" : "我的 Gist"}（${visibleGists.length}）`}
-              loading={loading}
-              oldest={oldest}
-              onToggle={() => { setOldest((v) => !v); setRenderLimit(30) }}
-            />
-          }
+          header={!hasAnyGists || error ? listOrder : undefined}
           footer={
             filter === "all" && hasMore ? (
               <HStack frame={{ maxWidth: "infinity" }}>
