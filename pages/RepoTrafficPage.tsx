@@ -21,7 +21,7 @@ import {
 } from "scripting"
 import type { GitHubTrafficSummary } from "../types/github"
 import { getRepoTrafficSummary } from "../api/githubApi"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -105,6 +105,7 @@ export function RepoTrafficPage({ fullName }: { fullName: string }) {
     <List
       navigationTitle="流量统计（近 14 天）"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={load}
     >

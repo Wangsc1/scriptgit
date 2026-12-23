@@ -27,7 +27,7 @@ import type { GitHubBlameRange } from "../types/github"
 import { AvatarView } from "../components/AvatarView"
 import { CommitDetailPage } from "./CommitDetailPage"
 import { relativeTime, shortOid } from "../utils/format"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_LABEL,
@@ -89,6 +89,7 @@ export function FileBlamePage({
     <List
       navigationTitle={`Blame · ${fileName}`}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={loadBlame}
     >

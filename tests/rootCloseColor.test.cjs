@@ -37,3 +37,33 @@ for (const page of ['RepoListPage', 'NotificationsPage', 'GistsPage', 'SettingsP
   assert.equal(closeCount, 1, page + ' has exactly one xmark close icon')
   console.log('PASS ' + page + ': leading toolbar xmark uses adaptive COLOR_LABEL + semibold')
 }
+
+// 检查每一个实际导航容器，而不是只抽查各文件的第一个页面。
+const { load } = require('./testHarness.cjs')
+const theme = load('constants/theme.ts')
+const files = fs.readdirSync(path.join(root, 'pages')).filter(f => f.endsWith('.tsx')).map(f => 'pages/' + f)
+files.push('components/ActionLogViewer.tsx', 'components/FormSheet.tsx')
+const counts = {}
+for (const file of files) {
+  const ast = ts.createSourceFile(file, fs.readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  walk(ast, n => {
+    if (!ts.isJsxOpeningElement(n) || !['List','VStack','ScrollView','ZStack'].includes(n.tagName.getText(ast)) || !prop(n, 'navigationTitle')) return
+    const spreads = n.attributes.properties.filter(ts.isJsxSpreadAttribute).map(p => p.expression.getText(ast))
+    const bg = prop(n, 'background')?.initializer.getText(ast)
+    if (bg?.includes('dark: "#242424"')) {
+      assert.ok(prop(n, 'toolbarBackground').initializer.getText(ast).includes('dark: "#242424"'), file)
+      return
+    }
+    if (n.tagName.getText(ast) === 'VStack' && !bg && file === 'pages/GistRevisionsPage.tsx') return // 原生预览 Sheet
+    const name = spreads.includes('rootListStyle') ? 'rootListStyle' : bg === '{<ListBackdrop />}' ? 'paperNavigation' : bg === '{COLOR_BG}' ? 'documentNavigation' : 'groupedNavigation'
+    assert.ok(spreads.includes(name), `${file}: expected ${name}`)
+    const style = theme[name]
+    const expected = name === 'documentNavigation' ? 'systemBackground' : name === 'groupedNavigation' ? 'systemGroupedBackground' : theme.BRANCH.paper
+    assert.deepEqual(style.toolbarBackground, {style: expected, bars:['navigationBar']})
+    assert.deepEqual(style.toolbarBackgroundVisibility, {visibility:'visible', bars:['navigationBar']})
+    assert.equal(style.toolbarColorScheme.colorScheme, null)
+    counts[name] = (counts[name] || 0) + 1
+  })
+}
+assert.equal(counts.rootListStyle, 4)
+console.log('PASS adaptive navigation backgrounds', counts)

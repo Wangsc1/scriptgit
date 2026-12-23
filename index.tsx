@@ -23,7 +23,8 @@ import {
   useEffect,
   useState,
 } from "scripting"
-import { BRANCH, rootListStyle } from "./constants/theme"
+import { ListBackdrop } from "./components/ListBackdrop"
+import { BRANCH, floatingTabStyle } from "./constants/theme"
 import { RepoListPage } from "./pages/RepoListPage"
 import { GistsPage } from "./pages/GistsPage"
 import { NotificationsPage } from "./pages/NotificationsPage"
@@ -150,25 +151,30 @@ export function View() {
   return (
     <TabView
       tint={BRANCH.accent}
-      background={BRANCH.paper}
-      ignoresSafeArea={{ regions: "container", edges: "bottom" }}
-      toolbarBackgroundVisibility={rootListStyle.toolbarBackgroundVisibility}
+      background={<ListBackdrop />}
+      {...floatingTabStyle}
       tabIndex={tabIndex}
       onTabIndexChanged={selectTab}
     >
       <NavigationStack
+        background={<ListBackdrop />}
+        {...floatingTabStyle}
         tag={0}
         tabItem={<Label title="仓库" systemImage="book.closed" />}
       >
         <RepoListPage />
       </NavigationStack>
       <NavigationStack
+        background={<ListBackdrop />}
+        {...floatingTabStyle}
         tag={1}
         tabItem={<Label title="Gist" systemImage="doc.text" />}
       >
         {visited.includes(1) ? <GistsPage /> : <Text />}
       </NavigationStack>
       <NavigationStack
+        background={<ListBackdrop />}
+        {...floatingTabStyle}
         tag={2}
         tabItem={
           unreadCount > 0 && unreadTabIcons ? (
@@ -191,6 +197,8 @@ export function View() {
         {visited.includes(2) ? <NotificationsPage /> : <Text />}
       </NavigationStack>
       <NavigationStack
+        background={<ListBackdrop />}
+        {...floatingTabStyle}
         tag={3}
         tabItem={<Label title="设置" systemImage="gearshape.fill" />}
       >

@@ -7,6 +7,7 @@
  */
 
 import { NavigationStack, List, Button, Text, Section, type VirtualNode } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import { COLOR_RED } from "../constants/colors"
 
 export function FormSheet({
@@ -39,6 +40,7 @@ export function FormSheet({
       interactiveDismissDisabled={interactiveDismissDisabled}
     >
       <List
+        {...groupedNavigation}
         navigationTitle={navigationTitle}
         navigationBarTitleDisplayMode="inline"
         scrollContentBackground="hidden"

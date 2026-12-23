@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import type {
   GitHubBranchCompare,
   GitHubIssueFilter,
@@ -633,6 +634,7 @@ export function GitHubWorkPage({
     <List
       navigationTitle={fullName}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => load(true)}
       toolbar={

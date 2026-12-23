@@ -36,15 +36,28 @@ export const BRANCH = {
   },
 } as const
 
-// 只隐藏底栏背板，保留原生悬浮按钮和列表滚动到末行时的避让。
+// 顶栏在滚动到顶时也要显示页面底色；底栏背板由外层导航栈单独隐藏。
+function navigationStyle(style: typeof BRANCH.paper | "systemGroupedBackground" | "systemBackground") {
+  return {
+    toolbarBackground: { style, bars: ["navigationBar" as const] },
+    toolbarBackgroundVisibility: { visibility: "visible" as const, bars: ["navigationBar" as const] },
+    toolbarColorScheme: { colorScheme: null, bars: ["navigationBar" as const] },
+  }
+}
+
+export const groupedNavigation = navigationStyle("systemGroupedBackground")
+export const documentNavigation = navigationStyle("systemBackground")
+export const paperNavigation = navigationStyle(BRANCH.paper)
+export const floatingTabStyle = {
+  toolbarBackgroundVisibility: { visibility: "hidden" as const, bars: ["tabBar" as const] },
+  toolbarColorScheme: { colorScheme: null, bars: ["tabBar" as const] },
+}
+
 export const rootListStyle = {
+  ...paperNavigation,
   tint: BRANCH.accent,
-  background: BRANCH.paper,
   scrollContentBackground: "hidden" as const,
   scrollClipDisabled: true,
-  toolbarBackground: { style: BRANCH.paper, bars: ["navigationBar" as const] },
-  toolbarBackgroundVisibility: { visibility: "hidden" as const, bars: ["tabBar" as const] },
-  toolbarColorScheme: { colorScheme: null, bars: ["navigationBar" as const, "tabBar" as const] },
 }
 
 function overlay(light: number, dark: number): AdaptiveColor {

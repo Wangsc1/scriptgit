@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { ListBackdrop } from "../components/ListBackdrop"
 import {
   createGist,
   deleteGist,
@@ -825,6 +826,7 @@ export function GistsPage() {
   return (
     <List
       {...rootListStyle}
+      background={<ListBackdrop />}
       navigationTitle="Gist"
       navigationBarTitleDisplayMode="inline"
       listSectionSpacing={12}

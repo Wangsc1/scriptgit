@@ -40,7 +40,7 @@ import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { diffTextsToFileDiff, type FileDiff } from "../utils/patchDiff"
 import { formatBytes, relativeTime, shortOid } from "../utils/format"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -239,6 +239,7 @@ function GistRevisionDetailPage({
     <List
       navigationTitle={`修订 ${shortOid(revision.version)}`}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={loadSnapshots}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
@@ -501,6 +502,7 @@ export function GistRevisionsPage({
     <List
       navigationTitle={gistTitle ? `${gistTitle} · 修订历史` : "修订历史"}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, true)}
       navigationDestination={{

@@ -12,7 +12,6 @@ import {
   HStack,
   Image,
   List,
-  Menu,
   Navigation,
   Path,
   Script,
@@ -31,6 +30,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { ListBackdrop } from "../components/ListBackdrop"
 import type { GitHubRepo } from "../types/git"
 import {
   createRepo,
@@ -630,6 +630,7 @@ export function RepoListPage() {
   return (
     <List
       {...rootListStyle}
+      background={<ListBackdrop />}
       navigationTitle="scriptgit"
       navigationBarTitleDisplayMode="inline"
       listSectionSpacing={12}
@@ -797,17 +798,13 @@ export function RepoListPage() {
           </ToolbarItem>
           {configured ? (
             <ToolbarItem placement="primaryAction">
-              <Menu title="更多" systemImage="plus.circle.fill">
-                <Button
-                  title="新建 GitHub 仓库"
-                  systemImage="plus.rectangle.on.folder"
-                  action={() => {
-                    setCreateError(null)
-                    setCreateSessionId((n) => n + 1)
-                    setShowCreate(true)
-                  }}
-                />
-              </Menu>
+              <Button action={() => {
+                setCreateError(null)
+                setCreateSessionId((n) => n + 1)
+                setShowCreate(true)
+              }}>
+                <Image systemName="plus.circle.fill" foregroundStyle={BRANCH.ink} />
+              </Button>
             </ToolbarItem>
           ) : null}
         </Toolbar>

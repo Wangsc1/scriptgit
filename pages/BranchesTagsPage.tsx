@@ -57,7 +57,7 @@ import { RemoteCommitsPage } from "./RemoteCommitsPage"
 import { CommitDetailPage } from "./CommitDetailPage"
 import { GitHubFilesPage } from "./GitHubFilesPage"
 import { RefComparePage } from "./RefComparePage"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -443,6 +443,7 @@ export function BranchesTagsPage({
     <List
       navigationTitle="分支与标签"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadAll()}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}

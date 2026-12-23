@@ -41,7 +41,7 @@ import { AvatarView } from "../components/AvatarView"
 import { CommitDetailPage } from "./CommitDetailPage"
 import { commitBody, commitTitle, relativeTime, shortOid } from "../utils/format"
 import { resolvedGitAuthorAvatarUrl } from "../utils/github"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_GREEN,
   COLOR_LABEL,
@@ -236,6 +236,7 @@ export function RemoteCommitsPage({
     <List
       navigationTitle={pageTitle}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => fetchPage(branch, 1, true)}
     >

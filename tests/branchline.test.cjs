@@ -115,8 +115,11 @@ async function main() {
       const principal = toolbar.find(n => n.props.placement === 'principal')
       assert.equal(all(principal).some(n => n.type === 'Image'), false)
       assert.equal(principal.children[0].children[0], 'scriptgit')
-      assert.deepEqual(menu.children.map(n => n.props.title), ['新建 GitHub 仓库'])
-      menu.children[0].props.action()
+      assert.equal(menu, undefined)
+      const plus = toolbar.find(n => n.props.placement === 'primaryAction').children[0]
+      assert.equal(plus.type, 'Button')
+      assert.equal(plus.children[0].props.systemName, 'plus.circle.fill')
+      plus.props.action()
       assert.equal(h.render().props.sheet.content.type.name, 'CreateRepoSheet')
       h.tree.props.sheet.onChanged(false)
       toolbar.find(n => n.props.placement === 'topBarTrailing').children[0].props.action()

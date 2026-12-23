@@ -60,7 +60,7 @@ import { toastContent } from "../components/Toast"
 import { useObservableField } from "../hooks/useObservableField"
 import { useToast } from "../hooks/useToast"
 import { relativeTime } from "../utils/format"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   SWIPE,
   COLOR_ACCENT,
@@ -458,6 +458,7 @@ export function RepoAdvancedSettingsPage({
     <List
       navigationTitle="高级设置与安全"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadAll()}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}

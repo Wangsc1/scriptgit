@@ -61,7 +61,7 @@ import { LanguageDot } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { relativeTime } from "../utils/format"
-import { CARD_BORDER, SOFT_BG, formatCompactCount } from "../constants/theme"
+import { CARD_BORDER, SOFT_BG, formatCompactCount, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_LABEL,
@@ -143,6 +143,7 @@ export function UserRelationsPage({
     <List
       navigationTitle={`${login} · ${title}`}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, false)}
       toast={
@@ -334,6 +335,7 @@ export function UserEventsPage({
     <List
       navigationTitle={`${login} 的动态`}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => load(true)}
     >
@@ -573,6 +575,7 @@ export function MemberProfilePage({
     <List
       navigationTitle={profile?.login || login}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={loadInitial}
       navigationDestination={{
@@ -1023,6 +1026,7 @@ export function RepoContributorsPage({
     <List
       navigationTitle="贡献者"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, false)}
       toast={
@@ -1145,6 +1149,7 @@ export function RepoWatchersPage({
     <List
       navigationTitle="关注者"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, false)}
       toast={
@@ -1246,6 +1251,7 @@ export function RepoLicensePage({
     <List
       navigationTitle={initialTitle || "许可"}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => load()}
       toast={
@@ -1388,6 +1394,7 @@ export function RepoStargazersPage({
     <List
       navigationTitle="星标用户"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, false)}
       toast={
@@ -1509,6 +1516,7 @@ export function TopicSearchReposPage({
     <List
       navigationTitle={`#${topic}`}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, false)}
       toolbar={

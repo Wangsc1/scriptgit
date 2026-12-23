@@ -30,6 +30,7 @@ import {
   useState,
   type ShapeStyle,
 } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import type { ActionStep } from "../types/github"
 import {
   COLOR_GREEN,
@@ -167,6 +168,7 @@ export function ActionLogViewer({
     <List
       navigationTitle={jobName}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       toast={
         toastState

@@ -41,7 +41,7 @@ import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { GitHubFileEditor } from "./GitHubFileEditor"
 import { formatBytes } from "../utils/format"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_LABEL,
@@ -225,6 +225,7 @@ export function RepoCodeSearchPage({
     <List
       navigationTitle="仓内搜索"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       overlay={
         busyMessage

@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import { listPublicGists, listUserGists } from "../api/githubApi"
 import type { GitHubGist } from "../types/github"
 import { upsertBookmarkedGist } from "../services/remoteStore"
@@ -165,6 +166,7 @@ export function GistExplorePage({
     <List
       navigationTitle={navTitle}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadList(mode, appliedUsername, 1, true)}
       toast={

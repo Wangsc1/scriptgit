@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { ListBackdrop } from "../components/ListBackdrop"
 import type { GitHubRepo } from "../types/git"
 import {
   searchAccounts,
@@ -44,7 +45,7 @@ import { useToast } from "../hooks/useToast"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { MemberProfilePage } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
-import { BRANCH, SOFT_BG, formatCompactCount } from "../constants/theme"
+import { BRANCH, SOFT_BG, formatCompactCount, paperNavigation } from "../constants/theme"
 import {
   SWIPE,
   COLOR_ACCENT,
@@ -173,9 +174,10 @@ function SearchReposResultPage({ query }: { query: string }) {
     <List
       tint={BRANCH.accent}
       scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      background={<ListBackdrop />}
       navigationTitle={`仓库：${query}`}
       navigationBarTitleDisplayMode="inline"
+      {...paperNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, false)}
       toast={
@@ -324,9 +326,10 @@ function SearchAccountsResultPage({
     <List
       tint={BRANCH.accent}
       scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      background={<ListBackdrop />}
       navigationTitle={`${kindLabel}：${query}`}
       navigationBarTitleDisplayMode="inline"
+      {...paperNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, false)}
     >
@@ -416,9 +419,10 @@ export function GitHubSearchPage({
     <List
       tint={BRANCH.accent}
       scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      background={<ListBackdrop />}
       navigationTitle="搜索 GitHub"
       navigationBarTitleDisplayMode="inline"
+      {...paperNavigation}
       tabBarVisibility="hidden"
       onAppear={() => setHistory(readSearchHistory())}
       scrollDismissesKeyboard="interactively"

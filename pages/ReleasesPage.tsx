@@ -46,7 +46,7 @@ import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
 import { downloadAndPresentFile } from "../services/fileDownloader"
-import { SOFT_BG as TAG_BG } from "../constants/theme"
+import { SOFT_BG as TAG_BG, groupedNavigation } from "../constants/theme"
 import { formatBytes, relativeTime } from "../utils/format"
 import {
   SWIPE,
@@ -477,6 +477,7 @@ export function ReleasesPage({
     <List
       navigationTitle="Releases"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => load(1, false)}
       overlay={

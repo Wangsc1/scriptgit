@@ -20,6 +20,7 @@ import {
   useState,
   type ShapeStyle,
 } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import type { ActionAnnotation, ActionArtifact, ActionJob, ActionRun, ActionStep } from "../types/github"
 import {
   cancelWorkflowRun,
@@ -485,6 +486,7 @@ export function ActionRunDetailPage({
     <List
       navigationTitle={run ? `#${run.id}` : "加载中…"}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={load}
       navigationDestination={{

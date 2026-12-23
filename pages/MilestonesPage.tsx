@@ -35,7 +35,7 @@ import { FormSheet } from "../components/FormSheet"
 import { useObservableField } from "../hooks/useObservableField"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   SWIPE,
   COLOR_ACCENT,
@@ -188,6 +188,7 @@ export function MilestonesPage({
     <List
       navigationTitle="里程碑"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => load(stateFilter)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}

@@ -20,6 +20,7 @@ import {
   useState,
   type VirtualNode,
 } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import { listRepoForks } from "../api/githubApi"
 import type { GitHubRepo } from "../types/git"
 import { AvatarView } from "../components/AvatarView"
@@ -86,6 +87,7 @@ export function RepoForksPage({
     <List
       navigationTitle="Fork 列表"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => load(1, false)}
     >

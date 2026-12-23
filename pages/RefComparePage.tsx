@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import { compareRepoBranches } from "../api/githubApi"
 import type { GitHubBranchCompare } from "../types/github"
 import { AvatarView } from "../components/AvatarView"
@@ -106,6 +107,7 @@ export function RefComparePage({
     <List
       navigationTitle="分支 / 标签对比"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => load(baseRef, headRef)}
     >

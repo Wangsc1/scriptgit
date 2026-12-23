@@ -31,6 +31,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { ListBackdrop } from "../components/ListBackdrop"
 import type { GitHubNotification, NotificationActivity } from "../types/github"
 import {
   fetchNotificationActivities,
@@ -483,6 +484,7 @@ export function NotificationsPage() {
   return (
     <List
       {...rootListStyle}
+      background={<ListBackdrop />}
       listSectionSpacing={16}
       navigationTitle="消息"
       navigationBarTitleDisplayMode="inline"

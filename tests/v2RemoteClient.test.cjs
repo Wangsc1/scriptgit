@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.85')
+    assert.equal(pkg.version, '2.86')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -339,8 +339,20 @@ async function main() {
     const rootView = mount(View)
     const { BRANCH } = load('constants/theme.ts', mocks, cache)
     const tabStyle = rootView.tree.props
-    assert.deepEqual(tabStyle.background, BRANCH.paper)
-    assert.deepEqual(tabStyle.ignoresSafeArea, {regions: 'container', edges: 'bottom'})
+    function checkBackdrop(props) {
+      const backdrop = expand(props.background)
+      assert.equal(backdrop.type, 'Rectangle')
+      assert.deepEqual(backdrop.props.fill, BRANCH.paper)
+      assert.equal(backdrop.props.fill.light, '#f5f5f5')
+      assert.equal(backdrop.props.fill.dark, '#0c0c0c')
+      assert.deepEqual(backdrop.props.ignoresSafeArea, {regions: 'container', edges: 'vertical'})
+      assert.equal(props.ignoresSafeArea, undefined, 'only the background extends below the last row')
+    }
+    checkBackdrop(tabStyle)
+    for (const stack of rootView.tree.children) {
+      checkBackdrop(stack.props)
+      assert.deepEqual(stack.props.toolbarBackgroundVisibility, tabStyle.toolbarBackgroundVisibility)
+    }
     assert.deepEqual(tabStyle.toolbarBackgroundVisibility, {visibility: 'hidden', bars: ['tabBar']})
     const tabs = () => rootView.tree.children.map(n => n.children[0].type)
     const [Home, ...rest] = tabs()
@@ -361,10 +373,10 @@ async function main() {
       const page = Page === Home ? home : mount(Page)
       const props = page.tree.props
       assert.equal(page.tree.type, 'List')
-      assert.deepEqual(props.toolbarColorScheme, {colorScheme: null, bars: ['navigationBar','tabBar']})
+      assert.deepEqual(props.toolbarColorScheme, {colorScheme: null, bars: ['navigationBar']})
       assert.deepEqual(props.toolbarBackground, {style: BRANCH.paper, bars: ['navigationBar']})
-      assert.deepEqual(props.toolbarBackgroundVisibility, tabStyle.toolbarBackgroundVisibility)
-      assert.deepEqual(props.background, BRANCH.paper)
+      assert.deepEqual(props.toolbarBackgroundVisibility, {visibility: 'visible', bars: ['navigationBar']})
+      checkBackdrop(props)
       assert.equal(props.scrollClipDisabled, true)
       assert.equal(props.safeAreaPadding?.bottom, undefined)
       if (page !== home) page.unmount()
@@ -776,9 +788,9 @@ async function main() {
     unsubReset()
     assert.equal(resetNotified, 1, 'resetPreloadState broadcasts cache reset to resident tabs')
 
-    // (h) 主页右上角菜单图标为 plus.circle.fill 且 Fork 仓库头部展示「复刻自 parent」
+    // (h) 主页右上角按钮图标为 plus.circle.fill 且 Fork 仓库头部展示「复刻自 parent」
     const repoListSrc = fs.readFileSync(path.join(root, 'pages/RepoListPage.tsx'), 'utf8')
-    assert.match(repoListSrc, /<Menu title="更多" systemImage="plus\.circle\.fill">/, 'RepoListPage top-right menu uses plus.circle.fill')
+    assert.match(repoListSrc, /<Image systemName="plus\.circle\.fill"/, 'RepoListPage direct create button uses plus.circle.fill')
     const { RepoDetailPage: RepoDetailCheck } = load('pages/RepoDetailPage.tsx')
     const hFork = mount(RepoDetailCheck, {
       fullName: 'Wangsc1/openbear',

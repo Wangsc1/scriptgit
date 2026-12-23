@@ -69,7 +69,7 @@ import { GistForksPage } from "./GistForksPage"
 import { GistRevisionsPage } from "./GistRevisionsPage"
 import { MemberProfilePage } from "./RepoMorePages"
 import { countDiffLines, diffTextsToFileDiff, type FileDiff } from "../utils/patchDiff"
-import { SOFT_BG as BADGE_BG } from "../constants/theme"
+import { SOFT_BG as BADGE_BG, groupedNavigation } from "../constants/theme"
 import { formatBytes, relativeTime } from "../utils/format"
 import {
   SWIPE,
@@ -945,6 +945,7 @@ export function GistDetailPage({
     <List
       navigationTitle={displayTitle}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       onAppear={handleAppear}
       refreshable={async () => {

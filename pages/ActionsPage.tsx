@@ -27,6 +27,7 @@ import {
   useState,
   type ShapeStyle,
 } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import type { ActionRun, ActionWorkflow } from "../types/github"
 import {
   cancelWorkflowRun,
@@ -741,6 +742,7 @@ export function ActionsPage({
     <List
       navigationTitle={fullName}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={handleRefresh}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}

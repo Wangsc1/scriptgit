@@ -30,6 +30,7 @@ import {
   useState,
   type VirtualNode,
 } from "scripting"
+import { ListBackdrop } from "../components/ListBackdrop"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
 import { AvatarView } from "../components/AvatarView"
@@ -467,6 +468,7 @@ export function SettingsPage() {
   return (
     <List
       {...rootListStyle}
+      background={<ListBackdrop />}
       navigationTitle="设置"
       navigationBarTitleDisplayMode="inline"
       refreshable={async () => {

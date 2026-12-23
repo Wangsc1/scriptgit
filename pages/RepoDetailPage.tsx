@@ -31,6 +31,7 @@ import {
   useState,
   type VirtualNode,
 } from "scripting"
+import { ListBackdrop } from "../components/ListBackdrop"
 import type { GitHubRepo } from "../types/git"
 import {
   compareForkWithUpstream,
@@ -127,7 +128,7 @@ import {
 } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
 import { StackArt } from "../components/BranchOverview"
-import { BRANCH, CARD_BORDER, SOFT_BG, languageColor } from "../constants/theme"
+import { BRANCH, CARD_BORDER, SOFT_BG, languageColor, paperNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -1469,10 +1470,11 @@ export function RepoDetailPage({
   return (
     <List
       scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      background={<ListBackdrop />}
       tint={BRANCH.accent}
       navigationTitle={displayTitle}
       navigationBarTitleDisplayMode="inline"
+      {...paperNavigation}
       tabBarVisibility="hidden"
       onAppear={handleAppear}
       refreshable={() => loadAll(branch, false, true)}

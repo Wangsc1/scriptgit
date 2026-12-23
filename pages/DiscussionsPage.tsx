@@ -52,7 +52,7 @@ import { toastContent } from "../components/Toast"
 import { useObservableField } from "../hooks/useObservableField"
 import { useToast } from "../hooks/useToast"
 import { relativeTime } from "../utils/format"
-import { SOFT_BG } from "../constants/theme"
+import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -327,6 +327,7 @@ function DiscussionDetailPage({
     <List
       navigationTitle={`讨论 #${number}`}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => load()}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
@@ -744,6 +745,7 @@ export function DiscussionsPage({
     <List
       navigationTitle="Discussions"
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => Promise.all([load(true), loadCategoriesAndRepo()]).then(() => {})}
       toast={

@@ -95,7 +95,7 @@ import { canWriteRepo } from "../utils/github"
 import { CommitDetailPage } from "./CommitDetailPage"
 import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
 import { commitTitle, relativeTime, shortOid } from "../utils/format"
-import { CARD_BORDER, SOFT_BG } from "../constants/theme"
+import { CARD_BORDER, SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -1037,6 +1037,7 @@ export function GitHubItemDetailPage({
     <List
       navigationTitle={item ? `#${item.number} ${kind}` : "加载中…"}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={load}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}

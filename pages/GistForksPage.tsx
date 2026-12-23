@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { groupedNavigation } from "../constants/theme"
 import { forkGist, listGistForks } from "../api/githubApi"
 import type { GitHubGist, GitHubGistFork } from "../types/github"
 import { hasToken } from "../services/authStore"
@@ -130,6 +131,7 @@ export function GistForksPage({
     <List
       navigationTitle={gistTitle ? `${gistTitle} · Forks` : "Gist Forks"}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => loadPage(1, true)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}

@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { documentNavigation, groupedNavigation } from "../constants/theme"
 import {
   deleteRepoFile,
   getRepoFileHtml,
@@ -233,6 +234,7 @@ function InlineMarkdownViewerPage({
       background={COLOR_BG}
       navigationTitle={fileName}
       navigationBarTitleDisplayMode="inline"
+      {...documentNavigation}
       tabBarVisibility="hidden"
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
       toast={
@@ -908,6 +910,7 @@ export function GitHubFilesPage({
     <List
       navigationTitle={folderTitle}
       navigationBarTitleDisplayMode="inline"
+      {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => reloadDir(branch, false)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}

@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { ListBackdrop } from "../components/ListBackdrop"
 import {
   addCommitComment,
   getRepo,
@@ -38,7 +39,7 @@ import type {
   GitHubCommitDetail,
   GitHubCommitFile,
 } from "../types/github"
-import { BRANCH } from "../constants/theme"
+import { BRANCH, paperNavigation } from "../constants/theme"
 import { hasToken } from "../services/authStore"
 import { getRepoSnapshot } from "../services/detailCache"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
@@ -137,10 +138,11 @@ function CommitSnapshotFilePage({
   return (
     <List
       scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      background={<ListBackdrop />}
       tint={BRANCH.accent}
       navigationTitle={`${filename} @ ${shortOid(sha)}`}
       navigationBarTitleDisplayMode="inline"
+      {...paperNavigation}
       tabBarVisibility="hidden"
       toast={
         toastState
@@ -243,10 +245,11 @@ function CommitSnapshotTreePage({
   return (
     <List
       scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      background={<ListBackdrop />}
       tint={BRANCH.accent}
       navigationTitle={dirPath ? dirPath.split("/").pop() || dirPath : `代码树 @ ${shortOid(sha)}`}
       navigationBarTitleDisplayMode="inline"
+      {...paperNavigation}
       tabBarVisibility="hidden"
       navigationDestination={{
         isPresented: navChild !== null,
@@ -463,10 +466,11 @@ export function CommitDetailPage({
   return (
     <List
       scrollContentBackground="hidden"
-      background={BRANCH.paper}
+      background={<ListBackdrop />}
       tint={BRANCH.accent}
       navigationTitle="提交详情"
       navigationBarTitleDisplayMode="inline"
+      {...paperNavigation}
       tabBarVisibility="hidden"
       refreshable={load}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}

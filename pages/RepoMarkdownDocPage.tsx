@@ -23,6 +23,7 @@ import {
   useState,
   type VirtualNode,
 } from "scripting"
+import { documentNavigation } from "../constants/theme"
 import {
   createIssue,
   getRepoFileHtml,
@@ -404,6 +405,7 @@ export function RepoMarkdownDocPage({
       background={COLOR_BG}
       navigationTitle={fileName}
       navigationBarTitleDisplayMode="inline"
+      {...documentNavigation}
       tabBarVisibility="hidden"
       overlay={
         busyMessage
