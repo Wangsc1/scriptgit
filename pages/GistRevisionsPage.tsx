@@ -25,6 +25,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { CHANGE } from "../constants/diffColors"
 import {
   fetchGistRawContent,
   getGistRevision,
@@ -43,7 +44,6 @@ import { formatBytes, relativeTime, shortOid } from "../utils/format"
 import { SOFT_BG, groupedNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
-  COLOR_GREEN,
   COLOR_LABEL,
   COLOR_ORANGE,
   COLOR_RED,
@@ -329,10 +329,10 @@ function GistRevisionDetailPage({
               {shortOid(revision.version)}
             </Text>
             <HStack spacing={6}>
-              <Text font={12} fontDesign="monospaced" foregroundStyle={COLOR_GREEN}>
+              <Text font={12} fontDesign="monospaced" foregroundStyle={CHANGE.added}>
                 +{revision.changeStatus.additions}
               </Text>
-              <Text font={12} fontDesign="monospaced" foregroundStyle={COLOR_RED}>
+              <Text font={12} fontDesign="monospaced" foregroundStyle={CHANGE.removed}>
                 -{revision.changeStatus.deletions}
               </Text>
             </HStack>
@@ -366,10 +366,10 @@ function GistRevisionDetailPage({
                   item.status === "added" ? "新增" : item.status === "removed" ? "删除" : "修改"
                 const statusColor =
                   item.status === "added"
-                    ? COLOR_GREEN
+                    ? CHANGE.added
                     : item.status === "removed"
-                      ? COLOR_RED
-                      : COLOR_ORANGE
+                      ? CHANGE.removed
+                      : CHANGE.modified
                 return (
                   <VStack key={item.filename} alignment="leading" spacing={6} padding={{ vertical: 4 }}>
                     <HStack alignment="center" spacing={6}>
@@ -586,10 +586,10 @@ export function GistRevisionsPage({
                 </VStack>
                 <Spacer />
                 <HStack spacing={5}>
-                  <Text font={11} fontDesign="monospaced" foregroundStyle={COLOR_GREEN}>
+                  <Text font={11} fontDesign="monospaced" foregroundStyle={CHANGE.added}>
                     +{rev.changeStatus.additions}
                   </Text>
-                  <Text font={11} fontDesign="monospaced" foregroundStyle={COLOR_RED}>
+                  <Text font={11} fontDesign="monospaced" foregroundStyle={CHANGE.removed}>
                     -{rev.changeStatus.deletions}
                   </Text>
                 </HStack>

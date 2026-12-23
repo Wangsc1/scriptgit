@@ -534,7 +534,7 @@ export function RepoMarkdownDocPage({
             </ToolbarItem>
           ) : null}
           <ToolbarItem placement="topBarTrailing">
-            <Menu title="更多" systemImage="ellipsis.circle">
+            <Menu title="更多" systemImage="ellipsis">
               {canWrite && hasToken() && Boolean(editableBranch) ? (
                 <Button
                   title="编辑文档"

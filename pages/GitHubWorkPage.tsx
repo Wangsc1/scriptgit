@@ -647,7 +647,7 @@ export function GitHubWorkPage({
             </ToolbarItem>
           ) : null}
           <ToolbarItem placement="topBarTrailing">
-            <Menu title="更多" systemImage="ellipsis.circle">
+            <Menu title="更多" systemImage="ellipsis">
               <Button
                 title="管理里程碑"
                 systemImage="flag"

@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { CHANGE } from "../constants/diffColors"
 import { groupedNavigation } from "../constants/theme"
 import { compareRepoBranches } from "../api/githubApi"
 import type { GitHubBranchCompare } from "../types/github"
@@ -32,7 +33,6 @@ import { commitTitle, relativeTime, shortOid } from "../utils/format"
 import { resolvedGitAuthorAvatarUrl } from "../utils/github"
 import {
   COLOR_ACCENT,
-  COLOR_GREEN,
   COLOR_LABEL,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
@@ -155,10 +155,10 @@ export function RefComparePage({
                 共 {result.totalCommits} 个提交 · {compareFiles.length} 个改动文件
               </Text>
               <Spacer />
-              <Text font="caption" foregroundStyle={COLOR_GREEN}>
+              <Text font="caption" foregroundStyle={CHANGE.added}>
                 +{compareFiles.reduce((s, f) => s + f.additions, 0)}
               </Text>
-              <Text font="caption" foregroundStyle={COLOR_RED}>
+              <Text font="caption" foregroundStyle={CHANGE.removed}>
                 -{compareFiles.reduce((s, f) => s + f.deletions, 0)}
               </Text>
             </HStack>
@@ -221,8 +221,8 @@ export function RefComparePage({
                       {file.previousFilename ? `${file.previousFilename} → ${file.filename}` : file.filename}
                     </Text>
                     <Spacer />
-                    {file.additions > 0 ? <Text font="caption" foregroundStyle={COLOR_GREEN}>+{file.additions}</Text> : null}
-                    {file.deletions > 0 ? <Text font="caption" foregroundStyle={COLOR_RED}>-{file.deletions}</Text> : null}
+                    {file.additions > 0 ? <Text font="caption" foregroundStyle={CHANGE.added}>+{file.additions}</Text> : null}
+                    {file.deletions > 0 ? <Text font="caption" foregroundStyle={CHANGE.removed}>-{file.deletions}</Text> : null}
                   </HStack>
                 }
               >

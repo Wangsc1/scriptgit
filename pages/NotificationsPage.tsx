@@ -526,7 +526,7 @@ export function NotificationsPage() {
           </ToolbarItem>
           {configured ? (
             <ToolbarItem placement="primaryAction">
-              <Menu title="更多" systemImage="ellipsis.circle">
+              <Menu title="更多" systemImage="ellipsis">
                 <Button
                   title="全部标为已读"
                   systemImage="checkmark.circle"

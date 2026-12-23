@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { CHANGE } from "../constants/diffColors"
 import type {
   GitHubActor,
   GitHubComment,
@@ -1267,7 +1268,7 @@ export function GitHubItemDetailPage({
           </Button>
         ) : undefined,
         topBarTrailing: item ? (
-          <Menu title="操作" systemImage="ellipsis.circle">
+          <Menu title="操作" systemImage="ellipsis">
             {(() => {
               if (!hasToken() || isRepoArchived) return null
               const me = (getVerifiedUser()?.login || "").toLowerCase()
@@ -1576,8 +1577,8 @@ export function GitHubItemDetailPage({
                       <HStack alignment="center" spacing={6}>
                         <Text font="caption" foregroundStyle={COLOR_LABEL} lineLimit={1}>{file.filename}</Text>
                         <Spacer />
-                        {file.additions > 0 ? <Text font="caption" foregroundStyle={COLOR_GREEN}>+{file.additions}</Text> : null}
-                        {file.deletions > 0 ? <Text font="caption" foregroundStyle={COLOR_RED}>-{file.deletions}</Text> : null}
+                        {file.additions > 0 ? <Text font="caption" foregroundStyle={CHANGE.added}>+{file.additions}</Text> : null}
+                        {file.deletions > 0 ? <Text font="caption" foregroundStyle={CHANGE.removed}>-{file.deletions}</Text> : null}
                       </HStack>
                     }
                   >

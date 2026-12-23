@@ -614,7 +614,7 @@ export function MemberProfilePage({
           </Button>
         ) : undefined,
         topBarTrailing: (
-          <Menu title="更多" systemImage="ellipsis.circle">
+          <Menu title="更多" systemImage="ellipsis">
             <Button
               title="复制 GitHub 链接"
               systemImage="link"
@@ -1267,7 +1267,7 @@ export function RepoLicensePage({
       }
       toolbar={{
         topBarTrailing: license ? (
-          <Menu title="更多" systemImage="ellipsis.circle">
+          <Menu title="更多" systemImage="ellipsis">
             {license.content ? (
               <Button
                 title="复制协议全文"

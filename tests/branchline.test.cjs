@@ -13,6 +13,7 @@ const gists = repos.map(r => ({ id: r.name, public: !r.private, description: r.n
 const messages = repos.map(r => ({ id: r.name, unread: true, updatedAt: r.updatedAt,
   repository: r, reason: 'mention', subject: { title: `thread-${r.name}`, type: 'Issue' } }))
 const storage = new Map()
+global.Device = { screen: { width: 390 } }
 global.Storage = { get: k => storage.get(k), set: (k,v) => storage.set(k,v), remove: k => storage.delete(k) }
 global.Keychain = { contains: () => true, get: () => 'mock' }
 const pending = () => new Promise(() => {})
@@ -57,18 +58,22 @@ async function main() {
     }
   }
   const { DiffViewer } = get('components/DiffViewer.tsx')
-  for (const compact of [false, true]) {
-    const viewer = mount(DiffViewer, { compact, nativeAppearance: true, diff: { lines: [
-      {type: 'del', content: 'old', oldLineNo: 1}, {type: 'add', content: 'new', newLineNo: 1},
+  for (const [compact, branchStyle] of [[false,false], [true,false], [true,true]]) {
+    const viewer = mount(DiffViewer, { compact, branchStyle, nativeAppearance: !branchStyle, diff: { lines: [
+      {type: 'del', content: 'old', oldLineNo: 1, segments: [{type: 'changed', text:'old'}]},
+      {type: 'add', content: 'new', newLineNo: 1, segments: [{type: 'changed', text:'new'}]},
     ] } })
     const tree = expand(viewer.tree)
-    assertMonochrome(tree)
-    const texts = all(tree).filter(n => n.type === 'Text').flatMap(n => n.children)
-    assert.ok(texts.includes('+') && texts.includes('-'))
-    assert.notDeepEqual(tree.children[0].props.background, tree.children[1].props.background)
+    const text = value => all(tree).find(n => n.type === 'Text' && n.children.includes(value)).props
+    assert.deepEqual(tree.children[0].props.background, branchStyle ? {light:'#ffedeb', dark:'#3e2525'} : {light:'#ffebe9', dark:'#422b2b'})
+    assert.deepEqual(tree.children[1].props.background, branchStyle ? {light:'#dbf6e8', dark:'#174335'} : {light:'#e6ffec', dark:'#203b27'})
+    assert.deepEqual(text('+').foregroundStyle, branchStyle ? {light:'#007955', dark:'#71e6b2'} : {light:'#1a7f37', dark:'#3fb950'})
+    assert.deepEqual(text('-').foregroundStyle, branchStyle ? {light:'#bf363b', dark:'#ff8984'} : {light:'#cf222e', dark:'#f85149'})
+    assert.deepEqual(text('old').background, {light:'rgba(255, 129, 130, 0.4)', dark:'#683936'})
+    assert.deepEqual(text('new').background, {light:'#abf2bc', dark:'#285438'})
     viewer.unmount()
   }
-  console.log('PASS monochrome light/dark palettes, text contrast and +/- diff markings')
+  console.log('PASS monochrome shell, original light/dark commit and standard diff colors, inline highlights')
   store.writeCachedRepos(repos)
   store.writeCachedGists(gists)
   store.writeCachedStarredRepos([repos[1]])
@@ -172,6 +177,8 @@ async function main() {
   await tick()
   const diff = () => find(commit.render(), 'DiffViewer').props.diff
   assert.deepEqual(diff().lines.map(l => l.type), ['hunk','del','add','context'])
+  const counts = all(commit.tree).filter(n => n.type === 'Text' && ['+','-'].includes(n.children[0]))
+  assert.deepEqual(counts.map(n => n.props.foregroundStyle), [{light:'#007955',dark:'#71e6b2'}, {light:'#bf363b',dark:'#ff8984'}])
   const switcher = all(commit.tree).find(n => n.props.options?.some(o => o.value === 'before'))
   for (const [mode, text, line] of [['before','old',4],['after','new',8]]) {
     switcher.props.onChanged(mode)

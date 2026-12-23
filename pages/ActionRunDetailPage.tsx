@@ -429,7 +429,7 @@ export function ActionRunDetailPage({
     const rerun = rerunAvailability(current)
     const isActive = current.status === "queued" || current.status === "in_progress"
     return (
-      <Menu title="更多" systemImage={rerunning ? "hourglass" : "ellipsis.circle"}>
+      <Menu title="更多" systemImage={rerunning ? "hourglass" : "ellipsis"}>
         {allowWrite && isActive ? (
           <Button
             title="取消运行"

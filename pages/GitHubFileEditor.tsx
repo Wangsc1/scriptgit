@@ -598,7 +598,7 @@ export function GitHubFileEditor({
           </ToolbarItem>
           <ToolbarItem placement="topBarTrailing">
             <Menu
-              label={<Image systemName="ellipsis.circle" font={16} />}
+              label={<Image systemName="ellipsis" font={16} />}
               disabled={busy}
             >
               {controller ? (

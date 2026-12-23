@@ -17,6 +17,7 @@ import {
   type Color,
   type ShapeStyle,
 } from "scripting"
+import { COMMIT_DIFF } from "../constants/diffColors"
 import type { DiffLine, FileDiff, InlineSegment } from "../utils/patchDiff"
 import { wrapSegments } from "../utils/inlineDiff"
 import { ImageDiffPreview } from "./ImageDiffPreview"
@@ -36,22 +37,35 @@ interface DiffColors {
   codeFg: Color
 }
 
-/** 增删行使用不同底色，并在所有布局保留 +/- 标记。 */
+/**
+ * 颜色取自 GitHub Primer `diffBlob` token
+ * @see https://primer.style/product/getting-started/react/theme-reference/
+ * light: line #e6ffec / #ffebe9，word #abf2bc / rgba(255,129,130,0.4)
+ * dark: 深色实底 line #203b27 / #422b2b，word #285438 / #683936
+ */
 function diffPalette(isDark: boolean, explicit = true): DiffColors {
   return {
-    addBg: isDark ? "#303030" : "#eeeeee",
-    delBg: isDark ? "#454545" : "#dcdcdc",
-    addInlineBg: isDark ? "#505050" : "#d2d2d2",
-    delInlineBg: isDark ? "#606060" : "#bcbcbc",
-    skipBg: isDark ? "#292929" : "#f6f6f6",
-    skipFg: isDark ? "#bdbdbd" : "#595959",
-    addFg: isDark ? "#ffffff" : "#121212",
-    delFg: isDark ? "#fafafa" : "#191919",
-    gutter: isDark ? "#464646" : "#dadada",
-    lineNoFg: explicit ? (isDark ? "#c5c5c5" : "#555555") : "secondaryLabel",
-    codeFg: explicit ? (isDark ? "#ffffff" : "#151515") : "label",
+    // 夜间采用更深的红绿实底，避免透明叠加受容器背景影响。
+    addBg: (isDark ? "#203b27" : "#e6ffec") as ShapeStyle,
+    delBg: (isDark ? "#422b2b" : "#ffebe9") as ShapeStyle,
+    addInlineBg: (isDark ? "#285438" : "#abf2bc") as ShapeStyle,
+    delInlineBg: (isDark
+      ? "#683936"
+      : "rgba(255, 129, 130, 0.4)") as ShapeStyle,
+    skipBg: (isDark
+      ? "rgba(120, 130, 150, 0.22)"
+      : "rgba(120, 130, 150, 0.1)") as ShapeStyle,
+    skipFg: (isDark ? "#8b949e" : "#656d76") as Color,
+    // +/- 标记：Primer success / danger emphasis
+    addFg: (isDark ? "#3fb950" : "#1a7f37") as Color,
+    delFg: (isDark ? "#f85149" : "#cf222e") as Color,
+    gutter: (isDark ? "rgba(120,120,120,0.25)" : "rgba(180,180,180,0.25)") as ShapeStyle,
+    lineNoFg: (explicit ? (isDark ? "#8b949e" : "#656d76") : "secondaryLabel") as Color,
+    // 正文用默认色（与 GitHub 一致，不整行染绿/红）
+    codeFg: (explicit ? (isDark ? "#ffffff" : "#24292f") : "label") as Color,
   }
 }
+
 
 /** Local full-screen pages resolve dynamic colors in the native view environment,
  * not the process-global system appearance returned by useColorScheme(). */
@@ -310,7 +324,8 @@ export function DiffViewer({
   /** 点击图片时上抛 data URL，由页面全屏展示 */
   onOpenImage?: (dataUrl: string) => void
 }) {
-  const colors = useDiffColors(appearance, nativeAppearance || branchStyle)
+  const palette = useDiffColors(appearance, nativeAppearance || branchStyle)
+  const colors = branchStyle ? { ...palette, ...COMMIT_DIFF } as unknown as DiffColors : palette
   // 用 lines state 实现展开：点击 skip 时将其 hiddenLines 插入并移除 skip；diff 更新时同步重置
   const [lines, setLines] = useState(diff.lines)
   useEffect(() => {

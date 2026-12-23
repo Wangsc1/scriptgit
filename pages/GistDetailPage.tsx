@@ -1106,7 +1106,7 @@ export function GistDetailPage({
           </Button>
         ) : undefined,
         topBarTrailing: gist ? (
-          <Menu title="更多" systemImage="ellipsis.circle">
+          <Menu title="更多" systemImage="ellipsis">
             <Button
               title={starred ? "取消星标" : "点星标"}
               systemImage={starred ? "star.slash" : "star"}

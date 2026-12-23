@@ -843,7 +843,7 @@ export function ActionsPage({
           ) : null}
           {workflows.length > 0 ? (
             <ToolbarItem placement="topBarTrailing">
-              <Menu title="更多" systemImage="ellipsis.circle">
+              <Menu title="更多" systemImage="ellipsis">
                 {selectedWorkflowObj ? (
                   <>
                     {selectedWorkflowObj.path ? (

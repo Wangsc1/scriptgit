@@ -296,7 +296,7 @@ function InlineMarkdownViewerPage({
             </ToolbarItem>
           ) : null}
           <ToolbarItem placement="topBarTrailing">
-            <Menu title="更多" systemImage="ellipsis.circle">
+            <Menu title="更多" systemImage="ellipsis">
               {canWrite && !isTagRef ? (
                 <Button title="编辑源码" systemImage="pencil" action={() => void openSourceEditor(false)} />
               ) : null}
@@ -1011,7 +1011,7 @@ export function GitHubFilesPage({
             ) : null}
             {branch && !isEmptyRepo ? (
               <ToolbarItem placement="topBarTrailing">
-                <Menu title="更多" systemImage="ellipsis.circle">
+                <Menu title="更多" systemImage="ellipsis">
                   <Button
                     title={isRoot ? "查看分支提交历史" : "查看当前目录历史"}
                     systemImage="clock.arrow.circlepath"

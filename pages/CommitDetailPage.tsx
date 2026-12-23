@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "scripting"
+import { CHANGE, COMMIT_DIFF } from "../constants/diffColors"
 import { ListBackdrop } from "../components/ListBackdrop"
 import {
   addCommitComment,
@@ -56,7 +57,6 @@ import { resolvedGitAuthorAvatarUrl } from "../utils/github"
 import { repoBlobUrl, repoTreeUrl } from "../utils/rawFileUrl"
 import {
   COLOR_ACCENT,
-  COLOR_GREEN,
   COLOR_LABEL,
   COLOR_ORANGE,
   COLOR_RED,
@@ -83,10 +83,10 @@ function patchSide(diff: FileDiff, side: PatchView): FileDiff {
 
 function fileStatusMeta(status: GitHubCommitFile["status"]): { label: string; color: any } {
   switch (status) {
-    case "added": return { label: "新增", color: COLOR_GREEN }
-    case "removed": return { label: "删除", color: COLOR_RED }
-    case "renamed": return { label: "重命名", color: COLOR_ORANGE }
-    default: return { label: "修改", color: COLOR_ORANGE }
+    case "added": return { label: "新增", color: CHANGE.added }
+    case "removed": return { label: "删除", color: CHANGE.removed }
+    case "renamed": return { label: "重命名", color: CHANGE.modified }
+    default: return { label: "修改", color: CHANGE.modified }
   }
 }
 
@@ -157,7 +157,7 @@ function CommitSnapshotFilePage({
       }
       toolbar={{
         topBarTrailing: (
-          <Menu label={<Image systemName="ellipsis.circle" font={16} foregroundStyle={COLOR_LABEL} />}>
+          <Menu label={<Image systemName="ellipsis" font={16} foregroundStyle={COLOR_LABEL} />}>
             {content != null ? (
               <Button
                 title="复制全部源码"
@@ -513,7 +513,7 @@ export function CommitDetailPage({
           </Button>
         ) : undefined,
         topBarTrailing: detail ? (
-          <Menu title="更多" systemImage="ellipsis.circle">
+          <Menu title="更多" systemImage="ellipsis">
             <Button
               title="浏览此提交时刻代码树"
               systemImage="folder"
@@ -599,10 +599,10 @@ export function CommitDetailPage({
                   {detail.date ? new Date(detail.date).toLocaleString() : ""}
                 </Text>
                 <Spacer />
-                <Text font="caption" fontWeight="semibold" foregroundStyle={BRANCH.accent}>
+                <Text font="caption" fontWeight="semibold" foregroundStyle={COMMIT_DIFF.addFg}>
                   +{detail.stats.additions}
                 </Text>
-                <Text font="caption" fontWeight="semibold" foregroundStyle={BRANCH.red}>
+                <Text font="caption" fontWeight="semibold" foregroundStyle={COMMIT_DIFF.delFg}>
                   -{detail.stats.deletions}
                 </Text>
               </HStack>
@@ -652,10 +652,10 @@ export function CommitDetailPage({
                       </Text>
                       <Spacer />
                       {file.additions > 0 ? (
-                        <Text font="caption" foregroundStyle={COLOR_GREEN}>+{file.additions}</Text>
+                        <Text font="caption" foregroundStyle={CHANGE.added}>+{file.additions}</Text>
                       ) : null}
                       {file.deletions > 0 ? (
-                        <Text font="caption" foregroundStyle={COLOR_RED}>-{file.deletions}</Text>
+                        <Text font="caption" foregroundStyle={CHANGE.removed}>-{file.deletions}</Text>
                       ) : null}
                     </HStack>
                   }
