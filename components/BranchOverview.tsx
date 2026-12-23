@@ -1,4 +1,5 @@
-import { Button, HStack, Image, Path, Rectangle, RoundedRectangle, Script, Spacer, Text, TextField, VStack } from "scripting"
+import { Button, DragGesture, GeometryReader, HStack, Image, Path, Rectangle, RoundedRectangle, Script, Spacer, Text, TextField, VStack } from "scripting"
+import { FilledSegmentedControl } from "./FilledSegmentedControl"
 import { BRANCH } from "../constants/theme"
 
 export function StackArt({ width, gist = false }: { width: number; gist?: boolean }) {
@@ -52,11 +53,11 @@ export function BranchOverview<T extends "private" | "secret">({
   onSelectFilter: (filter: OverviewFilter<T>) => void
 }) {
   const gist = restrictedKey === "secret"
-  const filters = [
-    { key: "pinned", icon: "pin", label: "已置顶", count: pinnedCount },
-    { key: "starred", icon: "star", label: "已星标", count: starredCount },
-    { key: restrictedKey, icon: "lock", label: gist ? "私密" : "私有", count: restrictedCount },
-  ] as const
+  const filters: { value: "pinned" | "starred" | T; title: string }[] = [
+    { value: "pinned", title: `已置顶 ${pinnedCount}` },
+    { value: "starred", title: `已星标 ${starredCount}` },
+    { value: restrictedKey, title: `${gist ? "私密" : "私有"} ${restrictedCount}` },
+  ]
   return (
     <VStack
       spacing={0}
@@ -82,31 +83,37 @@ export function BranchOverview<T extends "private" | "secret">({
         </HStack>
       </Button>
       <VStack padding={{ leading: 10, trailing: 10, bottom: 10 }}>
-        <HStack spacing={2} padding={4} background={<RoundedRectangle cornerRadius={16} fill={BRANCH.glass} />}>
-          {filters.map(({ key, icon, label, count }) => {
-            const selected = activeFilter === key
-            return (
-              <Button
-                key={key}
-                buttonStyle="plain"
-                frame={{ maxWidth: "infinity" }}
-                action={() => onSelectFilter(selected ? "all" : key)}
-              >
-                <HStack
-                  spacing={4}
-                  frame={{ maxWidth: "infinity", height: 36 }}
-                  contentShape={{ kind: "interaction", shape: "rect" }}
-                  background={<RoundedRectangle cornerRadius={12} fill={selected ? BRANCH.heroInk : "clear"} />}
-                  foregroundStyle={selected ? BRANCH.surface : BRANCH.heroMuted}
-                >
-                  <Image systemName={icon} font={12} />
-                  <Text font={12} fontWeight="medium" lineLimit={1} minimumScaleFactor={0.78}>{label}</Text>
-                  <Text font={16} fontWeight="bold" lineLimit={1} minimumScaleFactor={0.55}>{String(count)}</Text>
-                </HStack>
+        {/* 原生 Picker 要求值对应一个可见选项，全部状态不能借用首项。 */}
+        {activeFilter === "all" ? (
+          <HStack spacing={0} padding={{ horizontal: 2 }}
+            frame={{ maxWidth: "infinity", height: 32 }}
+            background={<RoundedRectangle cornerRadius={16} fill={BRANCH.line} />}>
+            {filters.map(({ value, title }) => (
+              <Button key={value} buttonStyle="plain" action={() => onSelectFilter(value)}>
+                <Text font={13} lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={BRANCH.ink}
+                  frame={{ maxWidth: "infinity", height: 32 }}
+                  contentShape={{ kind: "interaction", shape: "rect" }}>{title}</Text>
               </Button>
-            )
-          })}
-        </HStack>
+            ))}
+          </HStack>
+        ) : (
+          <GeometryReader frame={{ height: 32 }}>
+            {({ size }) => (
+              <VStack spacing={0} frame={{ width: size.width, height: 32 }}
+                simultaneousGesture={DragGesture({ minDistance: 0, coordinateSpace: "local" }).onEnded(
+                  ({ startLocation, translation }) => {
+                    // Picker 不回调重复选择，只补充原地轻点的取消操作；拖动仍由系统处理。
+                    if (size.width <= 0 || Math.hypot(translation.width, translation.height) > 5) return
+                    const index = Math.floor(startLocation.x * filters.length / size.width)
+                    const end = Math.floor((startLocation.x + translation.width) * filters.length / size.width)
+                    if (index === end && filters[index]?.value === activeFilter) onSelectFilter("all")
+                  }
+                )}>
+                <FilledSegmentedControl value={activeFilter} options={filters} onChanged={onSelectFilter} />
+              </VStack>
+            )}
+          </GeometryReader>
+        )}
       </VStack>
     </VStack>
   )

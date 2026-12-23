@@ -92,16 +92,46 @@ async function main() {
     assert.ok(image.props.filePath.endsWith(gist ? 'gist-stack.png' : 'branch-stack.png'))
     assert.ok(fs.existsSync(image.props.filePath))
     const summary = () => find(h.render(), 'BranchOverview')
-    const filter = key => all(expand(summary())).find(n => n.props.key === key).props.action()
+    const idle = () => all(expand(summary())).filter(n => n.type === 'Button' && n.props.key)
+    const restricted = gist ? 'secret' : 'private'
+    const options = ['pinned','starred',restricted]
+    const labels = ['已置顶 0','已星标 1',gist ? '私密 1' : '私有 1']
+    const segments = width => {
+      const reader = all(expand(summary())).find(n => n.type === 'GeometryReader')
+      const container = reader.children[0]({size: {width, height: 32}})
+      const picker = expand(find(container, 'FilledSegmentedControl'))
+      assert.equal(picker.props.pickerStyle, 'segmented')
+      assert.deepEqual(picker.children.map(n => n.props.tag), options)
+      assert.deepEqual(picker.children.map(n => n.children[0]), labels)
+      const end = (x, dx = 0, dy = 0) => container.props.simultaneousGesture.onEnded({
+        startLocation: {x}, translation: {width: dx, height: dy},
+      })
+      return {picker, end}
+    }
     assert.equal(summary().props.myCount, 2)
     assert.equal(summary().props.restrictedCount, 1)
-    filter('starred')
+    assert.deepEqual(idle().map(n => n.props.key), options)
+    assert.deepEqual(idle().map(n => n.children[0].children[0]), labels)
+    for (const [index, key] of options.entries()) {
+      idle()[index].props.action()
+      const width = gist ? 268 : 350
+      const { picker, end } = segments(width)
+      assert.equal(picker.props.value, key)
+      assert.equal(keys(h.render()).length, key === 'pinned' ? 0 : 1)
+      const center = (index + 0.5) * width / 3
+      end(center, 0, 20)
+      end(center, 25)
+      assert.equal(summary().props.activeFilter, key)
+      end(center)
+      assert.equal(summary().props.activeFilter, 'all')
+    }
+    idle()[0].props.action()
+    segments(350).picker.props.onChanged('starred')
+    assert.equal(segments(350).picker.props.value, 'starred')
+    segments(350).picker.props.onChanged(restricted)
+    assert.equal(segments(350).picker.props.value, restricted)
     assert.equal(keys(h.render()).length, 1)
-    filter('starred')
-    assert.equal(summary().props.activeFilter, 'all')
-    filter(gist ? 'secret' : 'private')
-    assert.equal(keys(h.render()).length, 1)
-    summary().props.onSelectFilter('all')
+    all(expand(summary())).find(n => n.type === 'Button').props.action()
     const recent = keys(h.render())
     assert.equal(recent.length, 2)
     const header = find(h.tree, 'ListOrder')
