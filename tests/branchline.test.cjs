@@ -92,46 +92,50 @@ async function main() {
     assert.ok(image.props.filePath.endsWith(gist ? 'gist-stack.png' : 'branch-stack.png'))
     assert.ok(fs.existsSync(image.props.filePath))
     const summary = () => find(h.render(), 'BranchOverview')
-    const idle = () => all(expand(summary())).filter(n => n.type === 'Button' && n.props.key)
-    const restricted = gist ? 'secret' : 'private'
-    const options = ['pinned','starred',restricted]
-    const labels = ['已置顶 0','已星标 1',gist ? '私密 1' : '私有 1']
-    const segments = width => {
-      const reader = all(expand(summary())).find(n => n.type === 'GeometryReader')
-      const container = reader.children[0]({size: {width, height: 32}})
-      const picker = expand(find(container, 'FilledSegmentedControl'))
-      assert.equal(picker.props.pickerStyle, 'segmented')
-      assert.deepEqual(picker.children.map(n => n.props.tag), options)
-      assert.deepEqual(picker.children.map(n => n.children[0]), labels)
-      const end = (x, dx = 0, dy = 0) => container.props.simultaneousGesture.onEnded({
-        startLocation: {x}, translation: {width: dx, height: dy},
-      })
-      return {picker, end}
+    const options = ['pinned', 'starred', gist ? 'secret' : 'private']
+    const labels = ['已置顶', '已星标', gist ? '私密' : '私有']
+    const icons = ['pin', 'star', 'lock']
+    function checkFilters(active) {
+      const view = summary()
+      assert.equal(view.props.activeFilter, active)
+      const nodes = all(expand(view))
+      assert.ok(!nodes.some(n => n.type === 'Picker' || n.type === 'GeometryReader'))
+      const buttons = nodes.filter(n => n.type === 'Button' && n.props.key)
+      assert.deepEqual(buttons.map(n => n.props.key), options)
+      for (const [i, button] of buttons.entries()) {
+        const selected = options[i] === active
+        const layer = button.children[0]
+        assert.equal(layer.type, 'ZStack')
+        assert.deepEqual(layer.props.frame, {minWidth: 0, maxWidth: 'infinity', height: 36})
+        const highlight = layer.children.find(n => n.type === 'Capsule')
+        assert.equal(!!highlight, selected)
+        if (selected) {
+          assert.equal(highlight.props.glassEffect.cornerRadius, 18)
+          assert.notEqual(highlight.props.fill.light, highlight.props.fill.dark)
+          assertMonochrome(highlight.props)
+        }
+        const label = layer.children.find(n => n.type === 'HStack')
+        assert.ok(label.props.padding.horizontal > 0)
+        assert.equal(label.children[0].props.systemName, icons[i] + (selected ? '.fill' : ''))
+        assert.deepEqual(label.children.slice(1).map(n => n.children[0]), [labels[i], i ? '1' : '0'])
+      }
+      return buttons
     }
     assert.equal(summary().props.myCount, 2)
     assert.equal(summary().props.restrictedCount, 1)
-    assert.deepEqual(idle().map(n => n.props.key), options)
-    assert.deepEqual(idle().map(n => n.children[0].children[0]), labels)
     for (const [index, key] of options.entries()) {
-      idle()[index].props.action()
-      const width = gist ? 268 : 350
-      const { picker, end } = segments(width)
-      assert.equal(picker.props.value, key)
-      assert.equal(keys(h.render()).length, key === 'pinned' ? 0 : 1)
-      const center = (index + 0.5) * width / 3
-      end(center, 0, 20)
-      end(center, 25)
-      assert.equal(summary().props.activeFilter, key)
-      end(center)
-      assert.equal(summary().props.activeFilter, 'all')
+      checkFilters('all')[index].props.action()
+      const selected = checkFilters(key)
+      assert.equal(keys(h.tree).length, key === 'pinned' ? 0 : 1)
+      selected[index].props.action()
     }
-    idle()[0].props.action()
-    segments(350).picker.props.onChanged('starred')
-    assert.equal(segments(350).picker.props.value, 'starred')
-    segments(350).picker.props.onChanged(restricted)
-    assert.equal(segments(350).picker.props.value, restricted)
-    assert.equal(keys(h.render()).length, 1)
+    checkFilters('all')[0].props.action()
+    checkFilters('pinned')[1].props.action()
+    checkFilters('starred')[2].props.action()
+    checkFilters(options[2])
+    assert.equal(keys(h.tree).length, 1)
     all(expand(summary())).find(n => n.type === 'Button').props.action()
+    checkFilters('all')
     const recent = keys(h.render())
     assert.equal(recent.length, 2)
     const header = find(h.tree, 'ListOrder')
