@@ -545,8 +545,9 @@ export function NotificationsPage() {
       }
     >
       {configured ? (
-        <Section>
-          <VStack spacing={16} listRowInsets={0} listRowSeparator="hidden"
+        <Section listSectionMargins={{ edges: "horizontal", length: 0 }}>
+          {/* 缩进放在透明行内部，避免分组的外圆角切到两条控件。 */}
+          <VStack spacing={16} padding={{ horizontal: 16 }} listRowInsets={0} listRowSeparator="hidden"
             listRowBackground={<Rectangle fill="clear" />}>
             <FilledSegmentedControl
               value={filter}
