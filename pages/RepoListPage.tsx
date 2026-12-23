@@ -2,18 +2,20 @@
  * pages/RepoListPage.tsx - 纯远端 GitHub 仓库首页（v2.1）
  *
  * - 直接从 GitHub API 拉取本人仓库、点过星标的仓库与手动关注的外部仓库，缓存于本地 Storage 秒开
- * - 支持顶部四格概览（我的仓库 / 已星标 / 已置顶 / 私有）、原生液态玻璃分段筛选（全部 / 星标 / 置顶 / 私有）、关键词搜索
+ * - 支持顶部概览筛选（我的仓库 / 已置顶 / 已星标 / 私有）、关键词搜索
  * - 支持新建仓库、全局搜索 GitHub（仓库/人员/组织）、左滑置顶 / 取消星标 / 切换可见性 / 删除
  */
 
 import {
   Button,
-  Capsule,
+  Rectangle,
   HStack,
   Image,
   List,
   Menu,
   Navigation,
+  Path,
+  Script,
   RoundedRectangle,
   Section,
   Spacer,
@@ -29,7 +31,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type VirtualNode,
 } from "scripting"
 import type { GitHubRepo } from "../types/git"
 import {
@@ -65,6 +66,7 @@ import {
   warmHomeRepos,
 } from "../services/preloader"
 import { deleteRepoSnapshot, prefetchRepoReadmeHtml } from "../services/detailCache"
+import { BranchOverview, ListOrder } from "../components/BranchOverview"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { ForkIcon } from "../components/ForkIcon"
@@ -79,19 +81,15 @@ import { GitHubSearchPage } from "./GitHubSearchPage"
 import { relativeTime } from "../utils/format"
 import { canAdminRepo } from "../utils/github"
 import {
-  ACTIVE_BORDER,
-  CARD_BORDER,
+  BRANCH,
   SOFT_BG,
   formatCompactCount,
 } from "../constants/theme"
 import {
   COLOR_ACCENT,
-  COLOR_GREEN,
   COLOR_LABEL,
   COLOR_ORANGE,
-  COLOR_PURPLE,
   COLOR_SECONDARY_LABEL,
-  COLOR_TERTIARY_LABEL,
 } from "../constants/colors"
 
 type RepoFilter = "all" | "starred" | "pinned" | "private"
@@ -116,125 +114,6 @@ function safeRelativeUpdated(iso?: string): string {
   const ts = new Date(iso).getTime()
   if (!Number.isFinite(ts)) return ""
   return relativeTime(iso)
-}
-
-function RepoPill({
-  text,
-  icon,
-  iconNode,
-  fgColor,
-  bgColor,
-}: {
-  text: string
-  icon?: string
-  iconNode?: VirtualNode
-  fgColor: string
-  bgColor: { light: string; dark: string }
-}) {
-  return (
-    <ZStack alignment="center" background={<Capsule fill={bgColor} />} fixedSize>
-      {iconNode || icon ? (
-        <HStack alignment="center" spacing={3} padding={{ horizontal: 8, vertical: 3 }}>
-          {iconNode ?? <Image systemName={icon!} font={10} foregroundStyle={fgColor as any} />}
-          <Text font={11} fontWeight="medium" foregroundStyle={fgColor as any} lineLimit={1}>
-            {text}
-          </Text>
-        </HStack>
-      ) : (
-        <Text
-          font={11}
-          fontWeight="medium"
-          foregroundStyle={fgColor as any}
-          lineLimit={1}
-          padding={{ horizontal: 8, vertical: 3 }}
-        >
-          {text}
-        </Text>
-      )}
-    </ZStack>
-  )
-}
-
-function OverviewCard({
-  myCount,
-  starredCount,
-  pinnedCount,
-  privateCount,
-  activeFilter,
-  onSelectFilter,
-}: {
-  myCount: number
-  starredCount: number
-  pinnedCount: number
-  privateCount: number
-  activeFilter: RepoFilter
-  onSelectFilter: (f: RepoFilter) => void
-}) {
-  const tiles: Array<{
-    key: RepoFilter
-    icon: string
-    value: number
-    title: string
-    accent: any
-    activeBg: { light: string; dark: string }
-    activeBorder: { light: string; dark: string }
-  }> = [
-    { key: "all", icon: "folder.fill", value: myCount, title: "我的仓库", accent: COLOR_ACCENT, activeBg: SOFT_BG.blue, activeBorder: ACTIVE_BORDER.blue },
-    { key: "starred", icon: "star.fill", value: starredCount, title: "已星标", accent: COLOR_ORANGE, activeBg: SOFT_BG.orange, activeBorder: ACTIVE_BORDER.orange },
-    { key: "pinned", icon: "pin.fill", value: pinnedCount, title: "已置顶", accent: COLOR_GREEN, activeBg: SOFT_BG.green, activeBorder: ACTIVE_BORDER.green },
-    { key: "private", icon: "lock.fill", value: privateCount, title: "私有", accent: COLOR_PURPLE, activeBg: SOFT_BG.purple, activeBorder: ACTIVE_BORDER.purple },
-  ]
-  return (
-    <HStack alignment="center" spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity" }}>
-      {tiles.map((item) => {
-        const selected = activeFilter === item.key
-        const hasValue = item.value > 0
-        const fg = selected ? item.accent : hasValue ? COLOR_LABEL : COLOR_SECONDARY_LABEL
-        const iconColor = selected || hasValue ? item.accent : COLOR_SECONDARY_LABEL
-        const bg = selected ? item.activeBg : SOFT_BG.tile
-        return (
-          <Button
-            key={item.key}
-            buttonStyle="plain"
-            frame={{ maxWidth: "infinity" }}
-            action={() => onSelectFilter(item.key)}
-          >
-            <ZStack
-              alignment="center"
-              frame={{ maxWidth: "infinity" }}
-              background={<RoundedRectangle cornerRadius={14} fill={bg} />}
-              overlay={
-                <RoundedRectangle
-                  cornerRadius={14}
-                  stroke={{
-                    shapeStyle: selected ? item.activeBorder : CARD_BORDER.subtle,
-                    strokeStyle: { lineWidth: selected ? 1.5 : 0.6 },
-                  }}
-                />
-              }
-            >
-              <VStack alignment="center" spacing={4} padding={{ vertical: 11, horizontal: 4 }} frame={{ maxWidth: "infinity" }}>
-                <HStack alignment="center" spacing={4}>
-                  <Image systemName={item.icon} font={11} fontWeight="semibold" foregroundStyle={iconColor} />
-                  <Text font={19} fontWeight="bold" foregroundStyle={fg} lineLimit={1}>
-                    {String(item.value)}
-                  </Text>
-                </HStack>
-                <Text
-                  font={11}
-                  fontWeight={selected ? "semibold" : "medium"}
-                  foregroundStyle={selected ? item.accent : COLOR_SECONDARY_LABEL}
-                  lineLimit={1}
-                >
-                  {item.title}
-                </Text>
-              </VStack>
-            </ZStack>
-          </Button>
-        )
-      })}
-    </HStack>
-  )
 }
 
 function RepoRow({
@@ -266,79 +145,76 @@ function RepoRow({
   const badgeColor = repo.archived
     ? COLOR_SECONDARY_LABEL
     : repo.private
-      ? COLOR_PURPLE
+      ? BRANCH.purple
       : starred && forceFullName
-        ? COLOR_ORANGE
-        : COLOR_ACCENT
+        ? BRANCH.gold
+        : BRANCH.accent
   const badgeBg = repo.archived
     ? SOFT_BG.gray
     : repo.private
       ? SOFT_BG.purple
       : starred && forceFullName
         ? SOFT_BG.orange
-        : SOFT_BG.blue
+        : BRANCH.wash
 
   return (
-    <HStack alignment="center" spacing={12} padding={{ vertical: 5 }}>
-      {isOtherOwner && repo.ownerAvatarUrl ? (
-        <AvatarView url={repo.ownerAvatarUrl} size={36} />
+    <HStack alignment="top" spacing={12} padding={{ vertical: 6 }}>
+      {repo.fullName.toLowerCase() === "wangsc1/scriptgit" ? (
+        <Image filePath={Path.join(Script.directory, "assets", "icon-84.png")} resizable scaleToFit
+          frame={{ width: 39, height: 39 }} clipShape={{ type: "rect", cornerRadius: 10.5, style: "continuous" }} />
+      ) : isOtherOwner && repo.ownerAvatarUrl ? (
+        <AvatarView url={repo.ownerAvatarUrl} size={39} />
       ) : (
         <ZStack
           alignment="center"
-          frame={{ width: 36, height: 36 }}
-          background={<RoundedRectangle cornerRadius={10} fill={badgeBg} />}
+          frame={{ width: 39, height: 39 }}
+          background={<RoundedRectangle cornerRadius={11} fill={badgeBg} />}
           fixedSize
         >
-          <Image systemName={badgeIcon} font={15} fontWeight="semibold" foregroundStyle={badgeColor as any} />
+          <Image systemName={badgeIcon} font={17} fontWeight="semibold" foregroundStyle={badgeColor} />
         </ZStack>
       )}
 
       <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         <HStack alignment="center" spacing={6}>
-          <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+          <Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>
             {showOwner ? repo.fullName : repo.name}
           </Text>
-          {repo.archived ? (
-            <RepoPill text="已归档" fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
-          ) : repo.fork ? (
-            <RepoPill text="Fork" iconNode={<ForkIcon size={10} />} fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
-          ) : repo.private ? (
-            <RepoPill text="私有" fgColor={COLOR_PURPLE} bgColor={SOFT_BG.purple} />
-          ) : null}
+          {repo.private ? <Image systemName="lock" font={11} foregroundStyle={BRANCH.muted} /> : null}
           {pinned ? (
-            <Image systemName="pin.fill" font={10} foregroundStyle={COLOR_GREEN} />
+            <Image systemName="pin.fill" font={10} foregroundStyle={BRANCH.accent} />
           ) : null}
           {starred && !forceFullName ? (
             <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
           ) : null}
           <Spacer minLength={0} />
+          {updated ? (
+            <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1} minimumScaleFactor={0.75}>
+              {updated}
+            </Text>
+          ) : null}
         </HStack>
 
         {repo.description ? (
-          <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+          <Text font={13} foregroundStyle={BRANCH.muted} lineLimit={1}>
             {repo.description}
           </Text>
         ) : null}
 
         <HStack alignment="center" spacing={10}>
-          {repo.language ? <LanguageDot language={repo.language} fontSize={11} dotSize={7} /> : null}
-          {repo.stargazersCount > 0 ? (
-            <HStack alignment="center" spacing={3} fixedSize>
-              <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
-              <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                {formatCompactCount(repo.stargazersCount)}
-              </Text>
+          {repo.language ? <LanguageDot language={repo.language} fontSize={12} dotSize={8} /> : null}
+          <HStack spacing={4} foregroundStyle={BRANCH.muted} fixedSize>
+            <Image systemName="star" font={11} />
+            <Text font={12}>{formatCompactCount(repo.stargazersCount)}</Text>
+          </HStack>
+          {repo.forksCount != null ? (
+            <HStack spacing={4} fixedSize>
+              <ForkIcon size={13} />
+              <Text font={12} foregroundStyle={BRANCH.muted}>{formatCompactCount(repo.forksCount)}</Text>
             </HStack>
           ) : null}
-          {!repo.private && !repo.language && repo.stargazersCount <= 0 ? (
-            <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL} lineLimit={1}>公开</Text>
-          ) : null}
-          <Spacer minLength={4} />
-          {updated ? (
-            <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL} lineLimit={1}>
-              {updated}
-            </Text>
-          ) : null}
+          {repo.fork ? <Text font={11} foregroundStyle={BRANCH.muted}>Fork</Text> : null}
+          {repo.archived ? <Text font={11} foregroundStyle={BRANCH.gold}>已归档</Text> : null}
         </HStack>
       </VStack>
     </HStack>
@@ -402,6 +278,7 @@ export function RepoListPage() {
   const [pinned, setPinned] = useState<string[]>(() => readPinnedRepos())
   const [filter, setFilter] = useState<RepoFilter>("all")
   const [query, setQuery] = useState("")
+  const [oldest, setOldest] = useState(false)
   const configured = hasToken()
   const [loading, setLoading] = useState(() => configured && !myRepos.length && !bookmarked.length)
   const [error, setError] = useState<string | null>(null)
@@ -555,9 +432,9 @@ export function RepoListPage() {
         priority: pinSet.has(repo.fullName.toLowerCase()) ? 0 : 1,
         time: new Date(repo.pushedAt || repo.updatedAt || 0).getTime() || 0,
       }))
-      .sort((a, b) => a.priority - b.priority || b.time - a.time)
+      .sort((a, b) => a.priority - b.priority || (oldest ? a.time - b.time : b.time - a.time))
       .map((item) => item.repo)
-  }, [myRepos, bookmarked, pinSet])
+  }, [myRepos, bookmarked, pinSet, oldest])
 
   const pinnedRepos = useMemo(() => {
     if (!pinSet.size) return []
@@ -582,14 +459,19 @@ export function RepoListPage() {
           : filter === "private"
             ? personalRepos.filter((r) => r.private)
             : personalRepos
-    if (!q) return base
-    return base.filter(
+    const ordered = filter === "starred" || filter === "pinned"
+      ? base.map((repo) => ({ repo, time: Date.parse(repo.pushedAt || repo.updatedAt || "") || 0 }))
+          .sort((a, b) => oldest ? a.time - b.time : b.time - a.time)
+          .map(({ repo }) => repo)
+      : base
+    if (!q) return ordered
+    return ordered.filter(
       (r) =>
         r.fullName.toLowerCase().includes(q) ||
         (r.description || "").toLowerCase().includes(q) ||
         (r.language || "").toLowerCase().includes(q)
     )
-  }, [personalRepos, starredRepos, pinnedRepos, filter, query])
+  }, [personalRepos, starredRepos, pinnedRepos, filter, query, oldest])
 
   async function handleCreateRepo(payload: {
     name: string
@@ -738,7 +620,11 @@ export function RepoListPage() {
   return (
     <List
       navigationTitle="scriptgit"
-      navigationBarTitleDisplayMode="large"
+      navigationBarTitleDisplayMode="inline"
+      tint={BRANCH.accent}
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
+      scrollDismissesKeyboard="interactively"
       onAppear={handleAppear}
       refreshable={() => refreshRepos(false)}
       overlay={
@@ -892,8 +778,20 @@ export function RepoListPage() {
               <Image systemName="xmark" fontWeight="semibold" foregroundStyle={COLOR_LABEL} />
             </Button>
           </ToolbarItem>
+          <ToolbarItem placement="principal">
+            <HStack spacing={6}>
+              <Image filePath={Path.join(Script.directory, "assets", "icon-84.png")} resizable scaleToFit
+                frame={{ width: 25, height: 25 }} clipShape={{ type: "rect", cornerRadius: 6.6, style: "continuous" }} />
+              <Text font={18} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>scriptgit</Text>
+            </HStack>
+          </ToolbarItem>
+          <ToolbarItem placement="topBarTrailing">
+            <Button action={() => setActiveRoute({ kind: "search" })}>
+              <Image systemName="magnifyingglass" fontWeight="semibold" foregroundStyle={BRANCH.ink} />
+            </Button>
+          </ToolbarItem>
           <ToolbarItem placement="primaryAction">
-            <Menu title="更多" systemImage="ellipsis.circle">
+            <Menu title="更多" systemImage="plus.circle.fill">
               {configured ? (
                 <Button
                   title="新建 GitHub 仓库"
@@ -917,17 +815,39 @@ export function RepoListPage() {
     >
       {hasAnyRepos ? (
         <Section>
-          <OverviewCard
+          <BranchOverview
             myCount={stats.myCount}
             starredCount={stats.starredCount}
             pinnedCount={stats.pinnedCount}
-            privateCount={stats.privateCount}
+            restrictedKey="private"
+            restrictedCount={stats.privateCount}
             activeFilter={filter}
             onSelectFilter={(next) => {
               setFilter(next)
               setRenderLimit(30)
             }}
           />
+        </Section>
+      ) : null}
+
+      {hasAnyRepos ? (
+        <Section>
+          <HStack alignment="center" spacing={8} listRowBackground={<RoundedRectangle cornerRadius={15} fill={BRANCH.surface} />}>
+            <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+            <TextField
+              title="搜索仓库名、简介或语言"
+              value={query}
+              onChanged={(v) => {
+                setQuery(v)
+                setRenderLimit(30)
+              }}
+            />
+            {query ? (
+              <Button buttonStyle="plain" action={() => { setQuery(""); setRenderLimit(30) }}>
+                <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+              </Button>
+            ) : null}
+          </HStack>
         </Section>
       ) : null}
 
@@ -967,35 +887,15 @@ export function RepoListPage() {
       ) : (
         <Section
           header={
-            <HStack alignment="center">
-              <Text>
-                {filter === "starred" ? "星标仓库" : filter === "pinned" ? "置顶仓库" : filter === "private" ? "私有仓库" : "我的仓库"}（{visibleRepos.length}）
-              </Text>
-              <Spacer />
-              <Text font="caption" foregroundStyle={COLOR_TERTIARY_LABEL || COLOR_SECONDARY_LABEL}>
-                {loading ? "正在刷新…" : "下拉刷新"}
-              </Text>
-            </HStack>
+            <ListOrder
+              title={`${filter === "starred" ? "星标仓库" : filter === "pinned" ? "置顶仓库" : filter === "private" ? "私有仓库" : "我的仓库"}（${visibleRepos.length}）`}
+              loading={loading}
+              oldest={oldest}
+              onToggle={() => { setOldest((v) => !v); setRenderLimit(30) }}
+            />
           }
         >
-          {hasAnyRepos ? (
-            <HStack alignment="center" spacing={8}>
-              <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-              <TextField
-                title="搜索仓库名、简介或语言"
-                value={query}
-                onChanged={(v) => {
-                  setQuery(v)
-                  setRenderLimit(30)
-                }}
-              />
-              {query ? (
-                <Button buttonStyle="plain" action={() => { setQuery(""); setRenderLimit(30) }}>
-                  <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-                </Button>
-              ) : null}
-            </HStack>
-          ) : null}
+
           {visibleRepos.length === 0 ? (
             <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
               {loading ? "正在从 GitHub 加载仓库…" : filter === "starred" ? "暂无星标仓库" : "没有匹配的仓库"}
@@ -1010,6 +910,7 @@ export function RepoListPage() {
                 return (
                   <HStack
                     key={`${filter}:${repo.fullName}`}
+                    listRowBackground={<Rectangle fill={BRANCH.surface} />}
                     alignment="center"
                     trailingSwipeActions={{
                       allowsFullSwipe: false,
@@ -1073,12 +974,6 @@ export function RepoListPage() {
                           starred={isStarred}
                           currentLogin={currentLogin}
                           forceFullName={filter === "starred"}
-                        />
-                        <Image
-                          systemName="chevron.right"
-                          font={12}
-                          fontWeight="semibold"
-                          foregroundStyle={COLOR_TERTIARY_LABEL}
                         />
                       </HStack>
                     </Button>

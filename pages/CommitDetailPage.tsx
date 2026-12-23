@@ -14,6 +14,7 @@ import {
   List,
   Menu,
   ProgressView,
+  RoundedRectangle,
   Section,
   Spacer,
   Text,
@@ -37,6 +38,7 @@ import type {
   GitHubCommitDetail,
   GitHubCommitFile,
 } from "../types/github"
+import { BRANCH } from "../constants/theme"
 import { hasToken } from "../services/authStore"
 import { getRepoSnapshot } from "../services/detailCache"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
@@ -47,7 +49,7 @@ import { GitHubMarkdown } from "../components/GitHubMarkdown"
 import { ImageViewer } from "../components/ImageViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
-import { parseUnifiedPatchToFileDiff } from "../utils/patchDiff"
+import { parseUnifiedPatchToFileDiff, type FileDiff } from "../utils/patchDiff"
 import { commitBody, commitTitle, formatByteSize, relativeTime, shortOid } from "../utils/format"
 import { resolvedGitAuthorAvatarUrl } from "../utils/github"
 import { repoBlobUrl, repoTreeUrl } from "../utils/rawFileUrl"
@@ -59,6 +61,24 @@ import {
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
+
+type PatchView = "before" | "changes" | "after"
+
+// GitHub 仅返回带上下文的补丁。切换左右侧时使用相应版本的行号，不能把补丁当完整文件。
+function patchSide(diff: FileDiff, side: PatchView): FileDiff {
+  if (side === "changes" || diff.binary || !diff.lines.length) return diff
+  const before = side === "before"
+  return {
+    ...diff,
+    lines: diff.lines
+      .filter((line) => line.type !== (before ? "add" : "del"))
+      .map((line) => line.type === "hunk" ? line : {
+        type: "context" as const,
+        content: line.content,
+        newLineNo: before ? line.oldLineNo : line.newLineNo,
+      }),
+  }
+}
 
 function fileStatusMeta(status: GitHubCommitFile["status"]): { label: string; color: any } {
   switch (status) {
@@ -116,6 +136,9 @@ function CommitSnapshotFilePage({
 
   return (
     <List
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
+      tint={BRANCH.accent}
       navigationTitle={`${filename} @ ${shortOid(sha)}`}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
@@ -219,6 +242,9 @@ function CommitSnapshotTreePage({
 
   return (
     <List
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
+      tint={BRANCH.accent}
       navigationTitle={dirPath ? dirPath.split("/").pop() || dirPath : `代码树 @ ${shortOid(sha)}`}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
@@ -343,6 +369,7 @@ export function CommitDetailPage({
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
   const [detail, setDetail] = useState<GitHubCommitDetail | null>(null)
   const [comments, setComments] = useState<GitHubCommitComment[]>([])
+  const [patchView, setPatchView] = useState<PatchView>("changes")
   const [mode, setMode] = useState<"changes" | "files" | "comments">("changes")
   const [error, setError] = useState<string | null>(null)
   const [busyMessage, setBusyMessage] = useState<string | null>(null)
@@ -428,10 +455,16 @@ export function CommitDetailPage({
     [detail]
   )
 
+  const displayedDiffs = useMemo(() => parsedDiffs.map(({ file, diff }) => ({
+    file, diff: patchSide(diff, patchView),
+  })), [parsedDiffs, patchView])
   const body = detail ? commitBody(detail.message) : ""
 
   return (
     <List
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
+      tint={BRANCH.accent}
       navigationTitle="提交详情"
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
@@ -525,41 +558,51 @@ export function CommitDetailPage({
         </Section>
       ) : (
         <>
-          <Section header={<Text>提交信息</Text>}>
-            <Text font="headline" foregroundStyle={COLOR_LABEL}>
-              {commitTitle(detail.message) || "(无提交信息)"}
-            </Text>
-            {body ? (
-              <Text font="subheadline" foregroundStyle={COLOR_LABEL}>
-                {body}
+          <Section>
+            <VStack alignment="leading" spacing={9} padding={{ vertical: 6 }}
+              listRowBackground={<RoundedRectangle cornerRadius={21} fill={BRANCH.surface} />}>
+              <HStack spacing={6}>
+                <Text font={12} fontDesign="monospaced" foregroundStyle={BRANCH.accent}
+                  padding={{ horizontal: 8, vertical: 3 }} background={<RoundedRectangle cornerRadius={7} fill={BRANCH.wash} />}>
+                  {shortOid(detail.sha)}
+                </Text>
+                <Text font={12} foregroundStyle={BRANCH.muted} lineLimit={1}>{fullName}</Text>
+              </HStack>
+              <Text font={18} fontWeight="bold" foregroundStyle={BRANCH.ink}>
+                {commitTitle(detail.message) || "(无提交信息)"}
               </Text>
-            ) : null}
-            <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-              完整 ID：{detail.sha}
-            </Text>
-            <HStack alignment="center" spacing={5}>
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>作者：</Text>
-              <AvatarView
-                url={resolvedGitAuthorAvatarUrl(detail.authorEmail, detail.authorAvatarUrl)}
-                size={15}
-              />
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                {detail.authorLogin || detail.authorName}
-                {detail.authorEmail ? ` <${detail.authorEmail}>` : ""}
+              {body ? (
+                <Text font="subheadline" foregroundStyle={COLOR_LABEL}>
+                  {body}
+                </Text>
+              ) : null}
+              <Text font={11} fontDesign="monospaced" foregroundStyle={BRANCH.muted}>
+                完整 ID：{detail.sha}
               </Text>
-            </HStack>
-            <HStack alignment="center" spacing={8}>
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {detail.date ? new Date(detail.date).toLocaleString() : ""}
-              </Text>
-              <Spacer />
-              <Text font="caption" fontWeight="semibold" foregroundStyle={COLOR_GREEN}>
-                +{detail.stats.additions}
-              </Text>
-              <Text font="caption" fontWeight="semibold" foregroundStyle={COLOR_RED}>
-                -{detail.stats.deletions}
-              </Text>
-            </HStack>
+              <HStack alignment="center" spacing={5}>
+                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>作者：</Text>
+                <AvatarView
+                  url={resolvedGitAuthorAvatarUrl(detail.authorEmail, detail.authorAvatarUrl)}
+                  size={15}
+                />
+                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                  {detail.authorLogin || detail.authorName}
+                  {detail.authorEmail ? ` <${detail.authorEmail}>` : ""}
+                </Text>
+              </HStack>
+              <HStack alignment="center" spacing={8}>
+                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                  {detail.date ? new Date(detail.date).toLocaleString() : ""}
+                </Text>
+                <Spacer />
+                <Text font="caption" fontWeight="semibold" foregroundStyle={BRANCH.accent}>
+                  +{detail.stats.additions}
+                </Text>
+                <Text font="caption" fontWeight="semibold" foregroundStyle={BRANCH.red}>
+                  -{detail.stats.deletions}
+                </Text>
+              </HStack>
+            </VStack>
           </Section>
 
           <Section>
@@ -574,18 +617,33 @@ export function CommitDetailPage({
             />
           </Section>
 
+          {mode === "changes" && parsedDiffs.some(({ diff }) => diff.lines.length > 0) ? (
+            <Section header={<Text font={12} foregroundStyle={BRANCH.muted}>补丁片段 · {detail.files.length} 个文件</Text>}>
+              <FilledSegmentedControl
+                value={patchView}
+                options={[
+                  { value: "before" as const, title: "原内容" },
+                  { value: "changes" as const, title: "改动项" },
+                  { value: "after" as const, title: "新内容" },
+                ]}
+                onChanged={setPatchView}
+              />
+            </Section>
+          ) : null}
+
           {mode === "changes" ? (
             parsedDiffs.length === 0 ? (
               <Section>
                 <Text foregroundStyle={COLOR_SECONDARY_LABEL}>本次提交没有文件改动</Text>
               </Section>
             ) : (
-              parsedDiffs.map(({ file, diff }) => (
+              displayedDiffs.map(({ file, diff }) => (
                 <Section
                   key={file.filename}
                   header={
                     <HStack alignment="center" spacing={6}>
-                      <Text font="caption" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                      <Image systemName="chevron.left.forwardslash.chevron.right" font={13} foregroundStyle={BRANCH.blue} />
+                      <Text font={13} fontWeight="semibold" foregroundStyle={BRANCH.ink} lineLimit={2}>
                         {file.previousFilename ? `${file.previousFilename} → ${file.filename}` : file.filename}
                       </Text>
                       <Spacer />
@@ -598,14 +656,18 @@ export function CommitDetailPage({
                     </HStack>
                   }
                 >
-                  {diff.binary ? (
+                  {patchView === "before" && diff.isNewFile ? (
+                    <Text font="caption" foregroundStyle={BRANCH.muted}>新增文件，没有原内容</Text>
+                  ) : patchView === "after" && diff.isDeletedFile ? (
+                    <Text font="caption" foregroundStyle={BRANCH.muted}>文件已删除，没有新内容</Text>
+                  ) : diff.binary ? (
                     <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>二进制文件变更</Text>
                   ) : diff.lines.length === 0 ? (
                     <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
                       {diff.truncated ? "改动过大，GitHub API 省略了详细补丁" : "无文本行差异"}
                     </Text>
                   ) : (
-                    <DiffViewer diff={diff} compact />
+                    <DiffViewer key={`${file.filename}:${patchView}`} diff={diff} compact branchStyle />
                   )}
                 </Section>
               ))

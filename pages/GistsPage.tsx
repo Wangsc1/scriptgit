@@ -1,14 +1,14 @@
 /**
  * pages/GistsPage.tsx - GitHub Gist 管理列表页（全面参照 RepoListPage 设计）
  *
- * - 顶部四格概览卡直选筛选（我的 Gist / 已星标 / 已置顶 / 私密），选中态柔底描边高亮
+ * - 顶部概览直选筛选（我的 Gist / 已置顶 / 已星标 / 私密）
  * - 进入或切回 Tab 自动静默刷新「我的 Gist」与「星标 Gist」，首帧走本地缓存秒开
  * - 支持关键词搜索、新建 Gist、按 ID/链接打开任意 Gist、左滑置顶 / 复制链接 / 取消星标 / 删除
  */
 
 import {
   Button,
-  Capsule,
+  Rectangle,
   HStack,
   Image,
   List,
@@ -62,6 +62,7 @@ import {
   subscribePreload,
   warmHomeGists,
 } from "../services/preloader"
+import { BranchOverview, ListOrder } from "../components/BranchOverview"
 import { AvatarView } from "../components/AvatarView"
 import { BusyOverlay } from "../components/BusyOverlay"
 import { FormSheet } from "../components/FormSheet"
@@ -73,15 +74,12 @@ import { useToast } from "../hooks/useToast"
 import { GistDetailPage } from "./GistDetailPage"
 import { GistExplorePage, type GistExploreMode } from "./GistExplorePage"
 import { relativeTime } from "../utils/format"
-import { ACTIVE_BORDER, CARD_BORDER, SOFT_BG } from "../constants/theme"
+import { BRANCH, SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
-  COLOR_GREEN,
   COLOR_LABEL,
   COLOR_ORANGE,
-  COLOR_PURPLE,
   COLOR_SECONDARY_LABEL,
-  COLOR_TERTIARY_LABEL,
 } from "../constants/colors"
 
 type GistFilter = "all" | "starred" | "pinned" | "secret"
@@ -108,112 +106,6 @@ function parseGistIdInput(raw: string): string {
   const urlMatch = cleaned.match(/gist\.github\.com\/(?:[^/]+\/)?([a-zA-Z0-9_-]+)$/i)
   if (urlMatch) return urlMatch[1]
   return cleaned
-}
-
-function GistPill({
-  text,
-  fgColor,
-  bgColor,
-}: {
-  text: string
-  fgColor: string
-  bgColor: { light: string; dark: string }
-}) {
-  return (
-    <ZStack alignment="center" background={<Capsule fill={bgColor} />} fixedSize>
-      <Text
-        font={11}
-        fontWeight="medium"
-        foregroundStyle={fgColor as any}
-        lineLimit={1}
-        padding={{ horizontal: 8, vertical: 3 }}
-      >
-        {text}
-      </Text>
-    </ZStack>
-  )
-}
-
-function GistOverviewCard({
-  myCount,
-  starredCount,
-  pinnedCount,
-  secretCount,
-  activeFilter,
-  onSelectFilter,
-}: {
-  myCount: number
-  starredCount: number
-  pinnedCount: number
-  secretCount: number
-  activeFilter: GistFilter
-  onSelectFilter: (f: GistFilter) => void
-}) {
-  const tiles: Array<{
-    key: GistFilter
-    icon: string
-    value: number
-    title: string
-    accent: any
-    activeBg: { light: string; dark: string }
-    activeBorder: { light: string; dark: string }
-  }> = [
-    { key: "all", icon: "doc.plaintext.fill", value: myCount, title: "我的 Gist", accent: COLOR_ACCENT, activeBg: SOFT_BG.blue, activeBorder: ACTIVE_BORDER.blue },
-    { key: "starred", icon: "star.fill", value: starredCount, title: "已星标", accent: COLOR_ORANGE, activeBg: SOFT_BG.orange, activeBorder: ACTIVE_BORDER.orange },
-    { key: "pinned", icon: "pin.fill", value: pinnedCount, title: "已置顶", accent: COLOR_GREEN, activeBg: SOFT_BG.green, activeBorder: ACTIVE_BORDER.green },
-    { key: "secret", icon: "lock.fill", value: secretCount, title: "私密", accent: COLOR_PURPLE, activeBg: SOFT_BG.purple, activeBorder: ACTIVE_BORDER.purple },
-  ]
-  return (
-    <HStack alignment="center" spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity" }}>
-      {tiles.map((item) => {
-        const selected = activeFilter === item.key
-        const hasValue = item.value > 0
-        const fg = selected ? item.accent : hasValue ? COLOR_LABEL : COLOR_SECONDARY_LABEL
-        const iconColor = selected || hasValue ? item.accent : COLOR_SECONDARY_LABEL
-        const bg = selected ? item.activeBg : SOFT_BG.tile
-        return (
-          <Button
-            key={item.key}
-            buttonStyle="plain"
-            frame={{ maxWidth: "infinity" }}
-            action={() => onSelectFilter(item.key)}
-          >
-            <ZStack
-              alignment="center"
-              frame={{ maxWidth: "infinity" }}
-              background={<RoundedRectangle cornerRadius={14} fill={bg} />}
-              overlay={
-                <RoundedRectangle
-                  cornerRadius={14}
-                  stroke={{
-                    shapeStyle: selected ? item.activeBorder : CARD_BORDER.subtle,
-                    strokeStyle: { lineWidth: selected ? 1.5 : 0.6 },
-                  }}
-                />
-              }
-            >
-              <VStack alignment="center" spacing={4} padding={{ vertical: 11, horizontal: 4 }} frame={{ maxWidth: "infinity" }}>
-                <HStack alignment="center" spacing={4}>
-                  <Image systemName={item.icon} font={11} fontWeight="semibold" foregroundStyle={iconColor} />
-                  <Text font={19} fontWeight="bold" foregroundStyle={fg} lineLimit={1}>
-                    {String(item.value)}
-                  </Text>
-                </HStack>
-                <Text
-                  font={11}
-                  fontWeight={selected ? "semibold" : "medium"}
-                  foregroundStyle={selected ? item.accent : COLOR_SECONDARY_LABEL}
-                  lineLimit={1}
-                >
-                  {item.title}
-                </Text>
-              </VStack>
-            </ZStack>
-          </Button>
-        )
-      })}
-    </HStack>
-  )
 }
 
 function GistRow({
@@ -244,72 +136,69 @@ function GistRow({
       ? "star.fill"
       : "doc.plaintext.fill"
   const badgeColor = !gist.public
-    ? COLOR_PURPLE
+    ? BRANCH.purple
     : starred && forceShowOwner
-      ? COLOR_ORANGE
-      : COLOR_ACCENT
+      ? BRANCH.gold
+      : BRANCH.accent
   const badgeBg = !gist.public
     ? SOFT_BG.purple
     : starred && forceShowOwner
       ? SOFT_BG.orange
-      : SOFT_BG.blue
+      : BRANCH.wash
 
   return (
-    <HStack alignment="center" spacing={12} padding={{ vertical: 5 }}>
+    <HStack alignment="top" spacing={12} padding={{ vertical: 6 }}>
       {isOtherOwner && gist.owner?.avatarUrl ? (
-        <AvatarView url={gist.owner.avatarUrl} size={36} />
+        <AvatarView url={gist.owner.avatarUrl} size={39} />
       ) : (
         <ZStack
           alignment="center"
-          frame={{ width: 36, height: 36 }}
-          background={<RoundedRectangle cornerRadius={10} fill={badgeBg} />}
+          frame={{ width: 39, height: 39 }}
+          background={<RoundedRectangle cornerRadius={11} fill={badgeBg} />}
           fixedSize
         >
-          <Image systemName={badgeIcon} font={15} fontWeight="semibold" foregroundStyle={badgeColor as any} />
+          <Image systemName={badgeIcon} font={17} fontWeight="semibold" foregroundStyle={badgeColor} />
         </ZStack>
       )}
 
       <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         <HStack alignment="center" spacing={5}>
-          <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+          <Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>
             {primaryName}
           </Text>
           {pinned ? (
-            <Image systemName="pin.fill" font={10} foregroundStyle={COLOR_GREEN} />
+            <Image systemName="pin.fill" font={10} foregroundStyle={BRANCH.accent} />
           ) : null}
           {starred && !forceShowOwner ? (
             <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
           ) : null}
-          <Spacer minLength={4} />
-          {!gist.public ? (
-            <GistPill text="私密" fgColor={COLOR_PURPLE} bgColor={SOFT_BG.purple} />
-          ) : gist.comments > 0 ? (
-            <GistPill text={`${gist.comments} 评论`} fgColor={COLOR_SECONDARY_LABEL} bgColor={SOFT_BG.gray} />
+          {!gist.public ? <Image systemName="lock" font={11} foregroundStyle={BRANCH.muted} /> : null}
+          <Spacer minLength={0} />
+          {updated ? (
+            <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1} minimumScaleFactor={0.75}>
+              {updated}
+            </Text>
           ) : null}
         </HStack>
 
         {gist.description && gist.description !== primaryName ? (
-          <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+          <Text font={13} foregroundStyle={BRANCH.muted} lineLimit={1}>
             {gist.description}
           </Text>
         ) : null}
 
         <HStack alignment="center" spacing={10}>
           {showOwner ? (
-            <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+            <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1}>
               @{ownerLogin}
             </Text>
           ) : null}
-          {primaryLang ? <LanguageDot language={primaryLang} fontSize={11} dotSize={7} /> : null}
-          <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+          {primaryLang ? <LanguageDot language={primaryLang} fontSize={12} dotSize={8} /> : null}
+          <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1}>
             {gist.files.length} 个文件
           </Text>
-          <Spacer minLength={4} />
-          {updated ? (
-            <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL} lineLimit={1}>
-              {updated}
-            </Text>
-          ) : null}
+          <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1}>{gist.public ? "公开" : "私密"}</Text>
+          {gist.comments > 0 ? <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1}>{gist.comments} 评论</Text> : null}
         </HStack>
       </VStack>
     </HStack>
@@ -536,6 +425,7 @@ export function GistsPage() {
   const [pinned, setPinned] = useState<string[]>(() => readPinnedGists())
   const [filter, setFilter] = useState<GistFilter>("all")
   const [query, setQuery] = useState("")
+  const [oldest, setOldest] = useState(false)
   const [page, setPage] = useState(() => cachedPagination("gists")?.page ?? 1)
   const [hasMore, setHasMore] = useState(() => cachedPagination("gists")?.hasMore ?? false)
   const [loading, setLoading] = useState(false)
@@ -707,16 +597,15 @@ export function GistsPage() {
   const starredSet = useMemo(() => new Set(starredGists.map((g) => g.id)), [starredGists])
 
   const personalGists = useMemo(() => {
-    const merged = mergeGists(myGists, bookmarked)
-    return merged.sort((a, b) => {
-      const pa = pinSet.has(a.id) ? 0 : 1
-      const pb = pinSet.has(b.id) ? 0 : 1
-      if (pa !== pb) return pa - pb
-      const ta = new Date(a.updatedAt || 0).getTime() || 0
-      const tb = new Date(b.updatedAt || 0).getTime() || 0
-      return tb - ta
-    })
-  }, [myGists, bookmarked, pinSet])
+    return mergeGists(myGists, bookmarked)
+      .map((gist) => ({
+        gist,
+        priority: pinSet.has(gist.id) ? 0 : 1,
+        time: Date.parse(gist.updatedAt) || 0,
+      }))
+      .sort((a, b) => a.priority - b.priority || (oldest ? a.time - b.time : b.time - a.time))
+      .map(({ gist }) => gist)
+  }, [myGists, bookmarked, pinSet, oldest])
 
   const allUniqueGists = useMemo(
     () => mergeGists(personalGists, starredGists),
@@ -750,8 +639,13 @@ export function GistsPage() {
           : filter === "secret"
             ? personalGists.filter((g) => !g.public)
             : personalGists
-    if (!q) return base
-    return base.filter(
+    const ordered = filter === "starred" || filter === "pinned"
+      ? base.map((gist) => ({ gist, time: Date.parse(gist.updatedAt) || 0 }))
+          .sort((a, b) => oldest ? a.time - b.time : b.time - a.time)
+          .map(({ gist }) => gist)
+      : base
+    if (!q) return ordered
+    return ordered.filter(
       (g) =>
         g.description.toLowerCase().includes(q) ||
         g.id.toLowerCase().includes(q) ||
@@ -762,7 +656,7 @@ export function GistsPage() {
             (f.language || "").toLowerCase().includes(q)
         )
     )
-  }, [personalGists, starredGists, allUniqueGists, filter, query, pinSet])
+  }, [personalGists, starredGists, allUniqueGists, filter, query, pinSet, oldest])
 
   async function handleOpenAnyGist() {
     const input = await Dialog.prompt({
@@ -921,7 +815,11 @@ export function GistsPage() {
   return (
     <List
       navigationTitle="Gist"
-      navigationBarTitleDisplayMode="large"
+      navigationBarTitleDisplayMode="inline"
+      tint={BRANCH.accent}
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
+      scrollDismissesKeyboard="interactively"
       onAppear={handleAppear}
       refreshable={() => refreshGists(false)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
@@ -1055,7 +953,7 @@ export function GistsPage() {
             </Button>
           </ToolbarItem>
           <ToolbarItem placement="primaryAction">
-            <Menu title="更多" systemImage="ellipsis.circle">
+            <Menu title="更多" systemImage="plus.circle.fill">
               {configured ? (
                 <Button
                   title="新建 Gist"
@@ -1085,17 +983,39 @@ export function GistsPage() {
     >
       {hasAnyGists ? (
         <Section>
-          <GistOverviewCard
+          <BranchOverview
             myCount={stats.myCount}
             starredCount={stats.starredCount}
             pinnedCount={stats.pinnedCount}
-            secretCount={stats.secretCount}
+            restrictedKey="secret"
+            restrictedCount={stats.secretCount}
             activeFilter={filter}
             onSelectFilter={(next) => {
               setFilter(next)
               setRenderLimit(30)
             }}
           />
+        </Section>
+      ) : null}
+
+      {hasAnyGists ? (
+        <Section>
+          <HStack alignment="center" spacing={8} listRowBackground={<RoundedRectangle cornerRadius={15} fill={BRANCH.surface} />}>
+            <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+            <TextField
+              title="搜索文件名、描述或语言"
+              value={query}
+              onChanged={(v) => {
+                setQuery(v)
+                setRenderLimit(30)
+              }}
+            />
+            {query ? (
+              <Button buttonStyle="plain" action={() => { setQuery(""); setRenderLimit(30) }}>
+                <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
+              </Button>
+            ) : null}
+          </HStack>
         </Section>
       ) : null}
 
@@ -1144,15 +1064,12 @@ export function GistsPage() {
       ) : (
         <Section
           header={
-            <HStack alignment="center">
-              <Text>
-                {filter === "starred" ? "星标 Gist" : filter === "pinned" ? "置顶 Gist" : filter === "secret" ? "私密 Gist" : "我的 Gist"}（{visibleGists.length}）
-              </Text>
-              <Spacer />
-              <Text font="caption" foregroundStyle={COLOR_TERTIARY_LABEL || COLOR_SECONDARY_LABEL}>
-                {loading ? "正在刷新…" : "下拉刷新"}
-              </Text>
-            </HStack>
+            <ListOrder
+              title={`${filter === "starred" ? "星标 Gist" : filter === "pinned" ? "置顶 Gist" : filter === "secret" ? "私密 Gist" : "我的 Gist"}（${visibleGists.length}）`}
+              loading={loading}
+              oldest={oldest}
+              onToggle={() => { setOldest((v) => !v); setRenderLimit(30) }}
+            />
           }
           footer={
             filter === "all" && hasMore ? (
@@ -1168,24 +1085,7 @@ export function GistsPage() {
             ) : undefined
           }
         >
-          {hasAnyGists ? (
-            <HStack alignment="center" spacing={8}>
-              <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-              <TextField
-                title="搜索文件名、描述或语言"
-                value={query}
-                onChanged={(v) => {
-                  setQuery(v)
-                  setRenderLimit(30)
-                }}
-              />
-              {query ? (
-                <Button buttonStyle="plain" action={() => { setQuery(""); setRenderLimit(30) }}>
-                  <Image systemName="xmark.circle.fill" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
-                </Button>
-              ) : null}
-            </HStack>
-          ) : null}
+
 
           {loading && !hasAnyGists ? (
             <HStack spacing={8}>
@@ -1204,6 +1104,7 @@ export function GistsPage() {
               return (
                 <HStack
                   key={`${filter}:${gist.id}`}
+                  listRowBackground={<Rectangle fill={BRANCH.surface} />}
                   alignment="center"
                   trailingSwipeActions={{
                     allowsFullSwipe: false,
@@ -1259,12 +1160,6 @@ export function GistsPage() {
                         starred={isStarred}
                         currentLogin={currentLogin}
                         forceShowOwner={filter === "starred"}
-                      />
-                      <Image
-                        systemName="chevron.right"
-                        font={12}
-                        fontWeight="semibold"
-                        foregroundStyle={COLOR_TERTIARY_LABEL}
                       />
                     </HStack>
                   </Button>

@@ -126,7 +126,8 @@ import {
   TopicSearchReposPage,
 } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
-import { CARD_BORDER, SOFT_BG, languageColor } from "../constants/theme"
+import { StackArt } from "../components/BranchOverview"
+import { BRANCH, CARD_BORDER, SOFT_BG, languageColor } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
@@ -135,7 +136,6 @@ import {
   COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
-  COLOR_TERTIARY_LABEL,
 } from "../constants/colors"
 
 const BADGE_BG = {
@@ -178,8 +178,8 @@ function NavItemRow({
     <HStack alignment="center" spacing={11} padding={{ vertical: 2 }}>
       <ZStack
         alignment="center"
-        frame={{ width: 30, height: 30 }}
-        background={<RoundedRectangle cornerRadius={8} fill={bgColor} />}
+        frame={{ width: 32, height: 32 }}
+        background={<RoundedRectangle cornerRadius={8.5} fill={bgColor} />}
         fixedSize
       >
         {iconNode ?? (
@@ -1468,6 +1468,9 @@ export function RepoDetailPage({
 
   return (
     <List
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
+      tint={BRANCH.accent}
       navigationTitle={displayTitle}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
@@ -1832,7 +1835,9 @@ export function RepoDetailPage({
       ) : null}
 
       <Section>
-        <VStack alignment="leading" spacing={11} padding={{ vertical: 5 }}>
+        <VStack alignment="leading" spacing={9} padding={{ vertical: 6 }}
+          listRowBackground={<RoundedRectangle cornerRadius={25} fill={BRANCH.hero} />}
+        >
           <HStack alignment="center" spacing={11}>
             <Button
               buttonStyle="plain"
@@ -1852,30 +1857,23 @@ export function RepoDetailPage({
                 }}
               >
                 <HStack alignment="center" spacing={3}>
-                  <Text font={12} fontWeight="medium" foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                  <Text font={12} fontWeight="medium" foregroundStyle={BRANCH.heroMuted} lineLimit={1}>
                     {repo?.ownerLogin || fullName.split("/")[0]}
                   </Text>
                   <Image
                     systemName="chevron.right"
                     font={9}
                     fontWeight="semibold"
-                    foregroundStyle={COLOR_TERTIARY_LABEL}
+                    foregroundStyle={BRANCH.heroMuted}
                   />
                 </HStack>
               </Button>
-              <Text font={20} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+              <Text font={22} fontWeight="bold" foregroundStyle={BRANCH.heroInk} lineLimit={2} minimumScaleFactor={0.75}>
                 {displayTitle}
               </Text>
             </VStack>
-            <Spacer />
-            {repo ? (
-              <MetaPill
-                text={repo.private ? "私有" : "公开"}
-                icon={repo.private ? "lock.fill" : "globe"}
-                fgColor={repo.private ? COLOR_PURPLE : COLOR_GREEN}
-                bgColor={repo.private ? BADGE_BG.purple : BADGE_BG.green}
-              />
-            ) : null}
+            <Spacer minLength={0} />
+            <StackArt width={104} />
           </HStack>
 
           {repo?.fork && repo.parent?.fullName ? (
@@ -1886,10 +1884,10 @@ export function RepoDetailPage({
               >
                 <HStack alignment="center" spacing={4}>
                   <ForkIcon size={11} />
-                  <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                  <Text font={13} foregroundStyle={BRANCH.heroMuted} lineLimit={1}>
                     复刻自
                   </Text>
-                  <Text font={13} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+                  <Text font={13} fontWeight="medium" foregroundStyle={BRANCH.heroInk} lineLimit={1}>
                     {repo.parent.fullName}
                   </Text>
                 </HStack>
@@ -1928,7 +1926,7 @@ export function RepoDetailPage({
           ) : null}
 
           {repo?.description ? (
-            <Text font={14} foregroundStyle={COLOR_LABEL}>
+            <Text font={14} foregroundStyle={BRANCH.heroInk}>
               {repo.description}
             </Text>
           ) : null}
@@ -1997,13 +1995,13 @@ export function RepoDetailPage({
                 frame={{ maxWidth: "infinity", height: 36, alignment: "center" }}
                 background={
                   <RoundedRectangle
-                    cornerRadius={11}
-                    fill={starred ? BADGE_BG.orange : BADGE_BG.pillIdle}
+                    cornerRadius={18}
+                    fill={starred ? BADGE_BG.orange : BRANCH.glass}
                   />
                 }
                 overlay={
                   <RoundedRectangle
-                    cornerRadius={11}
+                    cornerRadius={18}
                     stroke={{
                       shapeStyle: starred ? BADGE_BG.pillBorderStar : BADGE_BG.pillBorderIdle,
                       strokeStyle: { lineWidth: 1 },
@@ -2017,12 +2015,12 @@ export function RepoDetailPage({
                     systemName={starred ? "star.fill" : "star"}
                     font={13}
                     fontWeight="semibold"
-                    foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
+                    foregroundStyle={starred ? BRANCH.gold : BRANCH.heroInk}
                   />
                   <Text
                     font={13}
                     fontWeight="semibold"
-                    foregroundStyle={starred ? COLOR_ORANGE : COLOR_LABEL}
+                    foregroundStyle={starred ? BRANCH.gold : BRANCH.heroInk}
                     lineLimit={1}
                     minimumScaleFactor={0.78}
                   >
@@ -2043,10 +2041,10 @@ export function RepoDetailPage({
                 spacing={0}
                 padding={{ horizontal: 6 }}
                 frame={{ maxWidth: "infinity", height: 36, alignment: "center" }}
-                background={<RoundedRectangle cornerRadius={11} fill={BADGE_BG.pillIdle} />}
+                background={<RoundedRectangle cornerRadius={18} fill={BRANCH.glass} />}
                 overlay={
                   <RoundedRectangle
-                    cornerRadius={11}
+                    cornerRadius={18}
                     stroke={{
                       shapeStyle: BADGE_BG.pillBorderIdle,
                       strokeStyle: { lineWidth: 1 },
@@ -2060,7 +2058,7 @@ export function RepoDetailPage({
                   <Text
                     font={13}
                     fontWeight="semibold"
-                    foregroundStyle={COLOR_LABEL}
+                    foregroundStyle={BRANCH.heroInk}
                     lineLimit={1}
                     minimumScaleFactor={0.78}
                   >
@@ -2079,13 +2077,13 @@ export function RepoDetailPage({
                     frame={{ width: 36, height: 36 }}
                     background={
                       <RoundedRectangle
-                        cornerRadius={11}
-                        fill={subscription === "all" ? BADGE_BG.blue : BADGE_BG.pillIdle}
+                        cornerRadius={18}
+                        fill={subscription === "all" ? BADGE_BG.blue : BRANCH.glass}
                       />
                     }
                     overlay={
                       <RoundedRectangle
-                        cornerRadius={11}
+                        cornerRadius={18}
                         stroke={{
                           shapeStyle:
                             subscription === "all"
@@ -2134,15 +2132,23 @@ export function RepoDetailPage({
             ) : null}
           </HStack>
 
-          <HStack alignment="center" spacing={10}>
+          <HStack alignment="center" spacing={8}>
+            {repo ? (
+              <MetaPill
+                text={repo.private ? "私有" : "公开"}
+                icon={repo.private ? "lock.fill" : "globe"}
+                fgColor={repo.private ? COLOR_PURPLE : COLOR_GREEN}
+                bgColor={repo.private ? BADGE_BG.purple : BADGE_BG.green}
+              />
+            ) : null}
             {repo?.language ? (
               <LanguageDot language={repo.language} fontSize={12} dotSize={8} />
             ) : null}
             <Spacer />
             {refreshing ? (
-              <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL}>刷新中…</Text>
+              <Text font={11} foregroundStyle={BRANCH.heroMuted}>刷新中…</Text>
             ) : repo?.pushedAt || repo?.updatedAt ? (
-              <Text font={11} foregroundStyle={COLOR_TERTIARY_LABEL}>
+              <Text font={11} foregroundStyle={BRANCH.heroMuted}>
                 更新于 {relativeTime(repo.pushedAt || repo.updatedAt)}
               </Text>
             ) : null}
@@ -2150,7 +2156,100 @@ export function RepoDetailPage({
         </VStack>
       </Section>
 
-      <Section>
+      <Section header={<Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink}>代码</Text>}>
+        <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
+          <ZStack
+            alignment="center"
+            frame={{ width: 32, height: 32 }}
+            background={<RoundedRectangle cornerRadius={8} fill={BADGE_BG.blue} />}
+            fixedSize
+          >
+            <Image systemName="arrow.triangle.branch" font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
+          </ZStack>
+          {branches.length > 0 ? (
+            <Picker
+              title="当前分支"
+              value={branch}
+              onChanged={(next: string) => void handleBranchChange(next)}
+            >
+              {branches.map((b) => (
+                <Text key={b.name} tag={b.name}>
+                  {b.name === repo?.defaultBranch ? `${b.name}（默认）` : b.name}
+                </Text>
+              ))}
+            </Picker>
+          ) : (
+            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+              <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL}>当前分支</Text>
+              <Spacer />
+              <Text font={14} foregroundStyle={COLOR_SECONDARY_LABEL}>
+                {branch || repo?.defaultBranch || (loading ? "加载中…" : "—")}
+              </Text>
+            </HStack>
+          )}
+        </HStack>
+
+        <NavigationLink
+          destination={
+            <GitHubFilesPage
+              fullName={fullName}
+              initialBranch={branch || repo?.defaultBranch || ""}
+              canWrite={canWrite}
+            />
+          }
+        >
+          <NavItemRow
+            icon="folder"
+            title="代码与文件"
+            trailing={branch || repo?.defaultBranch || ""}
+            fgColor={COLOR_ACCENT}
+            bgColor={BADGE_BG.blue}
+          />
+        </NavigationLink>
+
+        <NavigationLink
+          destination={
+            <BranchesTagsPage
+              fullName={fullName}
+              defaultBranch={repo?.defaultBranch || branch || "main"}
+              canWrite={canWrite}
+              canAdmin={canAdmin}
+              onDefaultBranchChanged={(nextDef) => {
+                deleteRepoSnapshot(fullName)
+                if (repo) {
+                  const updated = { ...repo, defaultBranch: nextDef }
+                  branchRef.current = nextDef
+                  patchView({ repo: updated, branch: nextDef })
+                  onRepoUpdated?.(updated)
+                }
+                void loadAll(nextDef, false, true)
+              }}
+            />
+          }
+        >
+          <NavItemRow
+            icon="arrow.triangle.branch"
+            title="分支与标签"
+            trailing={branches.length > 0 ? `${branches.length} 个分支` : undefined}
+            fgColor={COLOR_PURPLE}
+            bgColor={BADGE_BG.purple}
+          />
+        </NavigationLink>
+
+        <NavigationLink
+          destination={<RemoteCommitsPage fullName={fullName} branch={branch || repo?.defaultBranch || ""} />}
+        >
+          <NavItemRow
+            icon="clock.arrow.circlepath"
+            title="提交历史"
+            trailing={commitsTrailing}
+            fgColor={BRANCH.accent}
+            bgColor={BADGE_BG.green}
+          />
+        </NavigationLink>
+      </Section>
+
+      <Section header={<Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink}>项目动态</Text>}>
         <NavigationLink destination={<GitHubWorkPage fullName={fullName} initialKind={0} canWrite={canWrite} />}>
           <NavItemRow
             icon="smallcircle.filled.circle"
@@ -2166,8 +2265,8 @@ export function RepoDetailPage({
             icon="arrow.triangle.merge"
             title="Pull Requests"
             trailing={pullsTrailing}
-            fgColor={COLOR_ACCENT}
-            bgColor={BADGE_BG.blue}
+            fgColor={BRANCH.purple}
+            bgColor={BADGE_BG.purple}
           />
         </NavigationLink>
 
@@ -2409,99 +2508,6 @@ export function RepoDetailPage({
             bgColor={BADGE_BG.red}
           />
         ) : null}
-      </Section>
-
-      <Section>
-        <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
-          <ZStack
-            alignment="center"
-            frame={{ width: 30, height: 30 }}
-            background={<RoundedRectangle cornerRadius={8} fill={BADGE_BG.blue} />}
-            fixedSize
-          >
-            <Image systemName="arrow.triangle.branch" font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
-          </ZStack>
-          {branches.length > 0 ? (
-            <Picker
-              title="当前分支"
-              value={branch}
-              onChanged={(next: string) => void handleBranchChange(next)}
-            >
-              {branches.map((b) => (
-                <Text key={b.name} tag={b.name}>
-                  {b.name === repo?.defaultBranch ? `${b.name}（默认）` : b.name}
-                </Text>
-              ))}
-            </Picker>
-          ) : (
-            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-              <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL}>当前分支</Text>
-              <Spacer />
-              <Text font={14} foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {branch || repo?.defaultBranch || (loading ? "加载中…" : "—")}
-              </Text>
-            </HStack>
-          )}
-        </HStack>
-
-        <NavigationLink
-          destination={
-            <GitHubFilesPage
-              fullName={fullName}
-              initialBranch={branch || repo?.defaultBranch || ""}
-              canWrite={canWrite}
-            />
-          }
-        >
-          <NavItemRow
-            icon="chevron.left.forwardslash.chevron.right"
-            title="代码与文件"
-            trailing={branch || repo?.defaultBranch || ""}
-            fgColor={COLOR_ACCENT}
-            bgColor={BADGE_BG.blue}
-          />
-        </NavigationLink>
-
-        <NavigationLink
-          destination={
-            <BranchesTagsPage
-              fullName={fullName}
-              defaultBranch={repo?.defaultBranch || branch || "main"}
-              canWrite={canWrite}
-              canAdmin={canAdmin}
-              onDefaultBranchChanged={(nextDef) => {
-                deleteRepoSnapshot(fullName)
-                if (repo) {
-                  const updated = { ...repo, defaultBranch: nextDef }
-                  branchRef.current = nextDef
-                  patchView({ repo: updated, branch: nextDef })
-                  onRepoUpdated?.(updated)
-                }
-                void loadAll(nextDef, false, true)
-              }}
-            />
-          }
-        >
-          <NavItemRow
-            icon="arrow.triangle.branch"
-            title="分支与标签"
-            trailing={branches.length > 0 ? `${branches.length} 个分支` : undefined}
-            fgColor={COLOR_PURPLE}
-            bgColor={BADGE_BG.purple}
-          />
-        </NavigationLink>
-
-        <NavigationLink
-          destination={<RemoteCommitsPage fullName={fullName} branch={branch || repo?.defaultBranch || ""} />}
-        >
-          <NavItemRow
-            icon="clock.arrow.circlepath"
-            title="提交历史"
-            trailing={commitsTrailing}
-            fgColor={COLOR_GREEN}
-            bgColor={BADGE_BG.green}
-          />
-        </NavigationLink>
       </Section>
 
       <Section

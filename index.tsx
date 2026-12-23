@@ -23,6 +23,7 @@ import {
   useEffect,
   useState,
 } from "scripting"
+import { BRANCH } from "./constants/theme"
 import { RepoListPage } from "./pages/RepoListPage"
 import { GistsPage } from "./pages/GistsPage"
 import { NotificationsPage } from "./pages/NotificationsPage"
@@ -80,9 +81,9 @@ function getOrCreateUnreadTabIcons(): Promise<UnreadTabIcons | null> {
   if (unreadTabIconsPromise) return unreadTabIconsPromise
   unreadTabIconsPromise = Promise.all([
     renderInboxDotIcon("#000000", "#FF3B30"),
-    renderInboxDotIcon("#007AFF", "#FF3B30"),
+    renderInboxDotIcon(BRANCH.accent.light, "#FF3B30"),
     renderInboxDotIcon("#FFFFFF", "#FF453A"),
-    renderInboxDotIcon("#0A84FF", "#FF453A"),
+    renderInboxDotIcon(BRANCH.accent.dark, "#FF453A"),
   ])
     .then(([lightIdle, lightActive, darkIdle, darkActive]) => {
       if (!lightIdle || !lightActive || !darkIdle || !darkActive) {
@@ -147,16 +148,16 @@ export function View() {
   }
 
   return (
-    <TabView tabIndex={tabIndex} onTabIndexChanged={selectTab}>
+    <TabView tint={BRANCH.accent} tabIndex={tabIndex} onTabIndexChanged={selectTab}>
       <NavigationStack
         tag={0}
-        tabItem={<Label title="仓库" systemImage="folder.fill" />}
+        tabItem={<Label title="仓库" systemImage="book.closed" />}
       >
         <RepoListPage />
       </NavigationStack>
       <NavigationStack
         tag={1}
-        tabItem={<Label title="Gist" systemImage="doc.plaintext.fill" />}
+        tabItem={<Label title="Gist" systemImage="doc.text" />}
       >
         {visited.includes(1) ? <GistsPage /> : <Text />}
       </NavigationStack>

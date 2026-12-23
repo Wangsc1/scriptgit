@@ -2,7 +2,7 @@
  * pages/NotificationsPage.tsx - GitHub 消息通知页（参考官方客户端收件箱）
  *
  * - 支持「全部 / 未读 / 参与」原生液态玻璃分段筛选与按仓库筛选
- * - 展示类型状态图标、未读蓝点、仓库/编号、标题、来源原因与相对时间
+ * - 展示类型状态图标、未读圆点、仓库/编号、标题、来源原因与相对时间
  * - 点击消息自动标为已读并跳转到对应仓库的 Issue / PR（GitHubItemDetailPage）、
  *   Commit、Release 或仓库主页；左滑支持标记已读或标为完成
  */
@@ -16,6 +16,7 @@ import {
   Menu,
   Navigation,
   Picker,
+  Rectangle,
   ProgressView,
   RoundedRectangle,
   Section,
@@ -67,13 +68,12 @@ import { ReleasesPage } from "./ReleasesPage"
 import { ActionsPage } from "./ActionsPage"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { relativeTime } from "../utils/format"
-import { SOFT_BG } from "../constants/theme"
+import { BRANCH, SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
   COLOR_ORANGE,
-  COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
 } from "../constants/colors"
@@ -119,16 +119,16 @@ function subjectVisual(
 ): { icon: string; color: any; bg: { light: string; dark: string } } {
   switch (type) {
     case "Issue":
-      if (state === "closed") return { icon: "checkmark.circle", color: COLOR_PURPLE, bg: SOFT_BG.purple }
+      if (state === "closed") return { icon: "checkmark.circle", color: BRANCH.purple, bg: SOFT_BG.purple }
       if (state === "closed_not_planned") return { icon: "slash.circle", color: COLOR_SECONDARY_LABEL, bg: SOFT_BG.gray }
-      return { icon: "smallcircle.filled.circle", color: COLOR_GREEN, bg: SOFT_BG.green }
+      return { icon: "smallcircle.filled.circle", color: BRANCH.accent, bg: SOFT_BG.green }
     case "PullRequest":
-      if (state === "merged") return { icon: "arrow.triangle.merge", color: COLOR_PURPLE, bg: SOFT_BG.purple }
+      if (state === "merged") return { icon: "arrow.triangle.merge", color: BRANCH.purple, bg: SOFT_BG.purple }
       if (state === "closed") return { icon: "xmark.circle", color: COLOR_RED, bg: SOFT_BG.red }
-      if (state === "open") return { icon: "arrow.triangle.merge", color: COLOR_GREEN, bg: SOFT_BG.green }
-      return { icon: "arrow.triangle.merge", color: COLOR_PURPLE, bg: SOFT_BG.purple }
+      if (state === "open") return { icon: "arrow.triangle.merge", color: BRANCH.accent, bg: SOFT_BG.green }
+      return { icon: "arrow.triangle.merge", color: BRANCH.purple, bg: SOFT_BG.purple }
     case "Release":
-      return { icon: "tag.fill", color: COLOR_ACCENT, bg: SOFT_BG.blue }
+      return { icon: "tag", color: BRANCH.gold, bg: SOFT_BG.orange }
     case "Commit":
       return { icon: "clock.arrow.circlepath", color: COLOR_SECONDARY_LABEL, bg: SOFT_BG.gray }
     case "CheckSuite":
@@ -467,12 +467,26 @@ export function NotificationsPage() {
     })
   }, [items, filter, repoFilter])
 
+  const today = new Date().setHours(0, 0, 0, 0)
+  const groups = useMemo(() => {
+    const recent: GitHubNotification[] = []
+    const earlier: GitHubNotification[] = []
+    for (const item of visibleItems) {
+      if (Date.parse(item.updatedAt) >= today) recent.push(item)
+      else earlier.push(item)
+    }
+    const sections = [{ label: "今天", rows: recent }, { label: "更早", rows: earlier }]
+    return visibleItems.length ? sections.filter((g) => g.rows.length) : sections.slice(0, 1)
+  }, [visibleItems, today])
   const configured = hasToken()
 
   return (
     <List
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
+      tint={BRANCH.accent}
       navigationTitle="消息"
-      navigationBarTitleDisplayMode="large"
+      navigationBarTitleDisplayMode="inline"
       onAppear={handleAppear}
       refreshable={() => loadPage(1, false, false)}
       overlay={
@@ -516,7 +530,7 @@ export function NotificationsPage() {
                   title="全部标为已读"
                   systemImage="checkmark.circle"
                   action={() => void handleMarkAllRead()}
-                  disabled={unreadCount === 0}
+                  disabled={unreadCount === 0 || busyMessage !== null}
                 />
                 <Button
                   title="刷新消息"
@@ -543,14 +557,25 @@ export function NotificationsPage() {
         </Section>
       ) : null}
 
-      {configured && repoOptions.length > 1 ? (
+      {configured ? (
         <Section>
-          <Picker title="按仓库筛选" value={repoFilter} onChanged={setRepoFilter}>
-            <Text key="__all__" tag="__all__">全部仓库</Text>
-            {repoOptions.map((repo) => (
-              <Text key={repo} tag={repo}>{repo}</Text>
-            ))}
-          </Picker>
+          <HStack spacing={8} listRowBackground={<Rectangle fill="clear" />}
+            listRowInsets={{ top: 0, leading: 0, trailing: 0, bottom: 0 }}>
+            <Picker title="按仓库筛选" pickerStyle="menu" value={repoFilter} onChanged={setRepoFilter}>
+              <Text key="__all__" tag="__all__">全部仓库</Text>
+              {repoOptions.map((repo) => (
+                <Text key={repo} tag={repo}>{repo}</Text>
+              ))}
+            </Picker>
+            <Spacer minLength={0} />
+            <Button buttonStyle="plain" disabled={unreadCount === 0 || busyMessage !== null}
+              action={() => void handleMarkAllRead()}>
+              <HStack spacing={4} foregroundStyle={BRANCH.accent} fixedSize>
+                <Image systemName="checkmark" font={13} />
+                <Text font={13} fontWeight="semibold">全部已读</Text>
+              </HStack>
+            </Button>
+          </HStack>
         </Section>
       ) : null}
 
@@ -586,138 +611,122 @@ export function NotificationsPage() {
           </VStack>
         </Section>
       ) : (
-        <Section
-          header={
-            <HStack alignment="center">
-              <Text>
-                {filter === "unread" ? "未读消息" : filter === "participating" ? "重点消息" : "消息"}（{visibleItems.length}）
-              </Text>
-              <Spacer />
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {loading ? "加载中…" : "下拉刷新"}
-              </Text>
-            </HStack>
-          }
-        >
-          {loading && visibleItems.length === 0 ? (
-            <HStack spacing={8}>
-              <ProgressView />
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载消息…</Text>
-            </HStack>
-          ) : visibleItems.length === 0 ? (
-            <VStack alignment="center" spacing={8} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: "infinity" }}>
-              <ZStack
-                alignment="center"
-                frame={{ width: 46, height: 46 }}
-                background={<RoundedRectangle cornerRadius={13} fill={SOFT_BG.green} />}
-              >
-                <Image systemName="checkmark.circle.fill" font={21} foregroundStyle={COLOR_GREEN} />
-              </ZStack>
-              <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
-                {filter === "unread" ? "全部消息已读" : "暂无消息通知"}
-              </Text>
-              <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                下拉可重新同步 GitHub 收件箱
-              </Text>
-            </VStack>
-          ) : (
-            visibleItems.map((n) => {
-              const activity = activities[n.id]
-              const vis = subjectVisual(n.subject.type, activity?.state)
-              const actorAvatar = activity?.actorAvatarUrl || n.repository.ownerAvatarUrl
-              const summaryLine = activity?.summaryText || reasonText(n.reason, n.subject.type)
-              return (
-                <HStack
-                  key={n.id}
+        groups.map(({ label, rows }, index) => (
+          <Section key={label} header={rows.length ? (
+            <Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink}>{label}</Text>
+          ) : undefined}>
+            {loading && visibleItems.length === 0 ? (
+              <HStack spacing={8}>
+                <ProgressView />
+                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在加载消息…</Text>
+              </HStack>
+            ) : visibleItems.length === 0 ? (
+              <VStack alignment="center" spacing={8} padding={{ vertical: 24, horizontal: 12 }} frame={{ maxWidth: "infinity" }}>
+                <ZStack
                   alignment="center"
-                  trailingSwipeActions={{
-                    allowsFullSwipe: false,
-                    actions: [
-                      ...(n.unread
-                        ? [
-                            <Button
-                              title="已读"
-                              tint="systemBlue"
-                              action={() => void handleMarkRead(n, false)}
-                            />,
-                          ]
-                        : []),
-                      <Button
-                        title="完成"
-                        tint="systemGreen"
-                        action={() => void handleMarkDone(n)}
-                      />,
-                    ],
-                  }}
+                  frame={{ width: 46, height: 46 }}
+                  background={<RoundedRectangle cornerRadius={13} fill={SOFT_BG.green} />}
                 >
-                  <Button
-                    buttonStyle="plain"
-                    frame={{ maxWidth: "infinity", alignment: "leading" }}
-                    action={() => setSelectedNotification(n)}
+                  <Image systemName="checkmark.circle.fill" font={21} foregroundStyle={COLOR_GREEN} />
+                </ZStack>
+                <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
+                  {filter === "unread" ? "全部消息已读" : "暂无消息通知"}
+                </Text>
+                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
+                  下拉可重新同步 GitHub 收件箱
+                </Text>
+              </VStack>
+            ) : (
+              rows.map((n) => {
+                const activity = activities[n.id]
+                const vis = subjectVisual(n.subject.type, activity?.state)
+                const actorAvatar = activity?.actorAvatarUrl || n.repository.ownerAvatarUrl
+                const summaryLine = activity?.summaryText || reasonText(n.reason, n.subject.type)
+                return (
+                  <HStack
+                    key={n.id}
+                    listRowBackground={<Rectangle fill={BRANCH.surface} />}
+                    alignment="center"
+                    trailingSwipeActions={{
+                      allowsFullSwipe: false,
+                      actions: [
+                        ...(n.unread
+                          ? [
+                              <Button
+                                title="已读"
+                                tint="systemBlue"
+                                action={() => void handleMarkRead(n, false)}
+                              />,
+                            ]
+                          : []),
+                        <Button
+                          title="完成"
+                          tint="systemGreen"
+                          action={() => void handleMarkDone(n)}
+                        />,
+                      ],
+                    }}
                   >
-                    <HStack
-                      alignment="top"
-                      spacing={11}
-                      padding={{ vertical: 5 }}
+                    <Button
+                      buttonStyle="plain"
                       frame={{ maxWidth: "infinity", alignment: "leading" }}
-                      contentShape={{ kind: "interaction", shape: "rect" }}
+                      action={() => setSelectedNotification(n)}
                     >
-                      <VStack alignment="center" spacing={6} padding={{ top: 1 }} frame={{ width: 30 }}>
-                        <ZStack
-                          alignment="center"
-                          frame={{ width: 30, height: 30 }}
-                          background={<RoundedRectangle cornerRadius={8} fill={vis.bg} />}
-                          fixedSize
-                        >
-                          <Image systemName={vis.icon} font={14} fontWeight="semibold" foregroundStyle={vis.color} />
+                      <HStack
+                        alignment="top"
+                        spacing={11}
+                        padding={{ vertical: 5 }}
+                        frame={{ maxWidth: "infinity", alignment: "leading" }}
+                        contentShape={{ kind: "interaction", shape: "rect" }}
+                      >
+                        <ZStack alignment="center" frame={{ width: 39, height: 39 }}
+                          background={<RoundedRectangle cornerRadius={11} fill={vis.bg} />} fixedSize>
+                          <Image systemName={vis.icon} font={18} fontWeight="medium" foregroundStyle={vis.color} />
                         </ZStack>
-                        {n.unread ? (
-                          <Circle fill={COLOR_ACCENT} frame={{ width: 7, height: 7 }} />
-                        ) : null}
-                      </VStack>
+                        <VStack alignment="leading" spacing={5} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                          <HStack alignment="center" spacing={5}>
+                            {n.unread ? <Circle fill={BRANCH.accent} frame={{ width: 8, height: 8 }} /> : null}
+                            <Text font={12} fontWeight="semibold" foregroundStyle={BRANCH.muted} lineLimit={1}>
+                              {formatRepoAndNumber(n)}
+                            </Text>
+                            <Spacer minLength={4} />
+                            <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                              {relativeTime(n.updatedAt)}
+                            </Text>
+                          </HStack>
 
-                      <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                        <HStack alignment="center" spacing={6}>
-                          <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                            {formatRepoAndNumber(n)}
+                          <Text
+                            font={15}
+                            fontWeight={n.unread ? "semibold" : "medium"}
+                            foregroundStyle={COLOR_LABEL}
+                            lineLimit={2}
+                          >
+                            {n.subject.title || "(无标题)"}
                           </Text>
-                          <Spacer minLength={4} />
-                          <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                            {relativeTime(n.updatedAt)}
-                          </Text>
-                        </HStack>
 
-                        <Text
-                          font={15}
-                          fontWeight={n.unread ? "semibold" : "medium"}
-                          foregroundStyle={COLOR_LABEL}
-                          lineLimit={2}
-                        >
-                          {n.subject.title || "(无标题)"}
-                        </Text>
+                          <HStack alignment="center" spacing={6}>
+                            <AvatarView url={actorAvatar} size={15} />
+                            <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
+                              {summaryLine}
+                            </Text>
+                          </HStack>
+                        </VStack>
+                      </HStack>
+                    </Button>
+                  </HStack>
+                )
+              })
+            )}
 
-                        <HStack alignment="center" spacing={6}>
-                          <AvatarView url={actorAvatar} size={15} />
-                          <Text font={13} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                            {summaryLine}
-                          </Text>
-                        </HStack>
-                      </VStack>
-                    </HStack>
-                  </Button>
-                </HStack>
-              )
-            })
-          )}
-
-          {hasMore ? (
-            <Button
-              title={loadingMore ? "加载更多中…" : "加载更多消息"}
-              disabled={loadingMore}
-              action={() => void loadPage(page + 1, true, false)}
-            />
-          ) : null}
-        </Section>
+            {index === groups.length - 1 && hasMore ? (
+              <Button
+                title={loadingMore ? "加载更多中…" : "加载更多消息"}
+                disabled={loadingMore}
+                action={() => void loadPage(page + 1, true, false)}
+              />
+            ) : null}
+          </Section>
+        ))
       )}
     </List>
   )

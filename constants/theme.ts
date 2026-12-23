@@ -9,6 +9,34 @@ export interface AdaptiveColor {
   dark: string
 }
 
+/** 枝序：同一套动态样式用于 App 与桌面小组件。 */
+export const BRANCH = {
+  paper: { light: "#f5f7f6", dark: "#0e1312" },
+  surface: { light: "#ffffff", dark: "#19201e" },
+  ink: { light: "#15221e", dark: "#f3f8f6" },
+  muted: { light: "#66756f", dark: "#a0afa9" },
+  line: { light: "#e4e9e6", dark: "#2c3632" },
+  accent: { light: "#007955", dark: "#71e6b2" },
+  wash: { light: "#dbf6e8", dark: "#174335" },
+  gold: { light: "#996006", dark: "#f3bf62" },
+  purple: { light: "#7659d8", dark: "#b99afe" },
+  blue: { light: "#2875d5", dark: "#7db9ff" },
+  red: { light: "#bf363b", dark: "#ff8984" },
+  heroInk: { light: "#053f31", dark: "#effff4" },
+  heroMuted: { light: "#135942", dark: "#b2f3d9" },
+  glass: { light: "rgba(255,255,255,0.54)", dark: "rgba(7,31,25,0.38)" },
+  hero: {
+    light: {
+      gradient: [{ color: "#d7f6eb", location: 0 }, { color: "#cdf7c0", location: 1 }],
+      startPoint: { x: 0, y: 0 }, endPoint: { x: 1, y: 0.6 },
+    },
+    dark: {
+      gradient: [{ color: "#113e35", location: 0 }, { color: "#245539", location: 1 }],
+      startPoint: { x: 0, y: 0 }, endPoint: { x: 1, y: 0.6 },
+    },
+  },
+} as const
+
 /** 图标与徽章柔和底色 */
 export const SOFT_BG = {
   blue: { light: "rgba(0, 122, 255, 0.12)", dark: "rgba(10, 132, 255, 0.22)" },

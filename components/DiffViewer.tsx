@@ -17,6 +17,7 @@ import {
   type Color,
   type ShapeStyle,
 } from "scripting"
+import { BRANCH } from "../constants/theme"
 import type { DiffLine, FileDiff, InlineSegment } from "../utils/patchDiff"
 import { wrapSegments } from "../utils/inlineDiff"
 import { ImageDiffPreview } from "./ImageDiffPreview"
@@ -196,11 +197,13 @@ function DiffLineView({
   colors,
   onExpandSkip,
   compact = false,
+  branchStyle = false,
 }: {
   line: DiffLine
   colors: DiffColors
   onExpandSkip?: () => void
   compact?: boolean
+  branchStyle?: boolean
 }) {
   if (line.type === "skip") {
     const canExpand = Boolean(onExpandSkip && line.hiddenLines && line.hiddenLines.length > 0)
@@ -269,7 +272,7 @@ function DiffLineView({
     >
       {/* 编辑器内对照采用截图式单行号；其他差异页保持双行号。 */}
       {compact ? <Text font="caption" foregroundStyle={colors.lineNoFg}
-        frame={{ width: 34, alignment: "trailing" }} padding={{ trailing: 10, top: 2, bottom: 2 }}>
+        frame={{ width: branchStyle ? 28 : 34, alignment: "trailing" }} padding={{ trailing: branchStyle ? 3 : 10, top: 2, bottom: 2 }}>
         {String(line.type === "del" ? line.oldLineNo ?? "" : line.newLineNo ?? "")}
       </Text> : <>
       <Text
@@ -299,10 +302,15 @@ function DiffLineView({
         {sign}
       </Text>
       </>}
+      {compact && branchStyle ? (
+        <Text font="caption" fontDesign="monospaced" foregroundStyle={signFg} frame={{ width: 12 }} padding={{ vertical: 2 }}>
+          {sign}
+        </Text>
+      ) : null}
       <DiffLineContent
         content={line.content}
         segments={isAdd || isDel ? line.segments : undefined}
-        fg={colors.codeFg}
+        fg={branchStyle ? signFg : colors.codeFg}
         inlineBg={inlineBg}
         compact={compact}
       />
@@ -317,15 +325,21 @@ export function DiffViewer({
   compact = false,
   appearance,
   nativeAppearance = false,
+  branchStyle = false,
 }: {
   diff: FileDiff
   compact?: boolean
   appearance?: "light" | "dark"
   nativeAppearance?: boolean
+  branchStyle?: boolean
   /** 点击图片时上抛 data URL，由页面全屏展示 */
   onOpenImage?: (dataUrl: string) => void
 }) {
-  const colors = useDiffColors(appearance, nativeAppearance)
+  const palette = useDiffColors(appearance, nativeAppearance || branchStyle)
+  const colors = branchStyle ? {
+    ...palette, addFg: BRANCH.accent, delFg: BRANCH.red, addBg: BRANCH.wash,
+    delBg: { light: "#ffedeb", dark: "#3e2525" }, lineNoFg: BRANCH.muted, codeFg: BRANCH.ink,
+  } as unknown as DiffColors : palette
   // 用 lines state 实现展开：点击 skip 时将其 hiddenLines 插入并移除 skip；diff 更新时同步重置
   const [lines, setLines] = useState(diff.lines)
   useEffect(() => {
@@ -382,6 +396,7 @@ export function DiffViewer({
           line={line}
           colors={colors}
           compact={compact}
+          branchStyle={branchStyle}
           onExpandSkip={
             line.type === "skip" ? () => handleExpand(idx) : undefined
           }

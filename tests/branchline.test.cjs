@@ -1,0 +1,111 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { load, mount, all, expand, tick } = require('./testHarness.cjs')
+
+const now = new Date().toISOString()
+const old = '2020-03-02T00:00:00Z'
+const repos = [now, old].map((updatedAt, i) => ({
+  name: `demo${i}`, fullName: `test/demo${i}`, updatedAt, private: !!i,
+  defaultBranch: 'main', stargazersCount: 6, forksCount: 12, description: 'Sample',
+}))
+const gists = repos.map(r => ({ id: r.name, public: !r.private, description: r.name,
+  updatedAt: r.updatedAt, files: [{ filename: r.name + '.ts', language: 'TypeScript' }] }))
+const messages = repos.map(r => ({ id: r.name, unread: true, updatedAt: r.updatedAt,
+  repository: r, reason: 'mention', subject: { title: `thread-${r.name}`, type: 'Issue' } }))
+const storage = new Map()
+global.Storage = { get: k => storage.get(k), set: (k,v) => storage.set(k,v), remove: k => storage.delete(k) }
+global.Keychain = { contains: () => true, get: () => 'mock' }
+const pending = () => new Promise(() => {})
+let readCalls = 0
+const mocks = { '../api/githubApi': {
+  listMyGists: pending, listStarredGists: pending, listNotifications: pending,
+  listAllMyRepos: pending, listStarredRepos: pending, parseNotificationTarget: () => ({kind:'repo'}),
+  markAllNotificationsRead: async () => { readCalls++ }, getRepo: async () => repos[0],
+  listCommitComments: async () => [], getRepoCommit: async () => ({
+    sha: 'a'.repeat(40), message: 'Test commit', authorName: 'test', authorEmail: '', stats: { additions: 1, deletions: 1 },
+    files: [{ filename: 'app.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -4,2 +8,2 @@\n-old\n+new\n same' }],
+  }),
+} }
+const cache = new Map()
+const get = file => load(file, mocks, cache)
+const store = get('services/remoteStore.ts')
+const preload = get('services/preloader.ts')
+const find = (tree, name) => all(tree).find(n => n.type?.name === name)
+const keys = tree => all(tree).filter(n => n.props?.trailingSwipeActions).map(n => n.props.key)
+
+async function main() {
+  store.writeCachedRepos(repos)
+  store.writeCachedGists(gists)
+  store.writeCachedStarredRepos([repos[1]])
+  store.writeCachedStarredGists([gists[1]])
+  for (const [page, gist] of [['RepoListPage', false], ['GistsPage', true]]) {
+    const h = mount(get(`pages/${page}.tsx`)[page])
+    const image = all(expand(find(h.tree, 'BranchOverview'))).find(n => n.props.filePath)
+    assert.ok(image.props.filePath.endsWith(gist ? 'gist-stack.png' : 'branch-stack.png'))
+    assert.ok(fs.existsSync(image.props.filePath))
+    const summary = () => find(h.render(), 'BranchOverview')
+    const filter = key => all(expand(summary())).find(n => n.props.key === key).props.action()
+    assert.equal(summary().props.myCount, 2)
+    assert.equal(summary().props.restrictedCount, 1)
+    filter('starred')
+    assert.equal(keys(h.render()).length, 1)
+    filter('starred')
+    assert.equal(summary().props.activeFilter, 'all')
+    filter(gist ? 'secret' : 'private')
+    assert.equal(keys(h.render()).length, 1)
+    summary().props.onSelectFilter('all')
+    const recent = keys(h.render())
+    assert.equal(recent.length, 2)
+    const header = all(h.tree).find(n => n.props.header?.type?.name === 'ListOrder').props.header
+    header.props.onToggle()
+    assert.deepEqual(keys(h.render()), [...recent].reverse())
+    all(h.tree).find(n => n.type === 'TextField').props.onChanged('demo0')
+    assert.equal(keys(h.render()).length, 1)
+    h.unmount()
+  }
+  console.log('PASS native summary, local assets, filters, ordering and search')
+
+  store.writeCachedNotifications(messages)
+  preload.markChannelSynced('notifications', {page: 1, hasMore: true})
+  const inbox = mount(get('pages/NotificationsPage.tsx').NotificationsPage)
+  const sections = all(inbox.tree).filter(n => n.type === 'Section' && n.props.key)
+  assert.deepEqual(sections.map(n => n.props.key), ['今天','更早'])
+  assert.deepEqual(sections.map(keys), [['demo0'],['demo1']])
+  assert.equal(all(inbox.tree).filter(n => n.props.title === '加载更多消息').length, 1)
+  const mark = all(inbox.tree).find(n => n.type === 'Button' && JSON.stringify(n.children).includes('全部已读'))
+  mark.props.action()
+  await tick()
+  assert.equal(readCalls, 1)
+  assert.equal(store.getCachedUnreadNotificationCount(), 0)
+  inbox.unmount()
+  console.log('PASS day grouping, single paging button, read all and tab cache')
+
+  const commit = mount(get('pages/CommitDetailPage.tsx').CommitDetailPage, { fullName: repos[0].fullName, sha: 'a'.repeat(40) })
+  await tick()
+  const diff = () => find(commit.render(), 'DiffViewer').props.diff
+  assert.deepEqual(diff().lines.map(l => l.type), ['hunk','del','add','context'])
+  const switcher = all(commit.tree).find(n => n.props.options?.some(o => o.value === 'before'))
+  for (const [mode, text, line] of [['before','old',4],['after','new',8]]) {
+    switcher.props.onChanged(mode)
+    assert.deepEqual(diff().lines.slice(1).map(l => [l.content, l.newLineNo]), [[text, line],['same',line+1]])
+  }
+  switcher.props.onChanged('changes')
+  assert.equal(diff().lines.length, 4)
+  commit.unmount()
+  console.log('PASS before/after patch context line numbers, original diff preserved')
+
+  const render = get('components/WidgetViews.tsx').renderWidgetView
+  const snapshot = {total:6, pinnedCount:1, privateCount:2, publicCount:4, starredCount:5, unreadCount:50,
+    hasMoreUnread:true, updatedAt:Date.now(), hasToken:true,
+    displayRepos:Array.from({length:6}, (_, i) => ({repo:{...repos[0],fullName:`test/r${i}`, name:`r${i}`}, displayName:`r${i}`}))}
+  for (const [family, size] of [['systemSmall',2],['systemMedium',3],['systemLarge',5]]) {
+    const raw = render(snapshot,family)
+    assert.notDeepEqual(raw.props.widgetBackground.light, raw.props.widgetBackground.dark)
+    const nodes = all(expand(raw))
+    assert.equal(nodes.filter(n => n.props.key?.startsWith('test/r')).length, size)
+    assert.ok(nodes.some(n => n.props.filePath?.endsWith('icon-84.png')))
+    assert.ok(JSON.stringify(nodes).includes('50+'))
+  }
+  console.log('PASS widget light/dark, 2/3/5 row limits, brand and capped unread count')
+}
+main().catch(e => { console.error(e); process.exitCode = 1 })

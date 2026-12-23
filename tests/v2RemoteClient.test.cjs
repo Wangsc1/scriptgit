@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.81')
+    assert.equal(pkg.version, '2.82')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -368,7 +368,7 @@ async function main() {
     assert.equal(h1.tree.type, 'List')
     assert.equal(typeof h1.tree.props.onAppear, 'function', 'RepoListPage auto-refreshes onAppear')
     const s1 = JSON.stringify(expand(h1.tree))
-    assert.ok(s1.includes('已星标'), 'RepoListPage displays starred overview tile selector')
+    assert.ok(s1.includes('已星标'), 'RepoListPage displays starred overview selector')
     const listSrc = fs.readFileSync(path.join(root, 'pages/RepoListPage.tsx'), 'utf8')
     assert.equal(listSrc.includes('FilledSegmentedControl'), false, 'RepoListPage uses top overview tiles instead of redundant segmented control')
     assert.equal(listSrc.includes('tuningfork'), false, 'RepoListPage uses custom ForkIcon instead of tuningfork')
@@ -504,9 +504,9 @@ async function main() {
     const h3 = mount(GistsPage, {})
     assert.equal(h3.tree.type, 'List')
     const s3 = JSON.stringify(expand(h3.tree))
-    assert.ok(s3.includes('我的 Gist') && s3.includes('已星标') && s3.includes('已置顶') && s3.includes('私密'), 'GistsPage uses RepoListPage-style 4-tile overview selector')
+    assert.ok(s3.includes('我的 Gist') && s3.includes('已星标') && s3.includes('已置顶') && s3.includes('私密'), 'GistsPage uses RepoListPage-style summary overview selector')
     const gistsSrc = fs.readFileSync(path.join(root, 'pages/GistsPage.tsx'), 'utf8')
-    assert.equal(gistsSrc.includes('FilledSegmentedControl'), false, 'GistsPage uses top 4-tile selector without redundant segmented control')
+    assert.equal(gistsSrc.includes('FilledSegmentedControl'), false, 'GistsPage uses top summary selector without redundant segmented control')
     h3.unmount()
 
     const { GistDetailPage } = load('pages/GistDetailPage.tsx')
@@ -757,9 +757,9 @@ async function main() {
     unsubReset()
     assert.equal(resetNotified, 1, 'resetPreloadState broadcasts cache reset to resident tabs')
 
-    // (h) 主页右上角菜单图标为 ellipsis.circle 且 Fork 仓库头部展示「复刻自 parent」
+    // (h) 主页右上角菜单图标为 plus.circle.fill 且 Fork 仓库头部展示「复刻自 parent」
     const repoListSrc = fs.readFileSync(path.join(root, 'pages/RepoListPage.tsx'), 'utf8')
-    assert.match(repoListSrc, /<Menu title="更多" systemImage="ellipsis\.circle">/, 'RepoListPage top-right menu uses ellipsis.circle')
+    assert.match(repoListSrc, /<Menu title="更多" systemImage="plus\.circle\.fill">/, 'RepoListPage top-right menu uses plus.circle.fill')
     const { RepoDetailPage: RepoDetailCheck } = load('pages/RepoDetailPage.tsx')
     const hFork = mount(RepoDetailCheck, {
       fullName: 'Wangsc1/openbear',
@@ -1093,7 +1093,7 @@ async function main() {
     assert.equal(rsPerf.writeCachedRepos(sampleRepo), false, 'unchanged repos skip redundant Storage.set write')
     assert.equal(storageSetCalls, callsAfterFirst, 'Storage.set not called when cache signature is identical')
 
-    // (5) v2.27 代码审查回归断言：URL 非法编码安全解码、分享页 xmark 关闭按钮、二级页默认权限收口与 GistsPage ellipsis.circle
+    // (5) v2.27 代码审查回归断言：URL 非法编码安全解码、分享页 xmark 关闭按钮、二级页默认权限收口与 GistsPage plus.circle.fill
     assert.deepEqual(
       router.parseGitHubShareInput('https://github.com/Wangsc1/scriptgit%'),
       { kind: 'repo', fullName: 'Wangsc1/scriptgit%' },
@@ -1102,7 +1102,7 @@ async function main() {
     const intentSrc = fs.readFileSync(path.join(root, 'intent.tsx'), 'utf8')
     assert.match(intentSrc, /onClose=\{dismiss\}/, 'intent.tsx injects dismiss close button to all target pages')
     const gistsPageSrc = fs.readFileSync(path.join(root, 'pages/GistsPage.tsx'), 'utf8')
-    assert.match(gistsPageSrc, /<Menu title="更多" systemImage="ellipsis\.circle">/, 'GistsPage top-right menu uses ellipsis.circle')
+    assert.match(gistsPageSrc, /<Menu title="更多" systemImage="plus\.circle\.fill">/, 'GistsPage top-right menu uses plus.circle.fill')
 
     // ActionsPage 在未显式传 canWrite 时，对他人仓库默认隐藏触发工作流按钮
     const { ActionsPage: ActionsCheck } = load('pages/ActionsPage.tsx')

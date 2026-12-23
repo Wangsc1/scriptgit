@@ -72,13 +72,12 @@ function reloadWidgetsSafely(): void {
 }
 import { RepoDetailPage } from "./RepoDetailPage"
 import type { GitHubRepo, VerifiedGithubUser } from "../types/git"
-import { CARD_BORDER, SOFT_BG } from "../constants/theme"
+import { BRANCH, CARD_BORDER, SOFT_BG } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_GREEN,
   COLOR_LABEL,
   COLOR_ORANGE,
-  COLOR_PURPLE,
   COLOR_RED,
   COLOR_SECONDARY_LABEL,
   COLOR_TERTIARY_LABEL,
@@ -121,7 +120,7 @@ function SettingIconRow({
         <Image systemName={icon} font={14} fontWeight="semibold" foregroundStyle={fgColor} />
       </ZStack>
       <VStack alignment="leading" spacing={2}>
-        <Text font={15} fontWeight="medium" foregroundStyle={titleColor ?? COLOR_LABEL} lineLimit={1}>
+        <Text font={15} fontWeight="medium" foregroundStyle={titleColor ?? BRANCH.ink} lineLimit={1}>
           {title}
         </Text>
         {subtitle ? (
@@ -150,40 +149,13 @@ function SettingIconRow({
   )
 }
 
-function StatMiniTile({
-  label,
-  value,
-  icon,
-  fgColor,
-}: {
-  label: string
-  value: number
-  icon: string
-  fgColor: any
-}) {
+function StatMiniTile({ label, value }: { label: string; value: number }) {
   return (
-    <VStack
-      alignment="leading"
-      spacing={4}
-      padding={{ horizontal: 10, vertical: 8 }}
-      frame={{ maxWidth: "infinity", alignment: "leading" }}
-      background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.tile} />}
-      overlay={
-        <RoundedRectangle
-          cornerRadius={10}
-          stroke={{ shapeStyle: CARD_BORDER.subtle, strokeStyle: { lineWidth: 0.7 } }}
-        />
-      }
-    >
-      <HStack alignment="center" spacing={4}>
-        <Image systemName={icon} font={11} foregroundStyle={fgColor} />
-        <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-          {label}
-        </Text>
-      </HStack>
-      <Text font={17} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
+    <VStack alignment="center" spacing={2} frame={{ maxWidth: "infinity" }}>
+      <Text font={22} fontWeight="bold" foregroundStyle={BRANCH.heroInk} lineLimit={1} minimumScaleFactor={0.65}>
         {String(value)}
       </Text>
+      <Text font={12} foregroundStyle={BRANCH.heroMuted} lineLimit={1}>{label}</Text>
     </VStack>
   )
 }
@@ -494,8 +466,11 @@ export function SettingsPage() {
 
   return (
     <List
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
+      tint={BRANCH.accent}
       navigationTitle="设置"
-      navigationBarTitleDisplayMode="large"
+      navigationBarTitleDisplayMode="inline"
       refreshable={async () => {
         if (tokenConfigured) await runTokenCheck(true)
         setCounts(readLocalCounts())
@@ -625,47 +600,52 @@ export function SettingsPage() {
       {/* 顶部账号名片区 */}
       <Section>
         {githubUser ? (
-          <VStack alignment="leading" spacing={13} padding={{ vertical: 6 }}>
-            <Button
-              buttonStyle="plain"
-              contentShape={{ kind: "interaction", shape: "rect" }}
-              action={() =>
-                setNavTarget({
-                  kind: "profile",
-                  login: githubUser.login,
-                  avatarUrl: githubUser.avatarUrl,
-                })
-              }
-            >
-              <HStack alignment="center" spacing={13}>
-                <AvatarView url={githubUser.avatarUrl} size={54} />
-                <VStack alignment="leading" spacing={5}>
-                  <Text font={19} fontWeight="bold" foregroundStyle={COLOR_LABEL} lineLimit={1}>
-                    @{githubUser.login}
-                  </Text>
-                  <HStack alignment="center" spacing={6}>
-                    <ZStack alignment="center" background={<Capsule fill={statusBg} />} fixedSize>
-                      <HStack alignment="center" spacing={4} padding={{ horizontal: 8, vertical: 3 }}>
-                        <Image systemName={statusIcon} font={10} fontWeight="semibold" foregroundStyle={statusColor as any} />
-                        <Text font={11} fontWeight="semibold" foregroundStyle={statusColor as any} lineLimit={1}>
-                          {statusText}
-                        </Text>
-                      </HStack>
-                    </ZStack>
-                    <Text font={11} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
-                      查看个人主页
+          <VStack alignment="leading" spacing={14} padding={{ vertical: 8 }}
+            listRowBackground={<RoundedRectangle cornerRadius={24} fill={BRANCH.hero} />}
+          >
+            <HStack spacing={6}>
+              <Button
+                buttonStyle="plain"
+                contentShape={{ kind: "interaction", shape: "rect" }}
+                action={() =>
+                  setNavTarget({
+                    kind: "profile",
+                    login: githubUser.login,
+                    avatarUrl: githubUser.avatarUrl,
+                  })
+                }
+              >
+                <HStack alignment="center" spacing={13}>
+                  <AvatarView url={githubUser.avatarUrl} size={54} />
+                  <VStack alignment="leading" spacing={5}>
+                    <Text font={19} fontWeight="bold" foregroundStyle={BRANCH.heroInk} lineLimit={1}>
+                      @{githubUser.login}
                     </Text>
-                  </HStack>
-                </VStack>
-                <Spacer />
-                <Image
-                  systemName="chevron.right"
-                  font={12}
-                  fontWeight="semibold"
-                  foregroundStyle={COLOR_TERTIARY_LABEL}
-                />
-              </HStack>
-            </Button>
+                    <HStack alignment="center" spacing={6}>
+                      <ZStack alignment="center" background={<Capsule fill={statusBg} />} fixedSize>
+                        <HStack alignment="center" spacing={4} padding={{ horizontal: 8, vertical: 3 }}>
+                          <Image systemName={statusIcon} font={10} fontWeight="semibold" foregroundStyle={statusColor as any} />
+                          <Text font={11} fontWeight="semibold" foregroundStyle={statusColor as any} lineLimit={1}>
+                            {statusText}
+                          </Text>
+                        </HStack>
+                      </ZStack>
+                      <Text font={11} foregroundStyle={BRANCH.heroMuted} lineLimit={1}>
+                        查看个人主页
+                      </Text>
+                    </HStack>
+                  </VStack>
+                </HStack>
+              </Button>
+              <Spacer minLength={0} />
+              <Button buttonStyle="plain" disabled={syncing || !tokenConfigured} action={() => void handleForceSync()}>
+                <HStack spacing={4} padding={{ horizontal: 11, vertical: 8 }}
+                  background={<Capsule fill={BRANCH.glass} />} foregroundStyle={BRANCH.heroInk} fixedSize>
+                  {syncing ? <ProgressView /> : <Image systemName="arrow.clockwise" font={13} />}
+                  <Text font={13} fontWeight="semibold">同步</Text>
+                </HStack>
+              </Button>
+            </HStack>
 
             {tokenCheck?.message ? (
               <Text font={12} foregroundStyle={statusColor as any}>
@@ -674,9 +654,9 @@ export function SettingsPage() {
             ) : null}
 
             <HStack spacing={8}>
-              <StatMiniTile label="我的仓库" value={counts.repos} icon="book.closed.fill" fgColor={COLOR_ACCENT} />
-              <StatMiniTile label="已星标" value={counts.starred} icon="star.fill" fgColor={COLOR_ORANGE} />
-              <StatMiniTile label="Gist" value={counts.gists} icon="doc.text.fill" fgColor={COLOR_PURPLE} />
+              <StatMiniTile label="我的仓库" value={counts.repos} />
+              <StatMiniTile label="已星标" value={counts.starred} />
+              <StatMiniTile label="Gist" value={counts.gists} />
             </HStack>
 
             <HStack spacing={9}>
@@ -691,7 +671,7 @@ export function SettingsPage() {
                   spacing={5}
                   padding={{ horizontal: 10, vertical: 9 }}
                   frame={{ maxWidth: "infinity" }}
-                  background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.pillIdle} />}
+                  background={<RoundedRectangle cornerRadius={10} fill={BRANCH.glass} />}
                   overlay={
                     <RoundedRectangle
                       cornerRadius={10}
@@ -723,20 +703,20 @@ export function SettingsPage() {
                   spacing={5}
                   padding={{ horizontal: 10, vertical: 9 }}
                   frame={{ maxWidth: "infinity" }}
-                  background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}
+                  background={<RoundedRectangle cornerRadius={10} fill={BRANCH.glass} />}
                   overlay={
                     <RoundedRectangle
                       cornerRadius={10}
                       stroke={{
-                        shapeStyle: { light: "rgba(0, 122, 255, 0.35)", dark: "rgba(10, 132, 255, 0.48)" },
+                        shapeStyle: CARD_BORDER.pillIdle,
                         strokeStyle: { lineWidth: 0.9 },
                       }}
                     />
                   }
                 >
                   <Spacer minLength={0} />
-                  <Image systemName="key.fill" font={13} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
-                  <Text font={13} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} lineLimit={1}>
+                  <Image systemName="key.fill" font={13} fontWeight="semibold" foregroundStyle={BRANCH.heroInk} />
+                  <Text font={13} fontWeight="semibold" foregroundStyle={BRANCH.heroInk} lineLimit={1}>
                     更换 Token
                   </Text>
                   <Spacer minLength={0} />
@@ -745,7 +725,9 @@ export function SettingsPage() {
             </HStack>
           </VStack>
         ) : (
-          <VStack alignment="leading" spacing={12} padding={{ vertical: 8 }}>
+          <VStack alignment="leading" spacing={12} padding={{ vertical: 8 }}
+            listRowBackground={<RoundedRectangle cornerRadius={24} fill={BRANCH.hero} />}
+          >
             <HStack alignment="center" spacing={13}>
               <ZStack
                 alignment="center"
@@ -794,7 +776,7 @@ export function SettingsPage() {
       </Section>
 
       {/* 凭据与安全 */}
-      <Section header={<Text>凭据与安全</Text>}>
+      <Section header={<Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink}>凭据与安全</Text>}>
         <Button
           buttonStyle="plain"
           contentShape={{ kind: "interaction", shape: "rect" }}
@@ -831,7 +813,7 @@ export function SettingsPage() {
             icon="safari.fill"
             title="前往 GitHub 申请 Token"
             subtitle="自动预选 repo、gist、notifications 等推荐权限"
-            fgColor={COLOR_PURPLE}
+            fgColor={BRANCH.purple}
             bgColor={SOFT_BG.purple}
             showChevron
           />
@@ -857,7 +839,7 @@ export function SettingsPage() {
       </Section>
 
       {/* 存储与同步 */}
-      <Section header={<Text>存储与同步</Text>}>
+      <Section header={<Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink}>存储与同步</Text>}>
         {tokenConfigured ? (
           <Button
             buttonStyle="plain"
@@ -870,7 +852,7 @@ export function SettingsPage() {
               title={syncing ? "正在全量同步…" : "立即同步远端数据"}
               subtitle="重新拉取仓库、星标、Gist 与未读消息"
               trailingNode={syncing ? <ProgressView /> : undefined}
-              fgColor={COLOR_GREEN}
+              fgColor={BRANCH.accent}
               bgColor={SOFT_BG.green}
             />
           </Button>
@@ -893,7 +875,7 @@ export function SettingsPage() {
       </Section>
 
       {/* 桌面小组件 */}
-      <Section header={<Text>桌面小组件</Text>}>
+      <Section header={<Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink}>桌面小组件</Text>}>
         <Button
           buttonStyle="plain"
           contentShape={{ kind: "interaction", shape: "rect" }}
@@ -918,14 +900,14 @@ export function SettingsPage() {
             icon="arrow.clockwise.circle.fill"
             title="立即刷新桌面小组件"
             subtitle="将当前仓库、置顶与未读数同步到桌面"
-            fgColor={COLOR_GREEN}
+            fgColor={BRANCH.accent}
             bgColor={SOFT_BG.green}
           />
         </Button>
       </Section>
 
       {/* 关于 */}
-      <Section header={<Text>关于 scriptgit</Text>}>
+      <Section header={<Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink}>关于 scriptgit</Text>}>
         <HStack alignment="center" spacing={12} padding={{ vertical: 3 }}>
           <Image
             filePath={Path.join(Script.directory, "assets", "icon-84.png")}
@@ -964,7 +946,7 @@ export function SettingsPage() {
             icon="chevron.left.forwardslash.chevron.right"
             title="项目仓库"
             subtitle="Wangsc1/scriptgit"
-            fgColor={COLOR_PURPLE}
+            fgColor={BRANCH.purple}
             bgColor={SOFT_BG.purple}
             showChevron
           />
@@ -975,7 +957,7 @@ export function SettingsPage() {
           title="隐私与存储"
           subtitle="零中间服务器，直连 api.github.com"
           trailing="Keychain"
-          fgColor={COLOR_GREEN}
+          fgColor={BRANCH.accent}
           bgColor={SOFT_BG.green}
         />
       </Section>

@@ -44,7 +44,7 @@ import { useToast } from "../hooks/useToast"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { MemberProfilePage } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
-import { SOFT_BG, formatCompactCount } from "../constants/theme"
+import { BRANCH, SOFT_BG, formatCompactCount } from "../constants/theme"
 import {
   COLOR_ACCENT,
   COLOR_LABEL,
@@ -170,6 +170,9 @@ function SearchReposResultPage({ query }: { query: string }) {
 
   return (
     <List
+      tint={BRANCH.accent}
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
       navigationTitle={`仓库：${query}`}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
@@ -318,6 +321,9 @@ function SearchAccountsResultPage({
 
   return (
     <List
+      tint={BRANCH.accent}
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
       navigationTitle={`${kindLabel}：${query}`}
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
@@ -407,6 +413,9 @@ export function GitHubSearchPage({
 
   return (
     <List
+      tint={BRANCH.accent}
+      scrollContentBackground="hidden"
+      background={BRANCH.paper}
       navigationTitle="搜索 GitHub"
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility="hidden"
@@ -425,8 +434,8 @@ export function GitHubSearchPage({
       }
     >
       <Section>
-        <HStack alignment="center" spacing={8} padding={{ vertical: 2 }}>
-          <Image systemName="magnifyingglass" font={15} foregroundStyle={COLOR_SECONDARY_LABEL} />
+        <HStack alignment="center" spacing={9} padding={{ vertical: 4 }} listRowBackground={<RoundedRectangle cornerRadius={15} fill={BRANCH.surface} />}>
+          <Image systemName="magnifyingglass" font={17} foregroundStyle={BRANCH.accent} />
           <TextField
             title="搜索仓库、人员或组织"
             autofocus={!initialQuery}
