@@ -1,7 +1,7 @@
 /**
  * pages/NotificationsPage.tsx - GitHub 消息通知页（参考官方客户端收件箱）
  *
- * - 支持「全部 / 未读 / 参与」原生液态玻璃分段筛选与按仓库筛选
+ * - 支持「全部 / 未读 / 重点」原生液态玻璃分段筛选与按仓库筛选
  * - 展示类型状态图标、未读圆点、仓库/编号、标题、来源原因与相对时间
  * - 点击消息自动标为已读并跳转到对应仓库的 Issue / PR（GitHubItemDetailPage）、
  *   Commit、Release 或仓库主页；左滑支持标记已读或标为完成
@@ -15,7 +15,6 @@ import {
   List,
   Menu,
   Navigation,
-  Picker,
   Rectangle,
   ProgressView,
   RoundedRectangle,
@@ -484,6 +483,7 @@ export function NotificationsPage() {
   return (
     <List
       {...rootListStyle}
+      listSectionSpacing={16}
       navigationTitle="消息"
       navigationBarTitleDisplayMode="inline"
       onAppear={handleAppear}
@@ -544,37 +544,49 @@ export function NotificationsPage() {
     >
       {configured ? (
         <Section>
-          <FilledSegmentedControl
-            value={filter}
-            options={[
-              { value: "all" as InboxFilter, title: "全部" },
-              { value: "unread" as InboxFilter, title: unreadCount > 0 ? `未读 (${unreadCount})` : "未读" },
-              { value: "participating" as InboxFilter, title: "重点" },
-            ]}
-            onChanged={handleFilterChange}
-          />
-        </Section>
-      ) : null}
-
-      {configured ? (
-        <Section>
-          <HStack spacing={8} listRowBackground={<Rectangle fill="clear" />}
-            listRowInsets={{ top: 0, leading: 0, trailing: 0, bottom: 0 }}>
-            <Picker title="按仓库筛选" pickerStyle="menu" value={repoFilter} onChanged={setRepoFilter}>
-              <Text key="__all__" tag="__all__">全部仓库</Text>
-              {repoOptions.map((repo) => (
-                <Text key={repo} tag={repo}>{repo}</Text>
-              ))}
-            </Picker>
-            <Spacer minLength={0} />
-            <Button buttonStyle="plain" disabled={unreadCount === 0 || busyMessage !== null}
-              action={() => void handleMarkAllRead()}>
-              <HStack spacing={4} foregroundStyle={BRANCH.accent} fixedSize>
-                <Image systemName="checkmark" font={13} />
-                <Text font={13} fontWeight="semibold">全部已读</Text>
-              </HStack>
-            </Button>
-          </HStack>
+          <VStack spacing={16} listRowInsets={0} listRowSeparator="hidden"
+            listRowBackground={<Rectangle fill="clear" />}>
+            <FilledSegmentedControl
+              value={filter}
+              options={[
+                { value: "all" as InboxFilter, title: "全部" },
+                { value: "unread" as InboxFilter, title: unreadCount > 0 ? `未读 (${unreadCount})` : "未读" },
+                { value: "participating" as InboxFilter, title: "重点" },
+              ]}
+              onChanged={handleFilterChange}
+            />
+            <HStack spacing={8} padding={{ horizontal: 16 }}
+              frame={{ maxWidth: "infinity", minHeight: 48 }}
+              background={<RoundedRectangle cornerRadius={16} fill={BRANCH.surface} />}>
+              <Menu label={
+                <HStack spacing={6} foregroundStyle={BRANCH.ink}
+                  frame={{ maxWidth: "infinity", minHeight: 44, alignment: "leading" }}
+                  contentShape={{ kind: "interaction", shape: "rect" }}>
+                  <Image systemName="line.3.horizontal.decrease" font={14} />
+                  <Text font={14} fontWeight="medium" lineLimit={1}>
+                    {repoFilter === "__all__" ? "全部仓库" : repoFilter}
+                  </Text>
+                  <Image systemName="chevron.down" font={10} foregroundStyle={BRANCH.muted} />
+                </HStack>
+              }>
+                <Button title="全部仓库" systemImage={repoFilter === "__all__" ? "checkmark" : undefined}
+                  action={() => setRepoFilter("__all__")} />
+                {repoOptions.map((repo) => (
+                  <Button key={repo} title={repo} systemImage={repoFilter === repo ? "checkmark" : undefined}
+                    action={() => setRepoFilter(repo)} />
+                ))}
+              </Menu>
+              <Spacer minLength={0} />
+              <Button buttonStyle="plain" disabled={unreadCount === 0 || busyMessage !== null}
+                action={() => void handleMarkAllRead()}>
+                <HStack spacing={4} foregroundStyle={BRANCH.accent} fixedSize
+                  frame={{ minHeight: 44 }} contentShape={{ kind: "interaction", shape: "rect" }}>
+                  <Image systemName="checkmark" font={13} />
+                  <Text font={13} fontWeight="semibold">全部已读</Text>
+                </HStack>
+              </Button>
+            </HStack>
+          </VStack>
         </Section>
       ) : null}
 
