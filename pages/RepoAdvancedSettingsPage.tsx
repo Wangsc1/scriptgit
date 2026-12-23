@@ -229,7 +229,8 @@ export function RepoAdvancedSettingsPage({
   const [hookError, setHookError] = useState<string | null>(null)
   const [variables, setVariables] = useState<GitHubActionsVariable[]>([])
   const [secrets, setSecrets] = useState<GitHubActionsSecret[]>([])
-  const [actionsError, setActionsError] = useState<string | null>(null)
+  const [variablesError, setVariablesError] = useState<string | null>(null)
+  const [secretsError, setSecretsError] = useState<string | null>(null)
   const [alerts, setAlerts] = useState<GitHubDependabotAlert[]>([])
   const [alertsError, setAlertsError] = useState<string | null>(null)
 
@@ -251,7 +252,8 @@ export function RepoAdvancedSettingsPage({
     if (!hasToken()) {
       setCollabError("请先配置 GitHub Token")
       setHookError("请先配置 GitHub Token")
-      setActionsError("请先配置 GitHub Token")
+      setVariablesError("请先配置 GitHub Token")
+      setSecretsError("请先配置 GitHub Token")
       setAlertsError("请先配置 GitHub Token")
       setLoading(false)
       return
@@ -259,7 +261,8 @@ export function RepoAdvancedSettingsPage({
     setLoading(true)
     setCollabError(null)
     setHookError(null)
-    setActionsError(null)
+    setVariablesError(null)
+    setSecretsError(null)
     setAlertsError(null)
 
     const [flagsRes, collabRes, hookRes, varsRes, secsRes, alertRes] = await Promise.allSettled([
@@ -280,10 +283,9 @@ export function RepoAdvancedSettingsPage({
     else setHookError(String(hookRes.reason?.message || hookRes.reason))
 
     if (varsRes.status === "fulfilled") setVariables(varsRes.value)
+    else setVariablesError(`变量读取失败：${varsRes.reason?.message || varsRes.reason}`)
     if (secsRes.status === "fulfilled") setSecrets(secsRes.value)
-    if (varsRes.status === "rejected" && secsRes.status === "rejected") {
-      setActionsError(String(varsRes.reason?.message || varsRes.reason))
-    }
+    else setSecretsError(`密钥列表读取失败：${secsRes.reason?.message || secsRes.reason}`)
 
     if (alertRes.status === "fulfilled") setAlerts(alertRes.value)
     else setAlertsError(String(alertRes.reason?.message || alertRes.reason))
@@ -720,7 +722,7 @@ export function RepoAdvancedSettingsPage({
           <Section
             header={
               <HStack alignment="center">
-                <Text>Actions 变量（{variables.length}）</Text>
+                <Text>Actions 变量（{variablesError ? "—" : variables.length}）</Text>
                 <Spacer />
                 {effectiveCanAdmin ? (
                   <Button
@@ -740,9 +742,9 @@ export function RepoAdvancedSettingsPage({
               </HStack>
             }
           >
-            {actionsError ? (
+            {variablesError ? (
               <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {actionsError}
+                {variablesError}
               </Text>
             ) : variables.length === 0 ? (
               <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无 Actions 明文变量</Text>
@@ -798,16 +800,16 @@ export function RepoAdvancedSettingsPage({
           </Section>
 
           <Section
-            header={<Text>Actions 密钥（Secrets，{secrets.length}）</Text>}
+            header={<Text>Actions 密钥（Secrets，{secretsError ? "—" : secrets.length}）</Text>}
             footer={
               <Text font="caption2">
                 GitHub 密钥采用公钥密封加密存储，仅展示名称与更新时间；新建或轮换密钥值可直达 GitHub 网页版操作。
               </Text>
             }
           >
-            {actionsError ? (
+            {secretsError ? (
               <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                {actionsError}
+                {secretsError}
               </Text>
             ) : secrets.length === 0 ? (
               <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无 Actions Secrets</Text>

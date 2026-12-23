@@ -270,7 +270,9 @@ export function GistExplorePage({
                       title="收藏到列表"
                       tint={SWIPE.normal}
                       action={() => {
-                        upsertBookmarkedGist(gist)
+                        try {
+                          upsertBookmarkedGist(gist)
+                        } catch { return showToast("收藏或置顶保存失败，请重试", "error") }
                         onBookmarked?.()
                         showToast("已收藏到你的 Gist 列表", "success")
                       }}

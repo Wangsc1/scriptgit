@@ -94,6 +94,7 @@ export function parseUnifiedPatchToFileDiff(input: {
       continue
     }
     if (raw === "\\ No newline at end of file") {
+      lines.push({ type: "hunk", content: "\\ 文件末尾无换行" })
       continue
     }
     const prefix = raw[0]
@@ -330,6 +331,18 @@ export function diffTextsToFileDiff(
 ): FileDiff {
   const oldLines = splitTextLines(originalText)
   const newLines = splitTextLines(draftText)
+  // 分行会抹掉最后的换行，单独记录，不能把它当作额外的源码行。
+  const eofChanged = !!originalText && !!draftText && originalText.endsWith("\n") !== draftText.endsWith("\n")
+  if (eofChanged && oldLines.length === newLines.length && oldLines.every((line, i) => line === newLines[i])) {
+    const n = newLines.length
+    const lines: DiffLine[] = oldLines.slice(0, -1).map((content, i) => ({
+      type: "context", content, oldLine: i + 1, newLine: i + 1, oldLineNo: i + 1, newLineNo: i + 1,
+    }))
+    lines.push({ type: "del", content: oldLines[n - 1], oldLine: n, oldLineNo: n },
+      { type: "add", content: newLines[n - 1], newLine: n, newLineNo: n })
+    lines.push({ type: "hunk", content: draftText.endsWith("\n") ? "已添加末尾换行" : "已移除末尾换行" })
+    return { filepath, lines: trimContext(lines), binary: false, isNewFile }
+  }
 
   let prefixLength = 0
   while (
@@ -372,6 +385,7 @@ export function diffTextsToFileDiff(
       newLineNo: newLines.length - suffixLength + index + 1,
     }))
 
+  if (eofChanged) suffix.push({ type: "hunk", content: draftText.endsWith("\n") ? "已添加末尾换行" : "已移除末尾换行" })
   return {
     filepath,
     added: isNewFile,

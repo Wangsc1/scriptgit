@@ -258,6 +258,8 @@ function DispatchWorkflowSheet({
   workflow,
   branches,
   initialRef,
+  onRefChange,
+  specsReady,
   loadingSpecs,
   specs,
   initialValues,
@@ -269,6 +271,8 @@ function DispatchWorkflowSheet({
   workflow: ActionWorkflow
   branches: string[]
   initialRef: string
+  onRefChange: (ref: string) => void
+  specsReady: boolean
   loadingSpecs: boolean
   specs: WorkflowDispatchInputSpec[]
   initialValues: Record<string, string>
@@ -278,7 +282,11 @@ function DispatchWorkflowSheet({
   onConfirm: (ref: string, values: Record<string, string>) => void
 }) {
   const [selectedRef, setSelectedRef] = useState(initialRef)
-  const refField = useObservableField(initialRef)
+  useEffect(() => {
+    if (branches.length || selectedRef.trim() === initialRef || submitting) return
+    const timer = setTimeout(() => onRefChange(selectedRef.trim()), 350)
+    return () => clearTimeout(timer)
+  }, [selectedRef, initialRef, branches.length, submitting])
   const [choiceBoolValues, setChoiceBoolValues] = useState<Record<string, string>>(initialValues)
   const textValueStoreRef = useRef<Record<string, string>>({ ...initialValues })
 
@@ -287,17 +295,19 @@ function DispatchWorkflowSheet({
     textValueStoreRef.current = { ...initialValues }
   }, [initialValues])
 
-  const effectiveRef = branches.length > 0 ? selectedRef : refField.getValue().trim()
+  const effectiveRef = selectedRef.trim()
+  const ready = specsReady && !!effectiveRef && effectiveRef === initialRef && !loadingSpecs
 
   return (
     <FormSheet
       navigationTitle={`触发 ${workflow.displayName}`}
       confirmTitle={submitting ? "触发中…" : "运行工作流"}
-      confirmDisabled={submitting || loadingSpecs || !effectiveRef}
+      confirmDisabled={submitting || !ready}
       interactiveDismissDisabled={submitting}
       error={error}
       onCancel={onCancel}
       onConfirm={() => {
+        if (!ready || submitting) return
         const merged: Record<string, string> = { ...textValueStoreRef.current, ...choiceBoolValues }
         for (const s of specs) {
           if (s.type !== "boolean" && s.type !== "choice") {
@@ -309,13 +319,16 @@ function DispatchWorkflowSheet({
     >
       <Section header={<Text>目标分支</Text>}>
         {branches.length > 0 ? (
-          <Picker title="运行分支" value={selectedRef} onChanged={setSelectedRef}>
+          <Picker title="运行分支" value={selectedRef} disabled={submitting} onChanged={(ref: string) => {
+            setSelectedRef(ref)
+            onRefChange(ref)
+          }}>
             {branches.map((b) => (
               <Text key={b} tag={b}>{b}</Text>
             ))}
           </Picker>
         ) : (
-          <FormRow label="分支" observable={refField.obs} prompt="例如 main" />
+          <FormRow label="分支" value={selectedRef} onChanged={setSelectedRef} prompt="例如 main" />
         )}
       </Section>
       {loadingSpecs ? (
@@ -324,6 +337,10 @@ function DispatchWorkflowSheet({
             <ProgressView />
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>正在解析工作流参数…</Text>
           </HStack>
+        </Section>
+      ) : !ready ? (
+        <Section>
+          <Button title="重新读取目标分支参数" disabled={!effectiveRef || submitting} action={() => onRefChange(effectiveRef)} />
         </Section>
       ) : specs.length > 0 ? (
         <Section header={<Text>工作流参数（workflow_dispatch inputs）</Text>}>
@@ -429,6 +446,7 @@ export function ActionsPage({
 
   const requestRef = useRef(0)
   const dispatchReqRef = useRef(0)
+  const readyDispatchRef = useRef("")
   const loadRef = useRef<(reset?: boolean) => Promise<void>>(async () => {})
   const visibleRef = useRef(true)
   const aliveRef = useRef(true)
@@ -524,38 +542,41 @@ export function ActionsPage({
     await Promise.all([load(true), loadMeta()])
   }
 
-  async function openDispatchSheet(wf: ActionWorkflow) {
-    const dSeq = ++dispatchReqRef.current
-    const initialBranch =
-      branches.includes(defaultBranch) ? defaultBranch : branches[0] || defaultBranch
+  function openDispatchSheet(wf: ActionWorkflow) {
+    const initialBranch = branches.includes(defaultBranch) ? defaultBranch : branches[0] || defaultBranch
     setDispatchWorkflowObj(wf)
-    setDispatchRef(initialBranch)
+    void loadDispatchSpecs(wf, initialBranch)
+  }
+
+  async function loadDispatchSpecs(wf: ActionWorkflow, ref: string) {
+    const dSeq = ++dispatchReqRef.current
+    readyDispatchRef.current = ""
+    setDispatchRef(ref)
     setDispatchSpecs([])
     setDispatchValues({})
     setDispatchError(null)
     setDispatchLoadingSpecs(true)
     try {
-      if (wf.path) {
-        const file = await loadRepoTextFile(fullName, initialBranch, wf.path)
-        if (!aliveRef.current || dSeq !== dispatchReqRef.current) return
-        if (file.text) {
-          const specs = parseWorkflowDispatchInputs(file.text)
-          const defaults: Record<string, string> = {}
-          for (const s of specs) {
-            if (s.type === "boolean") {
-              defaults[s.name] = s.defaultValue.toLowerCase() === "true" ? "true" : "false"
-            } else if (s.type === "choice") {
-              defaults[s.name] = s.defaultValue || s.options[0] || ""
-            } else {
-              defaults[s.name] = s.defaultValue || ""
-            }
-          }
-          setDispatchSpecs(specs)
-          setDispatchValues(defaults)
+      if (!wf.path || !ref) throw new Error("请核对工作流路径及目标分支")
+      const file = await loadRepoTextFile(fullName, ref, wf.path)
+      if (!aliveRef.current || dSeq !== dispatchReqRef.current) return
+      if (!file.text) throw new Error(file.readOnlyReason || "工作流内容为空")
+      const specs = parseWorkflowDispatchInputs(file.text)
+      const defaults: Record<string, string> = {}
+      for (const s of specs) {
+        if (s.type === "boolean") {
+          defaults[s.name] = s.defaultValue.toLowerCase() === "true" ? "true" : "false"
+        } else if (s.type === "choice") {
+          defaults[s.name] = s.defaultValue || s.options[0] || ""
+        } else {
+          defaults[s.name] = s.defaultValue || ""
         }
       }
-    } catch {
-      // YAML 解析失败时仍可正常触发无参工作流
+      setDispatchSpecs(specs)
+      setDispatchValues(defaults)
+      readyDispatchRef.current = ref
+    } catch (e: any) {
+      if (aliveRef.current && dSeq === dispatchReqRef.current) setDispatchError(`读取参数失败：${e?.message || e}`)
     } finally {
       if (aliveRef.current && dSeq === dispatchReqRef.current) setDispatchLoadingSpecs(false)
     }
@@ -563,7 +584,8 @@ export function ActionsPage({
 
   async function handleConfirmDispatch(submittedRef: string, submittedValues: Record<string, string>) {
     if (!dispatchWorkflowObj || dispatchSubmitting) return
-    const ref = submittedRef.trim() || defaultBranch
+    const ref = submittedRef.trim()
+    if (!ref || ref !== readyDispatchRef.current || ref !== dispatchRef || dispatchLoadingSpecs) return
     for (const spec of dispatchSpecs) {
       if (spec.required && !(submittedValues[spec.name] || "").trim()) {
         setDispatchError(`必填参数「${spec.name}」不能为空`)
@@ -803,6 +825,8 @@ export function ActionsPage({
             workflow={dispatchWorkflowObj}
             branches={branches}
             initialRef={dispatchRef}
+            onRefChange={(ref) => void loadDispatchSpecs(dispatchWorkflowObj, ref)}
+            specsReady={!!dispatchRef && readyDispatchRef.current === dispatchRef}
             loadingSpecs={dispatchLoadingSpecs}
             specs={dispatchSpecs}
             initialValues={dispatchValues}

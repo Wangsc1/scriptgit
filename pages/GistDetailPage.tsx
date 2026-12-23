@@ -239,6 +239,12 @@ function GistFileEditorView({
     try {
       const live = await controller.getContent()
       if (!live) throw new Error("GitHub Gist 不允许保存空文件")
+      const latest = await getGist(gistId)
+      if (!aliveRef.current) return
+      const remote = latest.files.find(f => f.filename === filename)
+      if (!remote || remote.truncated || remote.content !== baselineRef.current) {
+        throw new Error("远端文件已变化或无法核对，未覆盖。草稿已保留，请复制后刷新比较。")
+      }
       const updated = await updateGist(gistId, {
         files: { [filename]: { content: live } },
       })
@@ -727,10 +733,12 @@ export function GistDetailPage({
   }
 
   function handleTogglePin() {
-    togglePinnedGist(gistId)
-    const nowPinned = isGistPinned(gistId)
-    setPinned(nowPinned)
-    showToast(nowPinned ? "已置顶到列表" : "已取消置顶", "success")
+    try {
+      togglePinnedGist(gistId)
+      const nowPinned = isGistPinned(gistId)
+      setPinned(nowPinned)
+      showToast(nowPinned ? "已置顶到列表" : "已取消置顶", "success")
+    } catch { showToast("置顶状态保存失败，请重试", "error") }
   }
 
   function handleEditDescription() {

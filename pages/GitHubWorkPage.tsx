@@ -69,7 +69,7 @@ const FILTER_VALUES: Record<FilterTab, GitHubIssueFilter> = {
   1: "closed",
   2: "all",
 }
-const PAGE_SIZE = 30
+const PAGE_SIZE = 25
 
 function GitHubItemRow({
   item,

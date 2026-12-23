@@ -143,7 +143,7 @@ function SearchReposResultPage({ query }: { query: string }) {
     else setLoading(true)
     setError(null)
     try {
-      const res = await searchRepositories(query, targetPage, 30)
+      const res = await searchRepositories(query, targetPage, 25)
       if (!aliveRef.current) return
       setRepos((prev) =>
         append
@@ -165,7 +165,7 @@ function SearchReposResultPage({ query }: { query: string }) {
 
   useEffect(() => {
     aliveRef.current = true
-    addSearchHistory(query)
+    try { addSearchHistory(query) } catch { /* 历史记录失败不影响搜索 */ }
     void loadPage(1, false)
     return () => { aliveRef.current = false }
   }, [query])
@@ -243,7 +243,9 @@ function SearchReposResultPage({ query }: { query: string }) {
                     title="加入列表"
                     tint={SWIPE.normal}
                     action={() => {
-                      upsertBookmarkedRepo(repo)
+                      try {
+                        upsertBookmarkedRepo(repo)
+                      } catch { return showToast("收藏或置顶保存失败，请重试", "error") }
                       showToast(`已将 ${repo.fullName} 加入首页`, "success")
                     }}
                   />,
@@ -251,8 +253,10 @@ function SearchReposResultPage({ query }: { query: string }) {
                     title="置顶"
                     tint={SWIPE.alternate}
                     action={() => {
-                      upsertBookmarkedRepo(repo)
-                      togglePinnedRepo(repo.fullName)
+                      try {
+                        upsertBookmarkedRepo(repo)
+                        togglePinnedRepo(repo.fullName)
+                      } catch { return showToast("收藏或置顶保存失败，请重试", "error") }
                       showToast(`已置顶 ${repo.name}`, "success")
                     }}
                   />,
@@ -295,7 +299,7 @@ function SearchAccountsResultPage({
     else setLoading(true)
     setError(null)
     try {
-      const res = await searchAccounts(query, kind, targetPage, 30)
+      const res = await searchAccounts(query, kind, targetPage, 25)
       if (!aliveRef.current) return
       setItems((prev) =>
         append
@@ -317,7 +321,7 @@ function SearchAccountsResultPage({
 
   useEffect(() => {
     aliveRef.current = true
-    addSearchHistory(query)
+    try { addSearchHistory(query) } catch { /* 历史记录失败不影响搜索 */ }
     void loadPage(1, false)
     return () => { aliveRef.current = false }
   }, [query, kind])

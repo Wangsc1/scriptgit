@@ -407,6 +407,34 @@ function hasMoreFromLink(link: string | null, count: number, perPage: number): b
   return count >= perPage
 }
 
+// 只读取 Link 的下一页标志，始终基于原 API 路径生成页码。
+async function collectPages(path: string, field?: string, requireToken = false, limit = MAX_AUTO_PAGINATION_PAGES) {
+  const rows: any[] = []
+  const token = getToken()
+  const base = `${path}${path.includes("?") ? "&" : "?"}per_page=100`
+  let first: any
+  for (let page = 1; page <= limit; page++) {
+    const { data, link } = await ghFetchWithLink(page === 1 ? base : `${base}&page=${page}`, { requireToken })
+    if (getToken() !== token) throw new Error("账号已切换，请重新加载")
+    if (page === 1) first = data
+    const batch = field ? data?.[field] : data
+    if (!Array.isArray(batch)) {
+      if (field === "files" && data?.sha && page === 1 && batch == null) break
+      throw new Error("GitHub 分页响应缺少列表，请刷新后重试")
+    }
+    rows.push(...batch)
+    if (!batch.length) break
+    const more = link || data?.total_count == null
+      ? hasMoreFromLink(link, batch.length, 100)
+      : rows.length < Number(data.total_count)
+    if (!more) break
+    if (page === limit && limit === MAX_AUTO_PAGINATION_PAGES) {
+      throw new Error(`列表超过 ${rows.length} 条，请在 GitHub 网页中查看完整内容`)
+    }
+  }
+  return { rows, first }
+}
+
 const COMMIT_CHECK_CACHE_LIMIT = 500
 const commitCheckCache = new Map<string, CommitCheckState>()
 
@@ -597,12 +625,18 @@ export async function checkTokenValidity(candidateToken?: string): Promise<Token
   }
 }
 
+// 搜索最多可访问前 1000 条；固定选取能整除上限的页长，避免尾页越界。
+function searchPageSize(requested: number, max: number): number {
+  const size = Math.min(max, Math.floor(requested))
+  return [100, 50, 40, 25, 20, 10, 8, 5, 4, 2, 1].find(n => n <= size) ?? 1
+}
+
 export async function listIssuesOrPulls(
   fullName: string,
   kind: "issue" | "pr",
   state: GitHubIssueFilter = "open",
   page = 1,
-  perPage = 30,
+  perPage = 25,
   label?: string,
   extra?: {
     query?: string
@@ -612,7 +646,7 @@ export async function listIssuesOrPulls(
     milestone?: string
   }
 ): Promise<GitHubIssuePage> {
-  const safePerPage = Math.min(100, Math.max(1, Math.floor(perPage)))
+  const safePerPage = searchPageSize(perPage, 100)
   const maxPage = Math.max(1, Math.floor(1000 / safePerPage))
   const safePage = Math.min(maxPage, Math.max(1, Math.floor(page)))
   if (Math.floor(page) > maxPage) {
@@ -812,11 +846,8 @@ export async function listWorkflowJobs(
   fullName: string,
   runId: number
 ): Promise<ActionJob[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/actions/runs/${Math.floor(runId)}/jobs?per_page=100`,
-    { requireToken: false }
-  )
-  return Array.isArray(data.jobs) ? data.jobs.map(mapJob) : []
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/actions/runs/${Math.floor(runId)}/jobs`, "jobs")
+  return data.map(mapJob)
 }
 
 /** 获取 Job 日志（纯文本） */
@@ -903,10 +934,8 @@ function mapWorkflow(data: any): ActionWorkflow {
 export async function listWorkflows(
   fullName: string
 ): Promise<ActionWorkflow[]> {
-  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/actions/workflows?per_page=100`, {
-    requireToken: false,
-  })
-  return Array.isArray(data.workflows) ? data.workflows.map(mapWorkflow) : []
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/actions/workflows`, "workflows")
+  return data.map(mapWorkflow)
 }
 
 /** 手动触发工作流（workflow_dispatch）
@@ -949,11 +978,8 @@ export async function listArtifacts(
   fullName: string,
   runId: number
 ): Promise<ActionArtifact[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/actions/runs/${Math.floor(runId)}/artifacts?per_page=100`,
-    { requireToken: false }
-  )
-  return Array.isArray(data.artifacts) ? data.artifacts.map(mapArtifact) : []
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/actions/runs/${Math.floor(runId)}/artifacts`, "artifacts")
+  return data.map(mapArtifact)
 }
 
 /** 统计某个运行的工件数量（列表页标识用：只取 total_count，不拉取明细） */
@@ -1447,44 +1473,39 @@ export async function commitRepoFileToNewBranchAndPr(
   const newBranch = input.newBranch.trim().replace(/^refs\/heads\//, "")
   if (!baseBranch || !newBranch) throw new Error("请填写源分支与新分支名称")
   if (baseBranch === newBranch) throw new Error("新分支名称不能与当前分支相同")
+  if (!input.isNew && !input.sha) throw new Error("缺少编辑基线，请先重新加载文件")
   // 1. 获取基准分支最新 Commit SHA
   const refData = await ghFetch(
     `/repos/${encodeRepo(fullName)}/git/ref/heads/${encodeGitRefPath(baseBranch)}`
   )
   const baseSha = String(refData?.object?.sha || "")
   if (!baseSha) throw new Error(`无法读取基准分支「${baseBranch}」的最新提交 SHA`)
-  // 2. 创建新分支（若此前中途失败已创建过同 SHA 分支则幂等复用）
   try {
     await createRepoBranch(fullName, newBranch, baseSha)
   } catch (e: any) {
-    if (e?.status === 422 && /already exists/i.test(String(e?.message || ""))) {
-      const existingRef = await ghFetch(
-        `/repos/${encodeRepo(fullName)}/git/ref/heads/${encodeGitRefPath(newBranch)}`
-      ).catch(() => null)
-      if (String(existingRef?.object?.sha || "") !== baseSha) {
-        throw new Error(`远端已存在同名分支「${newBranch}」，请更换新分支名称`)
-      }
-    } else {
-      throw e
-    }
+    throw new Error(`新分支「${newBranch}」未确认创建，请核对同名分支，不会复用或覆盖：${e?.message || e}`)
   }
   // 3. 在新分支上提交文件改动
-  if (input.isNew) {
-    await createRepoTextFile(fullName, {
-      path: input.path,
-      branch: newBranch,
-      text: input.text,
-      message: input.commitMessage,
-    })
-  } else {
-    const fileSha = input.sha || (await probeRepoFileSha(fullName, newBranch, input.path)) || ""
-    await saveRepoTextFile(fullName, {
-      path: input.path,
-      branch: newBranch,
-      sha: fileSha,
-      text: input.text,
-      message: input.commitMessage,
-    })
+  try {
+    if (input.isNew) {
+      const sha = await createRepoTextFile(fullName, {
+        path: input.path,
+        branch: newBranch,
+        text: input.text,
+        message: input.commitMessage,
+      })
+      if (!sha) throw new Error("缺少文件 SHA")
+    } else {
+      await saveRepoTextFile(fullName, {
+        path: input.path,
+        branch: newBranch,
+        sha: input.sha!,
+        text: input.text,
+        message: input.commitMessage,
+      })
+    }
+  } catch (e: any) {
+    throw new Error(`分支「${newBranch}」已创建，文件提交未确认，请先核对该分支的 ${input.path}：${e?.message || e}`)
   }
   // 4. 创建指向原分支的 Pull Request
   const pullRequest = await createPullRequest(fullName, {
@@ -1492,6 +1513,8 @@ export async function commitRepoFileToNewBranchAndPr(
     body: input.prBody?.trim() || `通过 scriptgit 编辑 \`${input.path}\` 发起的改动。`,
     head: newBranch,
     base: baseBranch,
+  }).catch((e: any) => {
+    throw new Error(`文件已提交到「${newBranch}」，PR 未确认。请先查已有 PR，若不存在仅需从此分支向「${baseBranch}」提 PR：${e?.message || e}`)
   })
   return { branchName: newBranch, pullRequest }
 }
@@ -1561,11 +1584,11 @@ export interface GitHubProfile {
 export async function searchRepositories(
   query: string,
   page = 1,
-  perPage = 30
+  perPage = 25
 ): Promise<{ repos: GitHubRepo[]; total: number; hasMore: boolean }> {
   const q = query.trim()
   if (!q) return { repos: [], total: 0, hasMore: false }
-  const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const safePerPage = searchPageSize(perPage, 50)
   const maxPage = Math.max(1, Math.floor(1000 / safePerPage))
   const rawPage = Math.max(1, Math.floor(page))
   if (rawPage > maxPage) return { repos: [], total: 0, hasMore: false }
@@ -1588,11 +1611,11 @@ export async function searchAccounts(
   query: string,
   kind: "user" | "org",
   page = 1,
-  perPage = 30
+  perPage = 25
 ): Promise<{ items: GitHubAccountSummary[]; total: number; hasMore: boolean }> {
   const q = query.trim()
   if (!q) return { items: [], total: 0, hasMore: false }
-  const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const safePerPage = searchPageSize(perPage, 50)
   const maxPage = Math.max(1, Math.floor(1000 / safePerPage))
   const rawPage = Math.max(1, Math.floor(page))
   if (rawPage > maxPage) return { items: [], total: 0, hasMore: false }
@@ -2153,6 +2176,9 @@ export async function renameRepoFile(
   if (!source || source.type !== "file") {
     throw new Error("原路径不是普通文件，无法重命名")
   }
+  if (!source.sha || (input.oldSha && source.sha !== input.oldSha)) {
+    throw new Error("源文件已更新或版本未知，请刷新核对后重命名")
+  }
   const expectedSize = Number(source.size || 0)
   if (expectedSize > 20 * 1024 * 1024) {
     throw new Error("文件超过 20 MB，不支持通过 REST API 在线重命名")
@@ -2179,6 +2205,8 @@ export async function renameRepoFile(
     branch: input.branch,
     base64Content: base64,
     message: input.message.trim(),
+  }).catch((e: any) => {
+    throw new Error(`目标「${input.newPath}」创建未确认，未删除原文件，请核对后再试：${e?.message || e}`)
   })
   if (!newSha) {
     throw new Error("目标文件创建未返回有效 SHA，已中止删除原文件")
@@ -2186,8 +2214,10 @@ export async function renameRepoFile(
   await deleteRepoFile(fullName, {
     path: input.oldPath,
     branch: input.branch,
-    sha: String(source.sha || input.oldSha || ""),
+    sha: source.sha,
     message: input.message.trim(),
+  }).catch((e: any) => {
+    throw new Error(`已创建「${input.newPath}」，「${input.oldPath}」删除未确认。请刷新核对两个路径，不要重复移动：${e?.message || e}`)
   })
 }
 
@@ -2373,10 +2403,7 @@ export async function getRepoCommit(
   fullName: string,
   sha: string
 ): Promise<GitHubCommitDetail> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/commits/${encodeGitRefPath(sha)}`,
-    { requireToken: false }
-  )
+  const { first: data, rows } = await collectPages(`/repos/${encodeRepo(fullName)}/commits/${encodeGitRefPath(sha)}`, "files", false, 30)
   const base = mapCommitSummary(data)
   return {
     ...base,
@@ -2385,7 +2412,7 @@ export async function getRepoCommit(
       additions: Number(data.stats?.additions || 0),
       deletions: Number(data.stats?.deletions || 0),
     },
-    files: Array.isArray(data.files) ? data.files.map(mapCommitFile) : [],
+    files: rows.map(mapCommitFile),
   }
 }
 
@@ -2417,33 +2444,25 @@ export async function updateIssueState(
   return mapIssue(data)
 }
 
-/** 拉取 PR 改动文件列表（自动分页拉全，最多 10 页 1000 个文件） */
+/** 拉取 PR 改动文件列表（GitHub 最多返回 3000 个文件） */
 export async function listPullFiles(
   fullName: string,
   number: number
 ): Promise<GitHubCommitFile[]> {
-  const all: GitHubCommitFile[] = []
-  const perPage = 100
-  for (let page = 1; page <= 10; page++) {
-    const data = await ghFetch(
-      `/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/files?per_page=${perPage}&page=${page}`,
-      { requireToken: false }
-    )
-    if (!Array.isArray(data)) break
-    all.push(...data.map(mapCommitFile))
-    if (data.length < perPage) break
-  }
-  return all
+  const { rows } = await collectPages(`/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/files`, undefined, false, 30)
+  return rows.map(mapCommitFile)
 }
 
 /** 合并 Pull Request */
 export async function mergePullRequest(
   fullName: string,
   number: number,
-  mergeMethod: "merge" | "squash" | "rebase" = "merge",
+  mergeMethod: "merge" | "squash" | "rebase",
+  expectedHead: string,
   commitTitle?: string
 ): Promise<{ sha: string; merged: boolean; message: string }> {
-  const body: Record<string, unknown> = { merge_method: mergeMethod }
+  if (!expectedHead) throw new Error("请先刷新 PR 并核对提交版本")
+  const body: Record<string, unknown> = { merge_method: mergeMethod, sha: expectedHead }
   if (commitTitle?.trim()) body.commit_title = commitTitle.trim()
   const data = await ghFetch(
     `/repos/${encodeRepo(fullName)}/pulls/${number}/merge`,
@@ -2452,7 +2471,7 @@ export async function mergePullRequest(
   return {
     sha: String(data?.sha || ""),
     merged: !!data?.merged,
-    message: String(data?.message || "已合并"),
+    message: String(data?.message || (data?.merged ? "已合并" : "GitHub 未确认合并")),
   }
 }
 
@@ -3353,11 +3372,11 @@ export async function searchRepoCode(
   fullName: string,
   query: string,
   page = 1,
-  perPage = 30
+  perPage = 25
 ): Promise<{ items: GitHubCodeSearchHit[]; total: number; hasMore: boolean }> {
   const q = query.trim()
   if (!q) return { items: [], total: 0, hasMore: false }
-  const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)))
+  const safePerPage = searchPageSize(perPage, 50)
   const maxPage = Math.max(1, Math.floor(1000 / safePerPage))
   const rawPage = Math.max(1, Math.floor(page))
   if (rawPage > maxPage) return { items: [], total: 0, hasMore: false }
@@ -3508,10 +3527,7 @@ export async function listIssueReactions(
   fullName: string,
   number: number
 ): Promise<GitHubReaction[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}/reactions?per_page=100`,
-    { requireToken: false }
-  )
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/issues/${Math.floor(number)}/reactions`)
   return Array.isArray(data) ? data.map(mapReaction) : []
 }
 
@@ -3545,10 +3561,7 @@ export async function listCommentReactions(
   fullName: string,
   commentId: number
 ): Promise<GitHubReaction[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/issues/comments/${Math.floor(commentId)}/reactions?per_page=100`,
-    { requireToken: false }
-  )
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/issues/comments/${Math.floor(commentId)}/reactions`)
   return Array.isArray(data) ? data.map(mapReaction) : []
 }
 
@@ -3701,10 +3714,7 @@ export async function listPullReviews(
   fullName: string,
   number: number
 ): Promise<GitHubPullReview[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/reviews?per_page=100`,
-    { requireToken: false }
-  )
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/reviews`)
   if (!Array.isArray(data)) return []
   return data.map((r: any) => ({
     id: Number(r?.id || 0),
@@ -3719,13 +3729,14 @@ export async function listPullReviews(
 export async function submitPullReview(
   fullName: string,
   number: number,
-  input: { event: GitHubPullReviewEvent; body?: string }
+  input: { event: GitHubPullReviewEvent; body?: string; commitId: string }
 ): Promise<GitHubPullReview> {
   const bodyText = (input.body || "").trim()
   if ((input.event === "REQUEST_CHANGES" || input.event === "COMMENT") && !bodyText) {
     throw new Error(input.event === "REQUEST_CHANGES" ? "请求修改需要填写具体说明" : "审查评论不能为空")
   }
-  const payload: Record<string, string> = { event: input.event }
+  if (!input.commitId) throw new Error("请先刷新 PR 并核对提交版本")
+  const payload: Record<string, string> = { event: input.event, commit_id: input.commitId }
   if (bodyText) payload.body = bodyText
   const data = await ghFetch(
     `/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/reviews`,
@@ -3764,11 +3775,7 @@ export async function listCommitCheckRuns(
   const cleanRef = ref.trim()
   if (!cleanRef) return []
   try {
-    const data = await ghFetch(
-      `/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(cleanRef)}/check-runs?per_page=50`,
-      { requireToken: false }
-    )
-    const runs = Array.isArray(data?.check_runs) ? data.check_runs : []
+    const { rows: runs } = await collectPages(`/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(cleanRef)}/check-runs`, "check_runs")
     return runs.map((c: any) => ({
       id: Number(c?.id || 0),
       name: String(c?.name || "Check"),
@@ -3799,6 +3806,21 @@ export async function createRepoBranch(
       sha: fromSha.trim(),
     },
   })
+}
+
+export async function verifyMergedBranch(fullName: string, branch: string, expectedSha: string): Promise<void> {
+  if (!expectedSha || !branch || branch.startsWith("refs/heads/")) throw new Error("无法核实合并时的源分支")
+  const base = `/repos/${encodeRepo(fullName)}`
+  const [repo, current] = await Promise.all([
+    ghFetch(base),
+    ghFetch(`${base}/branches/${encodeURIComponent(branch)}`),
+  ])
+  if (!repo?.default_branch || repo.default_branch === branch || current?.protected !== false) {
+    throw new Error("默认分支、受保护分支或保护状态未知，不可快捷删除")
+  }
+  if (current.name !== branch || current.commit?.sha !== expectedSha) {
+    throw new Error("源分支已变化，请在分支页面核对新提交")
+  }
 }
 
 /** 删除远端仓库的指定分支 */
@@ -3879,7 +3901,7 @@ export async function getRepoTrafficSummary(fullName: string): Promise<GitHubTra
     ghFetch(`/repos/${encoded}/traffic/popular/referrers`),
     ghFetch(`/repos/${encoded}/traffic/popular/paths`),
   ])
-  if (viewsRes.status === "rejected" && clonesRes.status === "rejected") {
+  if (viewsRes.status === "rejected" && clonesRes.status === "rejected" && refRes.status === "rejected" && pathsRes.status === "rejected") {
     throw viewsRes.reason || clonesRes.reason
   }
   const viewsData = viewsRes.status === "fulfilled" ? viewsRes.value : null
@@ -3887,8 +3909,8 @@ export async function getRepoTrafficSummary(fullName: string): Promise<GitHubTra
   const refData = refRes.status === "fulfilled" && Array.isArray(refRes.value) ? refRes.value : []
   const pathData = pathsRes.status === "fulfilled" && Array.isArray(pathsRes.value) ? pathsRes.value : []
   return {
-    viewsTotal: Number(viewsData?.count || 0),
-    viewsUniques: Number(viewsData?.uniques || 0),
+    viewsTotal: viewsData?.count == null ? null : Number(viewsData.count),
+    viewsUniques: viewsData?.uniques == null ? null : Number(viewsData.uniques),
     viewsDaily: Array.isArray(viewsData?.views)
       ? viewsData.views.map((d: any) => ({
           timestamp: String(d?.timestamp || ""),
@@ -3896,8 +3918,8 @@ export async function getRepoTrafficSummary(fullName: string): Promise<GitHubTra
           uniques: Number(d?.uniques || 0),
         }))
       : [],
-    clonesTotal: Number(clonesData?.count || 0),
-    clonesUniques: Number(clonesData?.uniques || 0),
+    clonesTotal: clonesData?.count == null ? null : Number(clonesData.count),
+    clonesUniques: clonesData?.uniques == null ? null : Number(clonesData.uniques),
     clonesDaily: Array.isArray(clonesData?.clones)
       ? clonesData.clones.map((d: any) => ({
           timestamp: String(d?.timestamp || ""),
@@ -3905,6 +3927,8 @@ export async function getRepoTrafficSummary(fullName: string): Promise<GitHubTra
           uniques: Number(d?.uniques || 0),
         }))
       : [],
+    referrersUnavailable: refRes.status === "rejected" || !Array.isArray(refRes.value),
+    pathsUnavailable: pathsRes.status === "rejected" || !Array.isArray(pathsRes.value),
     referrers: refData.map((r: any) => ({
       referrer: String(r?.referrer || ""),
       count: Number(r?.count || 0),
@@ -4065,9 +4089,7 @@ export async function listUserEvents(
 
 /** 列出仓库可指派的协作者（Assignees） */
 export async function listRepoAssignees(fullName: string): Promise<GitHubActor[]> {
-  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/assignees?per_page=100`, {
-    requireToken: false,
-  })
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/assignees`)
   if (!Array.isArray(data)) return []
   return data.map((u: any) => mapActor(u)).filter((a: GitHubActor) => a.login)
 }
@@ -4090,10 +4112,7 @@ export async function listRepoMilestones(
   fullName: string,
   state: "open" | "closed" | "all" = "open"
 ): Promise<GitHubMilestone[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/milestones?state=${state}&per_page=100`,
-    { requireToken: false }
-  )
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/milestones?state=${state}`)
   return Array.isArray(data) ? data.map(mapMilestone) : []
 }
 
@@ -4297,6 +4316,7 @@ export async function getRepoDiscussion(
             category { id name emoji isAnswerable }
             author { login avatarUrl }
             comments(first: 100) {
+              pageInfo { hasNextPage }
               totalCount
               nodes {
                 id
@@ -4307,6 +4327,7 @@ export async function getRepoDiscussion(
                 viewerHasUpvoted
                 author { login avatarUrl }
                 replies(first: 50) {
+                  pageInfo { hasNextPage }
                   nodes {
                     id
                     body
@@ -4367,6 +4388,8 @@ export async function getRepoDiscussion(
       avatarUrl: String(d.author?.avatarUrl || ""),
     },
     commentsCount: Number(d.comments?.totalCount || comments.length),
+    partialReplies: Boolean(d.comments?.pageInfo?.hasNextPage || d.comments?.totalCount > comments.length ||
+      commentNodes.some((c: any) => c?.replies?.pageInfo?.hasNextPage)),
     upvoteCount: Number(d.upvoteCount || 0),
     viewerHasUpvoted: Boolean(d.viewerHasUpvoted),
     answered: Boolean(d.answerChosenAt),
@@ -4454,10 +4477,7 @@ export async function listPullCommits(
   fullName: string,
   number: number
 ): Promise<GitHubCommitSummary[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/commits?per_page=100`,
-    { requireToken: false }
-  )
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/commits`, undefined, false, 3)
   return Array.isArray(data) ? data.map(mapCommitSummary) : []
 }
 
@@ -4466,10 +4486,7 @@ export async function listPullReviewComments(
   fullName: string,
   number: number
 ): Promise<GitHubPullReviewComment[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/comments?per_page=100`,
-    { requireToken: false }
-  )
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/pulls/${Math.floor(number)}/comments`)
   if (!Array.isArray(data)) return []
   return data.map((c: any) => ({
     id: Number(c?.id || 0),
@@ -4717,10 +4734,7 @@ export async function listCommitComments(
   fullName: string,
   sha: string
 ): Promise<GitHubCommitComment[]> {
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/commits/${encodeGitRefPath(sha)}/comments?per_page=100`,
-    { requireToken: false }
-  )
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/commits/${encodeGitRefPath(sha)}/comments`)
   if (!Array.isArray(data)) return []
   return data.map((c: any) => ({
     id: Number(c?.id || 0),
@@ -4968,7 +4982,7 @@ export async function updateRepoFeatureFlags(
 
 /** 列出仓库协作者 */
 export async function listRepoCollaborators(fullName: string): Promise<GitHubCollaborator[]> {
-  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/collaborators?per_page=100`)
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/collaborators`, undefined, true)
   if (!Array.isArray(data)) return []
   return data.map((u: any) => ({
     login: String(u?.login || ""),
@@ -5001,7 +5015,7 @@ export async function removeRepoCollaborator(fullName: string, username: string)
 
 /** 列出仓库 Webhooks */
 export async function listRepoWebhooks(fullName: string): Promise<GitHubWebhook[]> {
-  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/hooks?per_page=100`)
+  const { rows: data } = await collectPages(`/repos/${encodeRepo(fullName)}/hooks`, undefined, true)
   if (!Array.isArray(data)) return []
   return data.map((h: any) => ({
     id: Number(h?.id || 0),
@@ -5051,8 +5065,7 @@ export async function deleteRepoWebhook(fullName: string, hookId: number): Promi
 
 /** 列出仓库 Actions Variables（明文变量） */
 export async function listRepoActionsVariables(fullName: string): Promise<GitHubActionsVariable[]> {
-  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/actions/variables?per_page=100`)
-  const list = Array.isArray(data?.variables) ? data.variables : []
+  const { rows: list } = await collectPages(`/repos/${encodeRepo(fullName)}/actions/variables`, "variables", true)
   return list.map((v: any) => ({
     name: String(v?.name || ""),
     value: String(v?.value || ""),
@@ -5095,8 +5108,7 @@ export async function deleteRepoActionsVariable(fullName: string, name: string):
 
 /** 列出仓库 Actions Secrets 名称（只读名称与更新时间，GitHub 不回传明文） */
 export async function listRepoActionsSecrets(fullName: string): Promise<GitHubActionsSecret[]> {
-  const data = await ghFetch(`/repos/${encodeRepo(fullName)}/actions/secrets?per_page=100`)
-  const list = Array.isArray(data?.secrets) ? data.secrets : []
+  const { rows: list } = await collectPages(`/repos/${encodeRepo(fullName)}/actions/secrets`, "secrets", true)
   return list.map((s: any) => ({
     name: String(s?.name || ""),
     updatedAt: String(s?.updated_at || ""),

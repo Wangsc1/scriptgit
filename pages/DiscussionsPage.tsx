@@ -467,7 +467,7 @@ function DiscussionDetailPage({
           <Section
             header={
               <HStack alignment="center">
-                <Text>回复（{detail.comments.length}）</Text>
+                <Text>回复（{detail.comments.length}{detail.partialReplies ? "+" : ""}）</Text>
                 <Spacer />
                 {canInteract && !detail.closed ? (
                   <Button title="回复" action={() => void handleReply()} />
@@ -475,6 +475,10 @@ function DiscussionDetailPage({
               </HStack>
             }
           >
+            {detail.partialReplies ? (
+              <Button title="仅展示前 100 条评论及各前 50 条回复，查看完整讨论"
+                action={() => void Safari.openURL(detail.url || `https://github.com/${fullName}/discussions/${number}`)} />
+            ) : null}
             {detail.comments.length === 0 ? (
               <Text foregroundStyle={COLOR_SECONDARY_LABEL}>暂无回复</Text>
             ) : (

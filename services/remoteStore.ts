@@ -24,6 +24,7 @@ const KEYS = {
   cachedNotifications: PREFIX + "cachedNotifications",
   cachedNotificationActivities: PREFIX + "cachedNotificationActivities",
   searchHistory: PREFIX + "searchHistory",
+  widgetUnread: PREFIX + "widgetUnread",
   widgetLastBgSyncAt: PREFIX + "widgetLastBgSyncAt",
 } as const
 
@@ -65,9 +66,9 @@ function setCached(key: string, value: unknown, sig?: string): boolean {
     memCache.set(key, value)
     return false
   }
+  if (Storage.set(key, value) === false) throw new Error("本地存储写入失败，请检查可用空间后重试")
   memCache.set(key, value)
   if (sig !== undefined) lastWriteSig.set(key, sig)
-  Storage.set(key, value)
   return true
 }
 
@@ -245,8 +246,8 @@ export function writeCachedRepos(repos: GitHubRepo[]): boolean {
   const changed = writeRepoList(KEYS.cachedRepos, repos)
   const now = Date.now()
   if (changed || now - lastPersistedReposAt > 5 * 60_000) {
-    lastPersistedReposAt = now
     setCached(KEYS.cachedReposAt, now)
+    lastPersistedReposAt = now
   } else {
     memCache.set(KEYS.cachedReposAt, now)
   }
@@ -415,6 +416,7 @@ export function readCachedNotifications(): GitHubNotification[] {
 export function writeCachedNotifications(items: GitHubNotification[]): boolean {
   if (!memCache.has(KEYS.cachedNotifications)) readCachedNotifications()
   const changed = setCached(KEYS.cachedNotifications, items, notificationsSignature(items))
+  if (changed) Storage.remove(KEYS.widgetUnread)
   scheduleNotificationsUnreadNotify()
   return changed
 }
@@ -471,9 +473,11 @@ export function clearSearchHistory(): void {
   removeCached(KEYS.searchHistory)
 }
 
-/** 清空所有本地缓存快照与收藏（例如退出登录或切换账号时调用） */
-export function clearRemoteCaches(): void {
+const preferences = new Set([KEYS.pinnedRepos, KEYS.bookmarkedRepos, KEYS.pinnedGists, KEYS.bookmarkedGists, KEYS.searchHistory])
+
+export function clearRemoteCaches(keepPreferences = false): void {
   for (const key of Object.values(KEYS)) {
+    if (keepPreferences && preferences.has(key)) continue
     removeCached(key)
   }
   lastPersistedReposAt = 0

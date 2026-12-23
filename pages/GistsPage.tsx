@@ -430,6 +430,8 @@ export function GistsPage() {
   const [oldest, setOldest] = useState(false)
   const [page, setPage] = useState(() => cachedPagination("gists")?.page ?? 1)
   const [hasMore, setHasMore] = useState(() => cachedPagination("gists")?.hasMore ?? false)
+  const [starPage, setStarPage] = useState(() => cachedPagination("gists")?.starPage ?? 1)
+  const [hasMoreStars, setHasMoreStars] = useState(() => cachedPagination("gists")?.hasMoreStars ?? false)
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -462,6 +464,8 @@ export function GistsPage() {
       const cursor = cachedPagination("gists")
       setPage(cursor?.page ?? 1)
       setHasMore(cursor?.hasMore ?? false)
+      setStarPage(cursor?.starPage ?? 1)
+      setHasMoreStars(cursor?.hasMoreStars ?? false)
       setMyGists(readCachedGists())
       setStarredGists(readCachedStarredGists())
       setBookmarked(readBookmarkedGists())
@@ -483,6 +487,7 @@ export function GistsPage() {
       setCreateBusy(false)
       setCreateError(null)
       setQuery("")
+      setFilter("all")
       inFlightRef.current = false
       lastTokenPresentRef.current = hasToken()
       setLoading(false)
@@ -515,6 +520,7 @@ export function GistsPage() {
       setMyGists([])
       setStarredGists([])
       setHasMore(false)
+      setHasMoreStars(false)
       setError(null)
       setLoading(false)
       return
@@ -535,16 +541,18 @@ export function GistsPage() {
         setPage(1)
         setHasMore(mineRes.value.hasMore)
         try { writeCachedGists(mineRes.value.gists) } catch { /* 忽略 */ }
-      } else {
-        throw mineRes.reason
       }
       if (starredRes.status === "fulfilled") {
         setStarredGists(starredRes.value.gists)
+        setStarPage(1)
+        setHasMoreStars(starredRes.value.hasMore)
         try { writeCachedStarredGists(starredRes.value.gists) } catch { /* 忽略 */ }
       }
       setBookmarked(readBookmarkedGists())
       setPinned(readPinnedGists())
-      markChannelSynced("gists", { page: 1, hasMore: mineRes.value.hasMore })
+      if (mineRes.status === "rejected") throw mineRes.reason
+      if (starredRes.status === "rejected") throw starredRes.reason
+      markChannelSynced("gists", { page: 1, hasMore: mineRes.value.hasMore, starPage: 1, hasMoreStars: starredRes.value.hasMore })
       if (warm) warmHomeGists(mineRes.value.gists, readCachedStarredGists())
     } catch (e: any) {
       if (aliveRef.current && seq === reqRef.current) setError(String(e?.message || e))
@@ -555,26 +563,42 @@ export function GistsPage() {
     }
   }
 
-  async function loadMoreGists() {
-    if (!isCurrent() || inFlightRef.current || isPreloadInFlight("gists") || loadingMore || !hasMore || !hasToken()) return
+  async function loadMoreGists(stars = false) {
+    if (!isCurrent() || inFlightRef.current || isPreloadInFlight("gists") || loadingMore || !hasToken()) return
+    if (!(stars ? hasMoreStars : hasMore)) return
     const seq = ++loadMoreReqRef.current
     setLoadingMore(true)
+    const finish = beginPageSync("gists")
     try {
-      const nextPage = page + 1
-      const res = await listMyGists(nextPage, 50)
-      if (!aliveRef.current || seq !== loadMoreReqRef.current) return
-      markChannelSynced("gists", { page: nextPage, hasMore: res.hasMore })
-      setPage(nextPage)
-      setHasMore(res.hasMore)
-      setMyGists((prev) => {
+      const nextPage = (stars ? starPage : page) + 1
+      const res = await (stars ? listStarredGists : listMyGists)(nextPage, 50)
+      if (!isCurrent() || seq !== loadMoreReqRef.current) return
+      const cursor = { page, hasMore, starPage, hasMoreStars }
+      if (stars) {
+        cursor.starPage = nextPage
+        cursor.hasMoreStars = res.hasMore
+        setStarPage(nextPage)
+        setHasMoreStars(res.hasMore)
+      } else {
+        cursor.page = nextPage
+        cursor.hasMore = res.hasMore
+        setPage(nextPage)
+        setHasMore(res.hasMore)
+      }
+      markChannelSynced("gists", cursor)
+      const update = stars ? setStarredGists : setMyGists
+      const save = stars ? writeCachedStarredGists : writeCachedGists
+      update((prev) => {
         if (!isCurrent() || seq !== loadMoreReqRef.current) return prev
-        const next = prev.concat(res.gists.filter((g) => !prev.some((p) => p.id === g.id)))
-        try { writeCachedGists(next) } catch { /* 忽略 */ }
+        const next = mergeGists(prev, res.gists)
+        try { save(next) } catch { /* 保留内存列表 */ }
         return next
       })
+      setRenderLimit(n => n + 50)
     } catch (e: any) {
       if (aliveRef.current && seq === loadMoreReqRef.current) showToast("加载更多失败：" + String(e?.message || e), "error")
     } finally {
+      finish()
       if (aliveRef.current && seq === loadMoreReqRef.current) setLoadingMore(false)
     }
   }
@@ -750,11 +774,13 @@ export function GistsPage() {
   }
 
   function handleTogglePin(gist: GitHubGist) {
-    const next = togglePinnedGist(gist.id)
-    setPinned(next)
-    const nowPinned = next.includes(gist.id)
-    const name = gist.files[0]?.filename || gist.id.slice(0, 8)
-    showToast(nowPinned ? `已置顶 ${name}` : `已取消置顶 ${name}`, "success")
+    try {
+      const next = togglePinnedGist(gist.id)
+      setPinned(next)
+      const nowPinned = next.includes(gist.id)
+      const name = gist.files[0]?.filename || gist.id.slice(0, 8)
+      showToast(nowPinned ? `已置顶 ${name}` : `已取消置顶 ${name}`, "success")
+    } catch { showToast("置顶状态保存失败，请重试", "error") }
   }
 
   async function handleUnstar(gist: GitHubGist) {
@@ -776,14 +802,21 @@ export function GistsPage() {
     }
   }
 
+  function removeLocalEntry(key: string) {
+    try {
+      setBookmarked(removeBookmarkedGist(key))
+      setPinned(removePinnedGist(key))
+      return true
+    } catch { return false }
+  }
+
   async function confirmDeleteOrRemove() {
     const target = pendingDelete
     setPendingDelete(null)
     if (!target) return
     const isExternalOnly = !myGistSet.has(target.id)
     if (isExternalOnly) {
-      setBookmarked(removeBookmarkedGist(target.id))
-      setPinned(removePinnedGist(target.id))
+      if (!removeLocalEntry(target.id)) return showToast("本地移除未完成，请重试", "error")
       showToast("已从列表移除", "success")
       return
     }
@@ -801,8 +834,8 @@ export function GistsPage() {
         try { writeCachedStarredGists(nextStarred) } catch { /* 忽略 */ }
         return nextStarred
       })
-      setBookmarked(removeBookmarkedGist(target.id))
-      setPinned(removePinnedGist(target.id))
+      const removed = removeLocalEntry(target.id)
+      if (!removed) return showToast("Gist 已删除，本地收藏清理未完成", "warning")
       showToast("已删除 Gist", "success")
     } catch (e: any) {
       if (isCurrent()) showToast("删除失败：" + String(e?.message || e), "error")
@@ -814,9 +847,11 @@ export function GistsPage() {
   const configured = hasToken()
   const hasAnyGists = stats.myCount > 0 || stats.starredCount > 0
 
+  const moreMine = filter !== "starred" && hasMore
+  const moreStars = (filter === "starred" || filter === "pinned") && hasMoreStars
   const listOrder = (
     <ListOrder
-      title={`${filter === "starred" ? "星标 Gist" : filter === "pinned" ? "置顶 Gist" : filter === "secret" ? "私密 Gist" : "我的 Gist"}（${visibleGists.length}）`}
+      title={`${filter === "starred" ? "星标 Gist" : filter === "pinned" ? "置顶 Gist" : filter === "secret" ? "私密 Gist" : "我的 Gist"}（${visibleGists.length}${moreMine || moreStars ? "+" : ""}）`}
       loading={loading}
       oldest={oldest}
       onToggle={() => { setOldest((v) => !v); setRenderLimit(30) }}
@@ -882,8 +917,7 @@ export function GistsPage() {
                   try { writeCachedStarredGists(next) } catch { /* 忽略 */ }
                   return next
                 })
-                setBookmarked(removeBookmarkedGist(deletedId))
-                setPinned(removePinnedGist(deletedId))
+                if (!removeLocalEntry(deletedId)) showToast("已删除，本地收藏清理未完成", "warning")
               }}
               onStarChanged={(targetId, nowStarred, nextGist) => {
                 if (!isCurrent()) return
@@ -1063,16 +1097,14 @@ export function GistsPage() {
         <Section
           header={!hasAnyGists || error ? listOrder : undefined}
           footer={
-            filter === "all" && hasMore ? (
-              <HStack frame={{ maxWidth: "infinity" }}>
-                <Spacer />
-                <Button
-                  title={loadingMore ? "加载中…" : "加载更多 Gist"}
-                  disabled={loadingMore}
-                  action={() => void loadMoreGists()}
-                />
-                <Spacer />
-              </HStack>
+            moreMine || moreStars ? (
+              <VStack spacing={6} frame={{ maxWidth: "infinity" }}>
+                <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>数量和筛选仅统计已加载的 Gist</Text>
+                {moreMine ? <Button title={loadingMore ? "加载中…" : "加载更多 Gist"}
+                  disabled={loadingMore} action={() => void loadMoreGists()} /> : null}
+                {moreStars ? <Button title="加载更多星标 Gist" disabled={loadingMore}
+                  action={() => void loadMoreGists(true)} /> : null}
+              </VStack>
             ) : undefined
           }
         >

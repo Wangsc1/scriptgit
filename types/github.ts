@@ -597,14 +597,16 @@ export interface GitHubTrafficPath {
 }
 
 export interface GitHubTrafficSummary {
-  viewsTotal: number
-  viewsUniques: number
+  viewsTotal: number | null
+  viewsUniques: number | null
   viewsDaily: GitHubTrafficDay[]
-  clonesTotal: number
-  clonesUniques: number
+  clonesTotal: number | null
+  clonesUniques: number | null
   clonesDaily: GitHubTrafficDay[]
   referrers: GitHubTrafficReferrer[]
   paths: GitHubTrafficPath[]
+  referrersUnavailable: boolean
+  pathsUnavailable: boolean
 }
 
 export interface GitHubContributionDay {
@@ -691,6 +693,7 @@ export interface GitHubDiscussionComment {
 }
 
 export interface GitHubDiscussionDetail extends GitHubDiscussionSummary {
+  partialReplies?: boolean
   body: string
   comments: GitHubDiscussionComment[]
 }

@@ -53,6 +53,7 @@ import {
   deleteRepoBranch,
   deleteRepoLabel,
   getIssueOrPull,
+  verifyMergedBranch,
   getRepo,
   listCommentReactions,
   listCommitCheckRuns,
@@ -395,6 +396,11 @@ export function GitHubItemDetailPage({
   )
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
+  const tabRef = useRef(prTab)
+  const reviewHead = useRef<string | undefined>(undefined)
+  const [filesError, setFilesError] = useState<string | null>(null)
+  const [commitsError, setCommitsError] = useState<string | null>(null)
+  const tabRequest = useRef({ files: 0, commits: 0 })
   const pendingReactionsRef = useRef<Set<string>>(new Set())
 
   async function load(): Promise<GitHubIssueItem | null> {
@@ -407,6 +413,16 @@ export function GitHubItemDetailPage({
         listIssueReactions(fullName, number).catch(() => [] as GitHubReaction[]),
       ])
       if (!aliveRef.current || seq !== loadSeqRef.current) return null
+      if (nextItem.isPullRequest && (!nextItem.headSha || nextItem.headSha !== item?.headSha || nextItem.number !== item?.number)) {
+        setPrFiles([])
+        setPrCommits([])
+        setPrFilesLoaded(false)
+        setPrCommitsLoaded(false)
+        setPrReviewComments([])
+        setPrChecks([])
+        setFilesError(null)
+        setCommitsError(null)
+      }
       setItem(nextItem)
       setComments(nextComments)
       setIssueReactions(nextIssueReactions)
@@ -450,22 +466,8 @@ export function GitHubItemDetailPage({
         })
       }
 
-      if (nextItem.isPullRequest && prTab === "files") {
-        const [files, revComments] = await Promise.all([
-          listPullFiles(fullName, number),
-          listPullReviewComments(fullName, number).catch(() => [] as GitHubPullReviewComment[]),
-        ])
-        if (aliveRef.current && seq === loadSeqRef.current) {
-          setPrFiles(files)
-          setPrReviewComments(revComments)
-          setPrFilesLoaded(true)
-        }
-      } else if (nextItem.isPullRequest && prTab === "commits") {
-        const commits = await listPullCommits(fullName, number)
-        if (aliveRef.current && seq === loadSeqRef.current) {
-          setPrCommits(commits)
-          setPrCommitsLoaded(true)
-        }
+      if (nextItem.isPullRequest && tabRef.current !== "discussion") {
+        await fetchPrTab(tabRef.current, seq, nextItem.headSha)
       }
       return nextItem
     } catch (e: any) {
@@ -483,34 +485,52 @@ export function GitHubItemDetailPage({
     }
   }, [fullName, number])
 
-  async function handlePrTabChange(next: "discussion" | "commits" | "files") {
-    setPrTab(next)
-    const seq = loadSeqRef.current
-    if (next === "files" && !prFilesLoaded) {
-      try {
-        const [files, revComments] = await Promise.all([
-          listPullFiles(fullName, number),
-          listPullReviewComments(fullName, number).catch(() => [] as GitHubPullReviewComment[]),
-        ])
-        if (aliveRef.current && seq === loadSeqRef.current) {
-          setPrFiles(files)
-          setPrReviewComments(revComments)
-          setPrFilesLoaded(true)
-        }
-      } catch (e: any) {
-        if (aliveRef.current && seq === loadSeqRef.current) showToast("加载 PR 文件改动失败：" + String(e?.message || e), "error")
+  async function fetchPrTab(tab: "commits" | "files", seq: number, head?: string) {
+    const request = ++tabRequest.current[tab]
+    const current = () => aliveRef.current && seq === loadSeqRef.current && request === tabRequest.current[tab]
+    const setFailure = tab === "files" ? setFilesError : setCommitsError
+    setFailure(null)
+    try {
+      const [files, comments, commits] = await Promise.all([
+        tab === "files" ? listPullFiles(fullName, number) : [],
+        tab === "files" ? listPullReviewComments(fullName, number) : [],
+        tab === "commits" ? listPullCommits(fullName, number) : [],
+      ])
+      if (!current()) return
+      if (head && (await getIssueOrPull(fullName, number)).headSha !== head) {
+        throw new Error("PR 已更新，请下拉刷新后重新核对")
       }
-    } else if (next === "commits" && !prCommitsLoaded) {
-      try {
-        const list = await listPullCommits(fullName, number)
-        if (aliveRef.current && seq === loadSeqRef.current) {
-          setPrCommits(list)
-          setPrCommitsLoaded(true)
-        }
-      } catch (e: any) {
-        if (aliveRef.current && seq === loadSeqRef.current) showToast("加载 PR 提交失败：" + String(e?.message || e), "error")
+      if (!current()) return
+      if (tab === "files") {
+        setPrFiles(files)
+        setPrReviewComments(comments)
+        setPrFilesLoaded(true)
+      } else {
+        setPrCommits(commits)
+        setPrCommitsLoaded(true)
       }
+    } catch (e: any) {
+      if (!current()) return
+      if (tab === "files") setPrFilesLoaded(false)
+      else setPrCommitsLoaded(false)
+      setFailure(String(e?.message || e))
     }
+  }
+
+  function handlePrTabChange(next: typeof prTab) {
+    tabRef.current = next
+    setPrTab(next)
+    if (next !== "discussion" && !(next === "files" ? prFilesLoaded : prCommitsLoaded)) {
+      void fetchPrTab(next, loadSeqRef.current, item?.headSha)
+    }
+  }
+
+  async function verifyHead(expected?: string): Promise<string> {
+    if (!expected || expected !== item?.headSha || (await getIssueOrPull(fullName, number)).headSha !== expected) {
+      throw new Error("PR 版本已变化或无法核对，请刷新并重新审阅")
+    }
+    if (!aliveRef.current) throw new Error("页面已关闭")
+    return expected
   }
 
   async function handleComment(initialDraft = "") {
@@ -627,15 +647,20 @@ export function GitHubItemDetailPage({
       return
     }
     const targetBranch = (branchToDelete || item?.headRef || "").trim()
-    if (!targetBranch) return
-    const ok = await Dialog.confirm({
-      title: `删除源分支「${targetBranch}」？`,
-      message: "该 PR 已合并，可安全删除旧的功能分支。",
-      confirmLabel: "删除分支",
-    })
-    if (ok !== true) return
-    setBusyMessage(`正在删除分支 ${targetBranch}…`)
+    if (!targetBranch || !item.merged || item.headRef !== targetBranch || targetBranch === item.baseRef) return
+    const sha = item.headSha
+    if (!sha) return showToast("缺少已合并提交版本，不能删除", "warning")
+    setBusyMessage("正在核对源分支…")
     try {
+      await verifyMergedBranch(fullName, targetBranch, sha)
+      if (!aliveRef.current || !await Dialog.confirm({
+        title: `删除源分支「${targetBranch}」？`,
+        message: `${fullName} · ${sha}\n删除会移除远端分支。若有他人同时推送，请取消。`,
+        confirmLabel: "删除分支",
+      })) return
+      // GitHub 删除 ref 不提供条件写入，确认后再核对一次。
+      await verifyMergedBranch(fullName, targetBranch, sha)
+      if (!aliveRef.current) return
       await deleteRepoBranch(fullName, targetBranch)
       if (!aliveRef.current) return
       deleteRepoSnapshot(fullName)
@@ -688,7 +713,9 @@ export function GitHubItemDetailPage({
     if (ok !== true) return
     setBusyMessage("正在合并 Pull Request…")
     try {
-      await mergePullRequest(fullName, number, method)
+      const expected = await verifyHead(item.headSha)
+      const result = await mergePullRequest(fullName, number, method, expected)
+      if (!result.merged) throw new Error(result.message || "GitHub 未确认合并")
       if (!aliveRef.current) return
       deleteRepoSnapshot(fullName)
       showToast("PR 已合并", "success")
@@ -852,6 +879,7 @@ export function GitHubItemDetailPage({
   function openReviewSheet() {
     const me = (getVerifiedUser()?.login || "").toLowerCase()
     const isSelfPr = Boolean(me && item && item.author.login.toLowerCase() === me)
+    reviewHead.current = item?.headSha
     setReviewEvent(isSelfPr ? "COMMENT" : "APPROVE")
     setSheetError(null)
     setSheetSeq((s) => s + 1)
@@ -946,7 +974,9 @@ export function GitHubItemDetailPage({
     setSheetError(null)
     try {
       if (sheetMode === "review") {
+        const expected = await verifyHead(reviewHead.current)
         const created = await submitPullReview(fullName, number, {
+          commitId: expected,
           event: overridePayload?.reviewEvent ?? reviewEvent,
           body: overridePayload?.reviewBody ?? "",
         })
@@ -1517,8 +1547,20 @@ export function GitHubItemDetailPage({
             </Section>
           ) : null}
 
+          {item.isPullRequest && ((prTab === "commits" && prCommits.length >= 250) ||
+            (prTab === "files" && prFiles.length >= 3000)) ? (
+            <Section>
+              <Button title={`已达 API 上限（${prTab === "commits" ? "250 个提交" : "3000 个文件"}），在 GitHub 核对`}
+                action={() => void Safari.openURL(`https://github.com/${fullName}/pull/${number}/${prTab}`)} />
+            </Section>
+          ) : null}
           {item.isPullRequest && prTab === "commits" ? (
-            !prCommitsLoaded ? (
+            commitsError ? (
+              <Section>
+                <Text foregroundStyle={COLOR_RED}>{commitsError}</Text>
+                <Button title="重新加载" action={() => void load()} />
+              </Section>
+            ) : !prCommitsLoaded ? (
               <Section>
                 <HStack spacing={8}>
                   <ProgressView />
@@ -1556,7 +1598,12 @@ export function GitHubItemDetailPage({
               </Section>
             )
           ) : item.isPullRequest && prTab === "files" ? (
-            !prFilesLoaded ? (
+            filesError ? (
+              <Section>
+                <Text foregroundStyle={COLOR_RED}>{filesError}</Text>
+                <Button title="重新加载" action={() => void load()} />
+              </Section>
+            ) : !prFilesLoaded ? (
               <Section>
                 <HStack spacing={8}>
                   <ProgressView />

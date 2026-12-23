@@ -15,13 +15,12 @@ import {
   readCachedRepos,
   readCachedStarredRepos,
   readPinnedRepos,
-  writeCachedNotifications,
-  writeCachedRepos,
 } from "../services/remoteStore"
 
 const API_BASE = "https://api.github.com"
 const REFRESH_COOLDOWN_MS = 2 * 60_000
 const REFRESH_TIMEOUT_MS = 4_000
+const WIDGET_UNREAD_KEY = "gitgit.v2.widgetUnread"
 const WIDGET_SYNC_AT_KEY = "gitgit.v2.widgetLastBgSyncAt"
 
 export interface WidgetRepoEntry {
@@ -304,7 +303,7 @@ export function reloadWidgetsSafely(): void {
  * 加载小组件完整视图快照：
  * 1. 先立即读取本地缓存（我的仓库、星标仓库、关注仓库、置顶列表、通知缓存）；
  * 2. 若已配置 Token 且距上次刷新超过冷却期（2 分钟），静默并发拉取 Top 30 活跃仓库与未读通知（4 秒硬超时），
- *    成功则平滑回写本地缓存；失败/断网/超时无缝回退本地缓存，绝不阻塞或白屏。
+ *    只写入小组件专用摘要，不回写主应用列表；失败/断网/超时无缝回退本地缓存，绝不阻塞或白屏。
  */
 export async function loadWidgetSnapshot(options?: {
   allowNetwork?: boolean
@@ -318,13 +317,21 @@ export async function loadWidgetSnapshot(options?: {
   const starredRepos = readCachedStarredRepos()
   const bookmarkedRepos = readBookmarkedRepos()
   const pinnedFullNames = readPinnedRepos()
-  let notifications = readCachedNotifications()
+  const notifications = readCachedNotifications()
   const verifiedUser = getVerifiedUser()
   const token = getToken()
 
   let unreadCountOverride: number | null = null
   let hasMoreUnread = false
   let syncedLive = false
+  const unreadBaseline = notifications.filter(n => n.unread).map(n => n.id).join(",")
+  try {
+    const saved = Storage.get<{ baseline: string; count: number; more: boolean }>(WIDGET_UNREAD_KEY)
+    if (token && saved?.baseline === unreadBaseline) {
+      unreadCountOverride = saved.count
+      hasMoreUnread = saved.more
+    }
+  } catch { /* 使用应用缓存 */ }
 
   const lastFreshAt = Math.max(updatedAt, readLastBgSyncAt())
   const needNetworkRefresh = allowNetwork && Boolean(token) && Date.now() - lastFreshAt >= REFRESH_COOLDOWN_MS
@@ -357,7 +364,6 @@ export async function loadWidgetSnapshot(options?: {
       if (freshTop.length > 0 || myRepos.length === 0) {
         myRepos = mergeFreshTopRepos(myRepos, freshTop)
         updatedAt = Date.now()
-        try { writeCachedRepos(myRepos) } catch { /* 忽略 */ }
         didUpdate = true
       }
     }
@@ -366,15 +372,9 @@ export async function loadWidgetSnapshot(options?: {
       const unreadList: GitHubNotification[] = notifRes.data.map(mapRawNotification)
       unreadCountOverride = unreadList.length
       hasMoreUnread = Boolean(notifRes.link && /rel=["']?next["']?/i.test(notifRes.link)) || unreadList.length >= 50
-      const unreadIdSet = new Set(unreadList.map((n) => n.id))
-      const mergedNotifs: GitHubNotification[] = [
-        ...unreadList,
-        ...notifications
-          .filter((old) => !unreadIdSet.has(old.id))
-          .map((old) => (!hasMoreUnread && old.unread ? { ...old, unread: false } : old)),
-      ].slice(0, 50)
-      notifications = mergedNotifs
-      try { writeCachedNotifications(mergedNotifs) } catch { /* 忽略 */ }
+      try {
+        Storage.set(WIDGET_UNREAD_KEY, { baseline: unreadBaseline, count: unreadCountOverride, more: hasMoreUnread })
+      } catch { /* 只影响小组件离线回退 */ }
       didUpdate = true
     }
 

@@ -49,7 +49,7 @@ export type PreloadChannel = "repos" | "gists" | "notifications"
 interface ChannelState {
   inFlight: boolean
   completedAt: number
-  pagination?: { page: number; hasMore: boolean }
+  pagination?: { page: number; hasMore: boolean; starPage?: number; hasMoreStars?: boolean }
   pageRequest?: symbol
 }
 
@@ -246,7 +246,7 @@ async function warmTopGists(
 }
 
 /** 启动全局错峰预加载（幂等：同一 Token 在同一会话内不重复触发） */
-export async function startAppPreload(force = false, stagger = true, options: { homeLoadsRepos?: boolean } = {}): Promise<void> {
+export async function startAppPreload(force = false, stagger = true, options: { homeLoadsRepos?: boolean } = {}) {
   if (!hasToken()) return
   const token = getToken()
   if (!force && startedToken === token) return
@@ -256,6 +256,16 @@ export async function startAppPreload(force = false, stagger = true, options: { 
   // 让出首帧绘制，避免启动瞬间抢占 SwiftUI 首次布局
   if (stagger) await delay(80)
   if (seq !== runSeq) return
+
+  const channels = ["仓库", "星标仓库", "Gist", "星标 Gist", "消息"]
+  const completed: string[] = []
+  function persist(channel: string, write: () => boolean) {
+    try {
+      const changed = write()
+      completed.push(channel)
+      return changed
+    } catch { return false }
+  }
 
   const preloadRepos = async () => {
     if (shouldSkipPreload("repos", force)) return
@@ -268,30 +278,16 @@ export async function startAppPreload(force = false, stagger = true, options: { 
       if (seq !== runSeq) return
       const mine = mineRes.status === "fulfilled" ? mineRes.value : []
       const starred = starredRes.status === "fulfilled" ? starredRes.value : []
-      let changed = false
-      if (mineRes.status === "fulfilled") {
-        try {
-          if (writeCachedRepos(mine)) {
-            changed = true
-            if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
-              Widget.reloadAll()
-            }
-          }
-        } catch {
-          // 忽略缓存或小组件异常
-        }
+      const mineChanged = mineRes.status === "fulfilled" && persist("仓库", () => writeCachedRepos(mine))
+      const starsChanged = starredRes.status === "fulfilled" && persist("星标仓库", () => writeCachedStarredRepos(starred))
+      const changed = mineChanged || starsChanged
+      if (mineChanged) {
+        try { Widget.reloadAll() } catch { /* 小组件刷新不影响列表 */ }
       }
-      if (starredRes.status === "fulfilled") {
-        try {
-          if (writeCachedStarredRepos(starred)) changed = true
-        } catch {
-          /* 忽略 */
-        }
-      }
-      if (mineRes.status === "fulfilled" || starredRes.status === "fulfilled") {
+      if (completed.includes("仓库") && completed.includes("星标仓库")) {
         channelStates.repos.completedAt = Date.now()
-        if (changed) emit("repos")
       }
+      if (changed) emit("repos")
       if (mine.length > 0) {
         void warmTopRepos(mine, starred, seq, stagger)
       }
@@ -315,15 +311,25 @@ export async function startAppPreload(force = false, stagger = true, options: { 
       const starred = starredRes.status === "fulfilled" ? starredRes.value.gists : []
       let changed = false
       if (mineRes.status === "fulfilled") {
-        try { if (writeCachedGists(mine)) changed = true } catch { /* 忽略 */ }
+        if (persist("Gist", () => writeCachedGists(mine))) changed = true
       }
       if (starredRes.status === "fulfilled") {
-        try { if (writeCachedStarredGists(starred)) changed = true } catch { /* 忽略 */ }
+        if (persist("星标 Gist", () => writeCachedStarredGists(starred))) changed = true
       }
-      if (mineRes.status === "fulfilled") {
-        const prev = cachedPagination("gists")
-        if (prev?.hasMore !== mineRes.value.hasMore || prev?.page !== 1) changed = true
-        markChannelSynced("gists", { page: 1, hasMore: mineRes.value.hasMore })
+      const prev = cachedPagination("gists")
+      const mineOk = mineRes.status === "fulfilled" && completed.includes("Gist")
+      const starsOk = starredRes.status === "fulfilled" && completed.includes("星标 Gist")
+      if (mineOk || starsOk) {
+        const cursor = {
+          page: mineOk ? 1 : prev?.page ?? 1,
+          hasMore: mineOk ? mineRes.value.hasMore : prev?.hasMore ?? false,
+          starPage: starsOk ? 1 : prev?.starPage ?? 1,
+          hasMoreStars: starsOk ? starredRes.value.hasMore : prev?.hasMoreStars ?? false,
+        }
+        if (JSON.stringify(cursor) !== JSON.stringify(prev)) changed = true
+        channelStates.gists.pagination = cursor
+        if (mineOk && starsOk) markChannelSynced("gists", cursor)
+        else channelStates.gists.completedAt = 0
       }
       if (changed) emit("gists")
       if (mine.length > 0) {
@@ -342,9 +348,8 @@ export async function startAppPreload(force = false, stagger = true, options: { 
     try {
       const res = await listNotifications({ all: true, participating: false, page: 1, perPage: 50 })
       if (seq !== runSeq) return
-      const listChanged = (() => {
-        try { return writeCachedNotifications(res.notifications) } catch { return true }
-      })()
+      const listChanged = persist("消息", () => writeCachedNotifications(res.notifications))
+      if (!completed.includes("消息")) return
       const prev = cachedPagination("notifications")
       markChannelSynced("notifications", { page: 1, hasMore: res.hasMore })
       if (listChanged || prev?.hasMore !== res.hasMore || prev?.page !== 1) emit("notifications")
@@ -382,4 +387,5 @@ export async function startAppPreload(force = false, stagger = true, options: { 
   ) {
     startedToken = null
   }
+  return { completed, missing: channels.filter(name => !completed.includes(name)), cancelled: seq !== runSeq }
 }

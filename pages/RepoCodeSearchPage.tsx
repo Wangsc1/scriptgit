@@ -144,7 +144,7 @@ export function RepoCodeSearchPage({
     }
     setCodeError(null)
     try {
-      const res = await searchRepoCode(fullName, q, targetPage, 30)
+      const res = await searchRepoCode(fullName, q, targetPage, 25)
       if (!aliveRef.current || seq !== codeSearchSeqRef.current) return
       setCodeHits((prev) =>
         append

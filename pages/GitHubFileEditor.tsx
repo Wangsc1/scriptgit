@@ -196,7 +196,7 @@ export function GitHubFileEditor({
   const session = useMemo(() => new GitHubFileSession(file, branch), [])
   const effectiveReadOnly = readOnly || isTagRef || !!session.readOnlyReason
   const baselineTextRef = useRef<string>(file.text ?? "")
-  const [createdSha, setCreatedSha] = useState(file.sha || "")
+  const createdSha = session.currentSha
   const editor = useMemo(() => {
     if (file.text === null) return { controller: null, error: "" }
     try {
@@ -251,9 +251,9 @@ export function GitHubFileEditor({
       if (!background && selection.value !== 1) return
       const nextDiff = diffTextsToFileDiff(
         file.path,
-        isNew && !createdSha ? "" : baselineTextRef.current,
+        baselineTextRef.current,
         draft,
-        isNew && !createdSha
+        isNew && !session.currentSha && prCommittedTextRef.current === null
       )
       const counts = countDiffLines(nextDiff)
       const nextStats = counts.added > 0 || counts.deleted > 0 ? counts : null
@@ -364,7 +364,7 @@ export function GitHubFileEditor({
           baseBranch: branch,
           newBranch: payload.newBranch.trim(),
           path: file.path,
-          sha: createdSha || file.sha || undefined,
+          sha: session.currentSha || undefined,
           isNew: isNew && !createdSha,
           text,
           commitMessage: msg,
@@ -391,7 +391,6 @@ export function GitHubFileEditor({
         })
         if (!aliveRef.current) return
         session.markSaved(sha, text)
-        setCreatedSha(sha)
         baselineTextRef.current = text
         prCommittedTextRef.current = null
         setShowCommitSheet(false)

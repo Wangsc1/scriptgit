@@ -78,7 +78,7 @@ import { useToast } from "../hooks/useToast"
 import { RepoDetailPage } from "./RepoDetailPage"
 import { GitHubSearchPage } from "./GitHubSearchPage"
 import { relativeTime } from "../utils/format"
-import { canAdminRepo } from "../utils/github"
+import { canAdminRepo, confirmVisibilityChange } from "../utils/github"
 import {
   BRANCH,
   rootListStyle,
@@ -272,7 +272,7 @@ function CreateRepoSheet({
 
 export function RepoListPage() {
   const dismiss = Navigation.useDismiss()
-  const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
+  const { toastState, dismissToast, showToast, handleToastChanged, toastPresented } = useToast()
   const [myRepos, setMyRepos] = useState<GitHubRepo[]>(() => readCachedRepos().repos)
   const [starredRepos, setStarredRepos] = useState<GitHubRepo[]>(() => readCachedStarredRepos())
   const [bookmarked, setBookmarked] = useState<GitHubRepo[]>(() => readBookmarkedRepos())
@@ -301,6 +301,9 @@ export function RepoListPage() {
   const [pendingDelete, setPendingDelete] = useState<GitHubRepo | null>(null)
 
   const aliveRef = useRef(true)
+  const generation = useRef(0)
+  const account = generation.current
+  const isCurrent = () => aliveRef.current && account === generation.current
   const loadSeqRef = useRef(0)
   const inFlightRef = useRef(false)
   const lastRefreshAtRef = useRef(0)
@@ -323,6 +326,17 @@ export function RepoListPage() {
       lastRefreshAtRef.current = Date.now()
     })
     const unsubReset = subscribeCacheReset(() => {
+      generation.current++
+      setActiveRoute(null)
+      setPendingDelete(null)
+      setShowCreate(false)
+      setCreateBusy(false)
+      setCreateError(null)
+      setBusyMessage(null)
+      setQuery("")
+      setFilter("all")
+      setOldest(false)
+      dismissToast()
       loadSeqRef.current++
       starting.current = false
       lastTokenPresentRef.current = hasToken()
@@ -493,6 +507,8 @@ export function RepoListPage() {
         description: payload.description || undefined,
         private: payload.isPrivate,
       })
+      if (!isCurrent()) return
+      let readmeFailed = false
       if (payload.initReadme) {
         try {
           const readmeText = `# ${created.name}\n${payload.description ? `\n${payload.description}\n` : ""}`
@@ -503,87 +519,103 @@ export function RepoListPage() {
             message: "chore: initialize README.md",
           })
         } catch {
-          // 建仓已成功，README 初始化失败不影响仓库可用
+          readmeFailed = true
         }
       }
-      if (!aliveRef.current) return
-      const next = [created, ...myRepos.filter((r) => !sameFullName(r.fullName, created.fullName))]
+      if (!isCurrent()) return
+      setShowCreate(false)
+      const next = [created, ...readCachedRepos().repos.filter((r) => !sameFullName(r.fullName, created.fullName))]
       setMyRepos(next)
-      writeCachedRepos(next)
+      let cacheFailed = false
+      try { writeCachedRepos(next) } catch { cacheFailed = true }
       if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
         try { Widget.reloadAll() } catch { /* 忽略 */ }
       }
-      setShowCreate(false)
-      showToast(`已创建 ${created.fullName}`, "success")
+      if (readmeFailed || cacheFailed) {
+        const detail = [readmeFailed && "README 初始化未确认，请核对文件", cacheFailed && "本地缓存写入失败"].filter(Boolean)
+        showToast(`已创建 ${created.fullName}，${detail.join("；")}`, "warning", 6)
+      } else showToast(`已创建 ${created.fullName}`, "success")
     } catch (e: any) {
-      if (aliveRef.current) setCreateError(String(e?.message || e))
+      if (isCurrent()) setCreateError(String(e?.message || e))
     } finally {
-      if (aliveRef.current) setCreateBusy(false)
+      if (isCurrent()) setCreateBusy(false)
     }
   }
 
   function handleTogglePin(repo: GitHubRepo) {
-    const next = togglePinnedRepo(repo.fullName)
-    setPinned(next)
-    if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
-      try { Widget.reloadAll() } catch { /* 忽略 */ }
-    }
-    const nowPinned = next.some((s) => sameFullName(s, repo.fullName))
-    showToast(nowPinned ? `已置顶 ${repo.name}` : `已取消置顶 ${repo.name}`, "success")
+    try {
+      const next = togglePinnedRepo(repo.fullName)
+      setPinned(next)
+      if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+        try { Widget.reloadAll() } catch { /* 忽略 */ }
+      }
+      const nowPinned = next.some((s) => sameFullName(s, repo.fullName))
+      showToast(nowPinned ? `已置顶 ${repo.name}` : `已取消置顶 ${repo.name}`, "success")
+    } catch { showToast("置顶状态保存失败，请重试", "error") }
   }
 
   async function handleUnstar(repo: GitHubRepo) {
     setBusyMessage(`正在取消星标「${repo.fullName}」…`)
     try {
       await unstarRepo(repo.fullName)
-      if (!aliveRef.current) return
+      if (!isCurrent()) return
       deleteRepoSnapshot(repo.fullName)
-      const next = starredRepos.filter((r) => !sameFullName(r.fullName, repo.fullName))
+      const next = readCachedStarredRepos().filter((r) => !sameFullName(r.fullName, repo.fullName))
       setStarredRepos(next)
-      writeCachedStarredRepos(next)
+      try { writeCachedStarredRepos(next) } catch { return showToast("已取消星标，本地缓存写入失败", "warning") }
       showToast(`已取消星标 ${repo.name}`, "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("取消星标失败：" + String(e?.message || e), "error")
+      if (isCurrent()) showToast("取消星标失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (isCurrent()) setBusyMessage(null)
     }
   }
 
   async function handleToggleVisibility(repo: GitHubRepo) {
     const targetPrivate = !repo.private
+    if (!await confirmVisibilityChange(repo.fullName, targetPrivate) || !isCurrent()) return
     setBusyMessage(`正在切换「${repo.name}」为${targetPrivate ? "私有" : "公开"}…`)
     try {
       const updated = await updateRepoSettings(repo.fullName, { private: targetPrivate })
-      if (!aliveRef.current) return
+      if (!isCurrent()) return
       deleteRepoSnapshot(repo.fullName)
-      const next = myRepos.map((r) => (sameFullName(r.fullName, repo.fullName) ? updated : r))
+      const next = readCachedRepos().repos.map((r) => (sameFullName(r.fullName, repo.fullName) ? updated : r))
       setMyRepos(next)
       setStarredRepos((prev) => {
+        if (!isCurrent()) return prev
         if (!prev.some((r) => sameFullName(r.fullName, repo.fullName))) return prev
         const nextStarred = prev.map((r) => (sameFullName(r.fullName, repo.fullName) ? updated : r))
         try { writeCachedStarredRepos(nextStarred) } catch { /* 忽略 */ }
         return nextStarred
       })
-      writeCachedRepos(next)
+      try { writeCachedRepos(next) } catch { return showToast("可见性已更新，本地缓存写入失败", "warning") }
       if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
         try { Widget.reloadAll() } catch { /* 忽略 */ }
       }
       showToast(`已设为${updated.private ? "私有" : "公开"}`, "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("修改可见性失败：" + String(e?.message || e), "error")
+      if (isCurrent()) showToast("修改可见性失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (isCurrent()) setBusyMessage(null)
     }
   }
 
+  function removeLocalEntry(key: string) {
+    try {
+      setBookmarked(removeBookmarkedRepo(key))
+      setPinned(removePinnedRepo(key))
+      return true
+    } catch { return false }
+  }
+
   async function confirmDeleteOrRemove() {
+    if (!isCurrent()) return
     const target = pendingDelete
     setPendingDelete(null)
     if (!target) return
     const isExternalOnly = !myRepoSet.has(target.fullName.toLowerCase())
     if (isExternalOnly) {
-      setBookmarked(removeBookmarkedRepo(target.fullName))
-      setPinned(removePinnedRepo(target.fullName))
+      if (!removeLocalEntry(target.fullName)) return showToast("本地移除未完成，请重试", "error")
       if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
         try { Widget.reloadAll() } catch { /* 忽略 */ }
       }
@@ -593,26 +625,27 @@ export function RepoListPage() {
     setBusyMessage(`正在删除 GitHub 仓库「${target.fullName}」…`)
     try {
       await deleteRepo(target.fullName)
-      if (!aliveRef.current) return
+      if (!isCurrent()) return
       deleteRepoSnapshot(target.fullName)
-      const next = myRepos.filter((r) => !sameFullName(r.fullName, target.fullName))
+      const next = readCachedRepos().repos.filter((r) => !sameFullName(r.fullName, target.fullName))
       setMyRepos(next)
       setStarredRepos((prev) => {
+        if (!isCurrent()) return prev
         const nextStarred = prev.filter((r) => !sameFullName(r.fullName, target.fullName))
         try { writeCachedStarredRepos(nextStarred) } catch { /* 忽略 */ }
         return nextStarred
       })
-      setBookmarked(removeBookmarkedRepo(target.fullName))
-      setPinned(removePinnedRepo(target.fullName))
-      writeCachedRepos(next)
+      const removed = removeLocalEntry(target.fullName)
+      try { writeCachedRepos(next) } catch { return showToast("仓库已删除，本地缓存未更新", "warning") }
+      if (!removed) return showToast("仓库已删除，本地收藏清理未完成", "warning")
       if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
         try { Widget.reloadAll() } catch { /* 忽略 */ }
       }
       showToast(`已删除 ${target.fullName}`, "success")
     } catch (e: any) {
-      if (aliveRef.current) showToast("删除失败：" + String(e?.message || e), "error")
+      if (isCurrent()) showToast("删除失败：" + String(e?.message || e), "error")
     } finally {
-      if (aliveRef.current) setBusyMessage(null)
+      if (isCurrent()) setBusyMessage(null)
     }
   }
 
@@ -665,10 +698,11 @@ export function RepoListPage() {
             initialRepo={activeRoute.repo}
             initialStarred={activeRoute.starred}
             onRepoUpdated={(updated, prevFullName) => {
+              if (!isCurrent()) return
               const targetKey = prevFullName || updated.fullName
               const renamed = Boolean(prevFullName && !sameFullName(prevFullName, updated.fullName))
               if (renamed && prevFullName) {
-                renamePinnedAndBookmarkedRepo(prevFullName, updated)
+                try { renamePinnedAndBookmarkedRepo(prevFullName, updated) } catch { showToast("仓库已改名，本地收藏未同步", "warning") }
                 setPinned(readPinnedRepos())
                 setBookmarked(readBookmarkedRepos())
               }
@@ -683,6 +717,7 @@ export function RepoListPage() {
                 (r.pushedAt || r.updatedAt) !== (updated.pushedAt || updated.updatedAt) ||
                 r.defaultBranch !== updated.defaultBranch
               setMyRepos((prev) => {
+                if (!isCurrent()) return prev
                 const idx = prev.findIndex((r) => sameFullName(r.fullName, targetKey))
                 if (idx < 0 || !hasVisibleDiff(prev[idx])) return prev
                 const next = prev.slice()
@@ -691,6 +726,7 @@ export function RepoListPage() {
                 return next
               })
               setStarredRepos((prev) => {
+                if (!isCurrent()) return prev
                 const idx = prev.findIndex((r) => sameFullName(r.fullName, targetKey))
                 if (idx < 0 || !hasVisibleDiff(prev[idx])) return prev
                 const next = prev.slice()
@@ -699,6 +735,7 @@ export function RepoListPage() {
                 return next
               })
               setBookmarked((prev) => {
+                if (!isCurrent()) return prev
                 const idx = prev.findIndex((r) => sameFullName(r.fullName, targetKey))
                 if (idx < 0 || !hasVisibleDiff(prev[idx])) return prev
                 try { return upsertBookmarkedRepo(updated) } catch { /* 忽略 */ }
@@ -708,24 +745,28 @@ export function RepoListPage() {
               })
             }}
             onRepoDeleted={(deletedFullName) => {
+              if (!isCurrent()) return
               setMyRepos((prev) => {
+                if (!isCurrent()) return prev
                 const next = prev.filter((r) => !sameFullName(r.fullName, deletedFullName))
                 try { writeCachedRepos(next) } catch { /* 忽略 */ }
                 return next
               })
               setStarredRepos((prev) => {
+                if (!isCurrent()) return prev
                 const nextStarred = prev.filter((r) => !sameFullName(r.fullName, deletedFullName))
                 try { writeCachedStarredRepos(nextStarred) } catch { /* 忽略 */ }
                 return nextStarred
               })
-              setBookmarked(removeBookmarkedRepo(deletedFullName))
-              setPinned(removePinnedRepo(deletedFullName))
+              if (!removeLocalEntry(deletedFullName)) showToast("已删除，本地收藏清理未完成", "warning")
               if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
                 try { Widget.reloadAll() } catch { /* 忽略 */ }
               }
             }}
             onStarChanged={(targetName, nowStarred, nextRepo) => {
+              if (!isCurrent()) return
               setStarredRepos((prev) => {
+                if (!isCurrent()) return prev
                 const filtered = prev.filter((r) => !sameFullName(r.fullName, targetName))
                 const next = nowStarred && nextRepo ? [nextRepo, ...filtered] : filtered
                 try { writeCachedStarredRepos(next) } catch { /* 忽略 */ }

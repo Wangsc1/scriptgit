@@ -532,3 +532,13 @@ export function canWriteRepo(
   if (repo?.permissions) return Boolean(repo.permissions.push || repo.permissions.admin)
   return canAdminRepo(repo, fullName, currentLogin)
 }
+
+export async function confirmVisibilityChange(fullName: string, targetPrivate: boolean): Promise<boolean> {
+  return Dialog.confirm({
+    title: targetPrivate ? "切换为私有仓库？" : "切换为公开仓库？",
+    message: targetPrivate
+      ? `将「${fullName}」设为私有后，未授权用户将无法访问。`
+      : `将「${fullName}」设为公开后，任何人均可查看代码、提交和 Issue。`,
+    confirmLabel: targetPrivate ? "设为私有" : "设为公开",
+  })
+}

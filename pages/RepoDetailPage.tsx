@@ -78,7 +78,7 @@ import {
   getRepoSnapshot,
   saveRepoSnapshot,
 } from "../services/detailCache"
-import { canAdminRepo, canWriteRepo } from "../utils/github"
+import { canAdminRepo, canWriteRepo, confirmVisibilityChange } from "../utils/github"
 import { formatCompactCount, packTopicRows } from "../utils/format"
 import { parseGitHubShareInput, type GitHubRouteTarget } from "../utils/githubUrlRouter"
 import {
@@ -725,8 +725,13 @@ export function RepoDetailPage({
 
   async function handleBranchChange(nextBranch: string) {
     if (!nextBranch || nextBranch === branch) return
+    loadSeqRef.current++
+    inFlightRef.current = false
     const seq = ++branchSeqRef.current
-    patchView({ branch: nextBranch, readmeLoading: true, readmeError: null })
+    branchRef.current = nextBranch
+    patchView({ branch: nextBranch, refreshing: false, loading: false, readmeHtml: null,
+      readmeLoaded: false, readmeLoading: true, readmeError: null, forkStatus: null,
+      summary: summary ? { ...summary, commitsCount: null, latestCommit: null } : null })
     const shouldCompareFork = Boolean(repo?.fork && repo.parent?.fullName)
     const [commitRes, readmeRes, forkRes] = await Promise.allSettled([
       getBranchCommitStats(fullName, nextBranch),
@@ -741,7 +746,7 @@ export function RepoDetailPage({
         : Promise.resolve(null),
     ])
     if (!aliveRef.current || seq !== branchSeqRef.current) return
-    let nextSummary = summary
+    let nextSummary = summary ? { ...summary, commitsCount: null, latestCommit: null } as RepoHomeSummary : null
     if (commitRes.status === "fulfilled" && summary) {
       nextSummary = {
         ...summary,
@@ -760,7 +765,7 @@ export function RepoDetailPage({
       nextReadmeError = String(readmeRes.reason?.message || readmeRes.reason || "README 读取失败")
     }
     const nextForkStatus =
-      shouldCompareFork && forkRes.status === "fulfilled" ? forkRes.value : forkStatus
+      shouldCompareFork && forkRes.status === "fulfilled" ? forkRes.value : null
     patchView({
       summary: nextSummary,
       readmeHtml: nextReadmeHtml,
@@ -776,6 +781,13 @@ export function RepoDetailPage({
       readmeLoaded: nextReadmeLoaded,
       forkStatus: nextForkStatus,
     })
+    if (!summary) {
+      const fresh = await getRepoHomeSummary(fullName, nextBranch, repo?.openIssuesCount).catch(() => null)
+      if (!fresh || !aliveRef.current || seq !== branchSeqRef.current) return
+      patchView({ summary: fresh })
+      const snap = getRepoSnapshot(fullName)
+      if (snap?.branch === nextBranch) saveRepoSnapshot(fullName, { ...snap, summary: fresh })
+    }
   }
 
   function handleAppear() {
@@ -889,14 +901,7 @@ export function RepoDetailPage({
   async function handleToggleVisibility() {
     if (!repo) return
     const targetPrivate = !repo.private
-    const ok = await Dialog.confirm({
-      title: targetPrivate ? "切换为私有仓库？" : "切换为公开仓库？",
-      message: targetPrivate
-        ? `将「${repo.fullName}」设为私有后，未授权用户将无法访问。`
-        : `将「${repo.fullName}」设为公开后，任何人均可查看代码、提交和 Issue。`,
-      confirmLabel: targetPrivate ? "设为私有" : "设为公开",
-    })
-    if (ok !== true) return
+    if (!await confirmVisibilityChange(repo.fullName, targetPrivate) || !aliveRef.current) return
     setBusyMessage("正在修改可见性…")
     try {
       const updated = await updateRepoSettings(repo.fullName, { private: targetPrivate })
@@ -1060,13 +1065,15 @@ export function RepoDetailPage({
       const updated = await updateRepoSettings(prevFullName, { name: clean })
       if (!aliveRef.current) return
       deleteRepoSnapshot(prevFullName)
-      renamePinnedAndBookmarkedRepo(prevFullName, updated)
+      let localFailed = false
+      try { renamePinnedAndBookmarkedRepo(prevFullName, updated) } catch { localFailed = true }
       setFullName(updated.fullName)
       setPinned(isRepoPinned(updated.fullName))
       patchView({ repo: updated })
       persistSnapshot({ repo: updated })
       onRepoUpdated?.(updated, prevFullName)
-      showToast(`已重命名为 ${updated.name}`, "success")
+      if (localFailed) showToast("仓库已改名，本地收藏未同步", "warning")
+      else showToast(`已重命名为 ${updated.name}`, "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("重命名失败：" + String(e?.message || e), "error")
     } finally {
@@ -1156,13 +1163,15 @@ export function RepoDetailPage({
     setPreviewImage({ id: ++previewSeqRef.current, url: clean })
   }
   function handleTogglePin() {
-    togglePinnedRepo(fullName)
-    const nowPinned = isRepoPinned(fullName)
-    setPinned(nowPinned)
-    if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
-      try { Widget.reloadAll() } catch { /* 忽略小组件刷新异常 */ }
-    }
-    showToast(nowPinned ? "已置顶到首页" : "已取消置顶", "success")
+    try {
+      togglePinnedRepo(fullName)
+      const nowPinned = isRepoPinned(fullName)
+      setPinned(nowPinned)
+      if (typeof Widget !== "undefined" && typeof Widget.reloadAll === "function") {
+        try { Widget.reloadAll() } catch { /* 忽略小组件刷新异常 */ }
+      }
+      showToast(nowPinned ? "已置顶到首页" : "已取消置顶", "success")
+    } catch { showToast("置顶状态保存失败，请重试", "error") }
   }
 
   const displayTitle = repo?.name || fullName.split("/")[1] || fullName

@@ -22,6 +22,8 @@ export class GitHubFileSession {
     this.readOnlyReason = file.readOnlyReason || (file.text === null ? "非文本文件" : undefined)
   }
 
+  get currentSha(): string { return this.sha }
+
   isDirty(text: string): boolean { return text !== this.original }
 
   /** 新建远端文件首次提交成功后，同步更新会话 SHA 与原文基线 */

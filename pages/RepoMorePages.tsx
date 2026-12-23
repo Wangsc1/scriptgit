@@ -1484,7 +1484,7 @@ export function TopicSearchReposPage({
     else setLoading(true)
     setError(null)
     try {
-      const res = await searchRepositories(`topic:${topic}`, targetPage, 30)
+      const res = await searchRepositories(`topic:${topic}`, targetPage, 25)
       if (!aliveRef.current) return
       setRepos((prev) =>
         append

@@ -298,7 +298,12 @@ export function NotificationsPage() {
         if (!isCurrent()) return prev
         if (!append) return res.notifications
         const seen = new Set(prev.map((e) => e.id))
-        return prev.concat(res.notifications.filter((n) => !seen.has(n.id)))
+        const merged = prev.concat(res.notifications.filter((n) => !seen.has(n.id)))
+        if (effectiveFilter !== "participating" && seq === seqRef.current) {
+          try { writeCachedNotifications(merged) } catch { /* 不影响翻页 */ }
+          markChannelSynced("notifications", { page: targetPage, hasMore: res.hasMore })
+        }
+        return merged
       })
       setPage(targetPage)
       setHasMore(res.hasMore)
@@ -553,7 +558,7 @@ export function NotificationsPage() {
               value={filter}
               options={[
                 { value: "all" as InboxFilter, title: "全部" },
-                { value: "unread" as InboxFilter, title: unreadCount > 0 ? `未读 (${unreadCount})` : "未读" },
+                { value: "unread" as InboxFilter, title: unreadCount > 0 ? `未读 (${unreadCount}${hasMore ? "+" : ""})` : "未读" },
                 { value: "participating" as InboxFilter, title: "重点" },
               ]}
               onChanged={handleFilterChange}
@@ -644,10 +649,11 @@ export function NotificationsPage() {
                   <Image systemName="checkmark.circle.fill" font={21} foregroundStyle={COLOR_GREEN} />
                 </ZStack>
                 <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
-                  {filter === "unread" ? "全部消息已读" : "暂无消息通知"}
+                  {filter !== "unread" ? "暂无消息通知" : error ? "暂时无法确认未读状态"
+                    : hasMore ? "已加载的消息中暂无未读" : repoFilter !== "__all__" ? "此仓库暂无未读消息" : "全部消息已读"}
                 </Text>
                 <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                  下拉可重新同步 GitHub 收件箱
+                  {hasMore ? "继续加载以查看更早的消息" : "下拉可重新同步 GitHub 收件箱"}
                 </Text>
               </VStack>
             ) : (

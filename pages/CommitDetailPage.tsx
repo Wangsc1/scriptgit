@@ -621,6 +621,12 @@ export function CommitDetailPage({
             />
           </Section>
 
+          {detail.files.length >= 3000 ? (
+            <Section>
+              <Button title="已达 3000 文件上限，在 GitHub 核对"
+                action={() => void Safari.openURL(detail.htmlUrl || `https://github.com/${fullName}/commit/${sha}`)} />
+            </Section>
+          ) : null}
           {mode === "changes" && parsedDiffs.some(({ diff }) => diff.lines.length > 0) ? (
             <Section header={<Text font={12} foregroundStyle={BRANCH.muted}>补丁片段 · {detail.files.length} 个文件</Text>}>
               <FilledSegmentedControl

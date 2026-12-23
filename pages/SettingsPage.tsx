@@ -301,11 +301,12 @@ export function SettingsPage() {
       const result = await checkTokenValidity(trimmed)
       if (!aliveRef.current || seq !== tokenCheckSeq.current) return
       if (result.status === "valid") {
+        const previousId = getVerifiedUser()?.id
+        setToken(trimmed)
         if (!isSameToken) {
           clearGitHubApiCaches()
-          clearRemoteCaches()
+          clearRemoteCaches(Boolean(hadPreviousToken && previousId && previousId === result.user.id))
         }
-        setToken(trimmed)
         setTokenConfigured(true)
         const next = {
           login: result.user.login,
@@ -326,8 +327,9 @@ export function SettingsPage() {
         setSheetError("Token 无效：" + result.message)
       } else {
         if (!hadPreviousToken) {
-          clearGitHubApiCaches()
           setToken(trimmed)
+          clearGitHubApiCaches()
+          clearRemoteCaches()
           setTokenConfigured(true)
           resetPreloadState()
           setTokenCheck({ status: "error", message: result.message })
@@ -368,11 +370,15 @@ export function SettingsPage() {
     if (!tokenConfigured || syncing) return
     setSyncing(true)
     try {
-      await startAppPreload(true, false)
-      if (!aliveRef.current) return
+      const token = getToken()
+      const report = await startAppPreload(true, false)
+      if (!aliveRef.current || token !== getToken()) return
       reloadWidgetsSafely()
       setCounts(readLocalCounts())
-      showToast("已完成全量同步", "success")
+      if (!report || report.cancelled) showToast("同步已取消或被新请求替代", "warning")
+      else if (!report.completed.length) showToast("同步未完成：请检查网络、权限或稍后重试", "error")
+      else if (report.missing.length) showToast(`部分完成，未同步：${report.missing.join("、")}`, "warning", 5)
+      else showToast("列表已刷新，Gist 和消息各同步前 50 条", "success")
     } catch (e: any) {
       if (aliveRef.current) showToast("同步失败：" + String(e?.message || e), "error")
     } finally {
@@ -382,7 +388,7 @@ export function SettingsPage() {
 
   function handleClearCaches() {
     clearGitHubApiCaches()
-    clearRemoteCaches()
+    clearRemoteCaches(true)
     resetPreloadState()
     reloadWidgetsSafely()
     setCounts({ repos: 0, starred: 0, gists: 0 })
@@ -849,8 +855,8 @@ export function SettingsPage() {
           >
             <SettingIconRow
               icon="arrow.triangle.2.circlepath"
-              title={syncing ? "正在全量同步…" : "立即同步远端数据"}
-              subtitle="重新拉取仓库、星标、Gist 与未读消息"
+              title={syncing ? "正在同步…" : "立即同步远端数据"}
+              subtitle="刷新仓库、星标及 Gist 和消息首批数据"
               trailingNode={syncing ? <ProgressView /> : undefined}
               fgColor={BRANCH.accent}
               bgColor={SOFT_BG.green}
@@ -866,7 +872,7 @@ export function SettingsPage() {
           <SettingIconRow
             icon="trash.fill"
             title="清理本地缓存"
-            subtitle="不影响远端仓库与 Keychain 中的 Token"
+            subtitle="保留置顶、收藏、搜索历史和登录凭据"
             trailing={cacheSummary}
             fgColor={COLOR_ORANGE}
             bgColor={SOFT_BG.orange}

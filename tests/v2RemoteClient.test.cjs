@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.90')
+    assert.equal(pkg.version, '2.91')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -254,7 +254,7 @@ async function main() {
     assert.equal(detail.files[0].filename, 'index.tsx')
     const comment = await api.addIssueComment('Wangsc1/scriptgit', 7, 'LGTM')
     assert.equal(comment.body, 'LGTM')
-    const merged = await api.mergePullRequest('Wangsc1/scriptgit', 7, 'squash')
+    const merged = await api.mergePullRequest('Wangsc1/scriptgit', 7, 'squash', 'a'.repeat(40))
     assert.equal(merged.merged, true)
     const rels = await api.listRepoReleases('Wangsc1/scriptgit')
     assert.equal(rels.releases[0].tagName, 'v2.0')
@@ -1353,7 +1353,7 @@ async function main() {
     assert.equal(createdPr.number, 77)
     assert.equal(createdPr.draft, true)
     await ghApi.markPullReadyForReview('PR_kwDO1')
-    const rev = await ghApi.submitPullReview('Wangsc1/scriptgit', 77, { event: 'APPROVE', body: 'LGTM' })
+    const rev = await ghApi.submitPullReview('Wangsc1/scriptgit', 77, { event: 'APPROVE', body: 'LGTM', commitId: 'a'.repeat(40) })
     assert.equal(rev.state, 'APPROVED')
     await ghApi.createRepoBranch('Wangsc1/scriptgit', 'feat/x', 'abc1234')
     await ghApi.deleteRepoBranch('Wangsc1/scriptgit', 'old-branch')
@@ -2225,9 +2225,9 @@ async function main() {
 
       // listUserGists 路径穿越拦截 & Search 1000 条分页上限防 422
       await assert.rejects(() => apiMod.listUserGists('..'), /用户名/, 'listUserGists blocks .. path traversal')
-      const page34Search = await apiMod.searchRepositories('react', 34, 30)
-      assert.equal(page34Search.hasMore, false, 'searchRepositories clamps beyond 1000-item limit without 422')
-      assert.deepEqual(page34Search.repos, [])
+      const page41Search = await apiMod.searchRepositories('react', 41, 25)
+      assert.equal(page41Search.hasMore, false, 'searchRepositories clamps beyond 1000-item limit without 422')
+      assert.deepEqual(page41Search.repos, [])
 
       // Set up job 阶段失败日志不丢失
       const logMod = load('utils/actionsLog.ts')
