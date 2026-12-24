@@ -493,8 +493,8 @@ export function buildGitHubReadmeDocument(
     background: transparent !important;
     color: var(--fg-default);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
-    font-size: 15px;
-    line-height: 1.62;
+    font-size: 16px;
+    line-height: 1.5;
     word-wrap: break-word;
     -webkit-text-size-adjust: 100%;
     -webkit-user-select: text;
@@ -508,7 +508,8 @@ export function buildGitHubReadmeDocument(
   }
   #readme-root {
     display: flow-root;
-    padding: 14px 16px 18px 16px;
+    --readme-gutter: 16px;
+    padding: 14px var(--readme-gutter) 18px;
     width: 100%;
     height: auto;
     transition: opacity 0.12s ease-out;
@@ -524,27 +525,23 @@ export function buildGitHubReadmeDocument(
   .markdown-body > *:last-child,
   #readme-root > *:last-child { margin-bottom: 0 !important; }
   .markdown-heading {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 22px;
-    margin-bottom: 12px;
+    position: relative;
+    margin-top: 24px;
+    margin-bottom: 16px;
   }
-  .markdown-heading:first-child { margin-top: 0; }
-  .markdown-heading:has(> h1), .markdown-heading:has(> h2) {
-    padding-bottom: 0.3em;
-    border-bottom: 1px solid var(--border-muted);
-  }
-  .markdown-heading h1, .markdown-heading h2 {
-    padding-bottom: 0;
-    border-bottom: 0;
-  }
-  .markdown-heading h1, .markdown-heading h2, .markdown-heading h3,
-  .markdown-heading h4, .markdown-heading h5, .markdown-heading h6 {
+  .markdown-heading > :is(h1, h2, h3, h4, h5, h6) { margin: 0; }
+  /* 锚点使用 WebView 内侧留白，不占用标题宽度。 */
+  .markdown-heading > a.anchor {
+    position: absolute;
+    inset-inline-start: calc(-1 * var(--readme-gutter));
+    top: 0;
+    width: var(--readme-gutter);
+    height: 24px;
     margin: 0;
-    flex: 1 1 auto;
-    min-width: 0;
+    padding: 0 2px 0 0;
   }
+  .markdown-heading:has(> h1) > a.anchor { top: 8px; }
+  .markdown-heading:has(> h2) > a.anchor { top: 3px; }
   a.anchor {
     display: inline-flex;
     align-items: center;
@@ -570,17 +567,19 @@ export function buildGitHubReadmeDocument(
     transition: background-color 0.8s ease;
   }
   h1, h2, h3, h4, h5, h6 {
-    margin-top: 22px;
-    margin-bottom: 12px;
+    margin-top: 24px;
+    margin-bottom: 16px;
     font-weight: 600;
-    line-height: 1.28;
+    line-height: 1.25;
     color: var(--fg-default);
   }
-  h1 { font-size: 1.65em; padding-bottom: 0.3em; border-bottom: 1px solid var(--border-muted); }
-  h2 { font-size: 1.35em; padding-bottom: 0.25em; border-bottom: 1px solid var(--border-muted); }
-  h3 { font-size: 1.15em; }
-  h4 { font-size: 1.02em; }
-  p { margin-top: 0; margin-bottom: 12px; }
+  h1, h2 { padding-bottom: 0.3em; border-bottom: 1px solid var(--border-muted); }
+  h1 { font-size: 2em; }
+  h2 { font-size: 1.5em; }
+  h3 { font-size: 1.25em; }
+  h4 { font-size: 1em; }
+  h5, h6 { font-size: 0.875em; }
+  p { margin-top: 0; margin-bottom: 16px; }
   a { color: var(--accent); text-decoration: underline; text-underline-offset: 0.16em; }
   a:active { opacity: 0.65; }
   hr {
@@ -627,12 +626,10 @@ export function buildGitHubReadmeDocument(
   img {
     max-width: 100%;
     height: auto;
-    vertical-align: middle;
     border-style: none;
   }
   picture { display: inline-block; max-width: 100%; }
   div[align="center"], p[align="center"] { text-align: center; }
-  div[align="center"] img, p[align="center"] img { margin: 2px; }
   code, tt {
     padding: 0.18em 0.38em;
     font-size: 86%;
