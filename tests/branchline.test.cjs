@@ -168,6 +168,36 @@ async function main() {
   }
   console.log('PASS native summary, local assets, filters, ordering and search')
 
+  const fork = {...repos[1], fork:true, forksCount:0, ownerLogin:'test', ownerAvatarUrl:'https://example.org/avatar.png'}
+  store.writeCachedRepos([{...repos[0], fork:false}, fork])
+  store.writeCachedStarredRepos([fork])
+  store.togglePinnedRepo(fork.fullName)
+  const list = mount(get('pages/RepoListPage.tsx').RepoListPage)
+  for (const filter of ['all', 'pinned', 'starred', 'private']) {
+    if (filter !== 'all') find(list.tree, 'BranchOverview').props.onSelectFilter(filter)
+    const rows = all(list.render()).filter(n => n.type?.name === 'RepoRow')
+    assert.equal(rows.length, filter === 'all' ? 2 : 1)
+    for (const row of rows) {
+      const view = row.type(row.props)
+      const title = view.children[1].children[0]
+      const stats = view.children[1].children.at(-1)
+      const isFork = row.props.repo.fork
+      assert.equal(all(view).filter(n => n.type === 'Text' && n.children.includes('Fork')).length, isFork ? 1 : 0)
+      const count = stats.children.find(n => find(n, 'ForkIcon'))
+      assert.equal(count.children[1].children[0], isFork ? '0' : '12')
+      if (!isFork) continue
+      const badge = title.children[1]
+      assert.equal(badge.props.background.type, 'Capsule')
+      assert.equal(badge.children[0].type.name, 'ForkIcon')
+      assert.equal(badge.children[1].children[0], 'Fork')
+      assertMonochrome(expand(badge))
+      assert.ok(find(view, 'AvatarView'))
+      for (const icon of ['lock', 'pin.fill']) assert.ok(all(title).some(n => n.props.systemName === icon))
+    }
+  }
+  list.unmount()
+  console.log('PASS Fork identity badge independent of counts in all four repository filters')
+
   store.writeCachedNotifications(messages)
   preload.markChannelSynced('notifications', {page: 1, hasMore: true})
   const inbox = mount(get('pages/NotificationsPage.tsx').NotificationsPage)

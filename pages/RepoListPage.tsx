@@ -8,6 +8,7 @@
 
 import {
   Button,
+  Capsule,
   Rectangle,
   HStack,
   Image,
@@ -181,6 +182,13 @@ function RepoRow({
           <Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>
             {showOwner ? repo.fullName : repo.name}
           </Text>
+          {repo.fork ? (
+            <HStack alignment="center" spacing={3} padding={{ horizontal: 6, vertical: 2 }}
+              background={<Capsule fill={SOFT_BG.gray} />} fixedSize>
+              <ForkIcon size={11} />
+              <Text font={11} fontWeight="medium" foregroundStyle={BRANCH.muted} lineLimit={1}>Fork</Text>
+            </HStack>
+          ) : null}
           {repo.private ? <Image systemName="lock" font={11} foregroundStyle={BRANCH.muted} /> : null}
           {pinned ? (
             <Image systemName="pin.fill" font={10} foregroundStyle={BRANCH.accent} />
@@ -214,7 +222,6 @@ function RepoRow({
               <Text font={12} foregroundStyle={BRANCH.muted}>{formatCompactCount(repo.forksCount)}</Text>
             </HStack>
           ) : null}
-          {repo.fork ? <Text font={11} foregroundStyle={BRANCH.muted}>Fork</Text> : null}
           {repo.archived ? <Text font={11} foregroundStyle={BRANCH.gold}>已归档</Text> : null}
         </HStack>
       </VStack>
