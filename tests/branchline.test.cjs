@@ -188,6 +188,9 @@ async function main() {
       if (!isFork) continue
       const badge = title.children[1]
       assert.equal(badge.props.background.type, 'Capsule')
+      assert.deepEqual(badge.props.padding, {horizontal:6, vertical:1})
+      assert.equal(badge.children[0].props.size, 11)
+      assert.equal(badge.children[1].props.font, 11)
       assert.equal(badge.children[0].type.name, 'ForkIcon')
       assert.equal(badge.children[1].children[0], 'Fork')
       assertMonochrome(expand(badge))

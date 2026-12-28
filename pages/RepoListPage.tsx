@@ -183,7 +183,7 @@ function RepoRow({
             {showOwner ? repo.fullName : repo.name}
           </Text>
           {repo.fork ? (
-            <HStack alignment="center" spacing={3} padding={{ horizontal: 6, vertical: 2 }}
+            <HStack alignment="center" spacing={3} padding={{ horizontal: 6, vertical: 1 }}
               background={<Capsule fill={SOFT_BG.gray} />} fixedSize>
               <ForkIcon size={11} />
               <Text font={11} fontWeight="medium" foregroundStyle={BRANCH.muted} lineLimit={1}>Fork</Text>
