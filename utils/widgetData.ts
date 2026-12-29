@@ -11,7 +11,7 @@ import type { GitHubNotification } from "../types/github"
 import { getToken, getVerifiedUser } from "../services/authStore"
 import {
   readBookmarkedRepos,
-  readCachedNotifications,
+  readPersistedNotifications,
   readCachedRepos,
   readCachedStarredRepos,
   readPinnedRepos,
@@ -21,6 +21,7 @@ const API_BASE = "https://api.github.com"
 const REFRESH_COOLDOWN_MS = 2 * 60_000
 const REFRESH_TIMEOUT_MS = 4_000
 const WIDGET_UNREAD_KEY = "gitgit.v2.widgetUnread"
+const WIDGET_REPOS_KEY = "gitgit.v2.widgetTopRepos"
 const WIDGET_SYNC_AT_KEY = "gitgit.v2.widgetLastBgSyncAt"
 
 export interface WidgetRepoEntry {
@@ -317,23 +318,34 @@ export async function loadWidgetSnapshot(options?: {
   const starredRepos = readCachedStarredRepos()
   const bookmarkedRepos = readBookmarkedRepos()
   const pinnedFullNames = readPinnedRepos()
-  const notifications = readCachedNotifications()
+  let notifications = readPersistedNotifications()
   const verifiedUser = getVerifiedUser()
   const token = getToken()
 
   let unreadCountOverride: number | null = null
   let hasMoreUnread = false
   let syncedLive = false
-  const unreadBaseline = notifications.filter(n => n.unread).map(n => n.id).join(",")
+  const account = String(verifiedUser?.id || verifiedUser?.login || "")
+  const baseline = (rows: GitHubNotification[]) => JSON.stringify(rows.map(n => [n.id, n.updatedAt, n.unread]))
+  const unreadBaseline = baseline(notifications)
+  let repoRefreshAt = 0
   try {
-    const saved = Storage.get<{ baseline: string; count: number; more: boolean }>(WIDGET_UNREAD_KEY)
-    if (token && saved?.baseline === unreadBaseline) {
+    const saved = Storage.get<{ account: string; at: number; sourceAt: number; repos: GitHubRepo[] }>(WIDGET_REPOS_KEY)
+    if (token && saved?.account === account && saved.sourceAt === updatedAt && Array.isArray(saved.repos)) {
+      myRepos = mergeFreshTopRepos(myRepos, saved.repos)
+      repoRefreshAt = saved.at
+      updatedAt = Math.max(updatedAt, saved.at)
+    }
+  } catch { /* 无独立摘要时沿用应用列表 */ }
+  try {
+    const saved = Storage.get<{ account: string; baseline: string; count: number; more: boolean }>(WIDGET_UNREAD_KEY)
+    if (token && saved?.account === account && saved.baseline === unreadBaseline) {
       unreadCountOverride = saved.count
       hasMoreUnread = saved.more
     }
   } catch { /* 使用应用缓存 */ }
 
-  const lastFreshAt = Math.max(updatedAt, readLastBgSyncAt())
+  const lastFreshAt = Math.max(cachedReposRes.updatedAt, Math.min(repoRefreshAt, readLastBgSyncAt()))
   const needNetworkRefresh = allowNetwork && Boolean(token) && Date.now() - lastFreshAt >= REFRESH_COOLDOWN_MS
 
   if (needNetworkRefresh && token) {
@@ -362,18 +374,26 @@ export async function loadWidgetSnapshot(options?: {
         .map(mapRawRepo)
         .filter((r: GitHubRepo | null): r is GitHubRepo => r !== null)
       if (freshTop.length > 0 || myRepos.length === 0) {
-        myRepos = mergeFreshTopRepos(myRepos, freshTop)
+        myRepos = mergeFreshTopRepos(cachedReposRes.repos, freshTop)
         updatedAt = Date.now()
+        try {
+          Storage.set(WIDGET_REPOS_KEY, { account, sourceAt: cachedReposRes.updatedAt, at: updatedAt, repos: freshTop })
+        } catch { /* 摘要写入失败时下次允许重新拉取 */ }
         didUpdate = true
       }
     }
 
-    if (notifRes && Array.isArray(notifRes.data)) {
+    const latestNotifications = readPersistedNotifications()
+    if (baseline(latestNotifications) !== unreadBaseline) {
+      notifications = latestNotifications
+      unreadCountOverride = null
+      hasMoreUnread = false
+    } else if (notifRes && Array.isArray(notifRes.data)) {
       const unreadList: GitHubNotification[] = notifRes.data.map(mapRawNotification)
       unreadCountOverride = unreadList.length
       hasMoreUnread = Boolean(notifRes.link && /rel=["']?next["']?/i.test(notifRes.link)) || unreadList.length >= 50
       try {
-        Storage.set(WIDGET_UNREAD_KEY, { baseline: unreadBaseline, count: unreadCountOverride, more: hasMoreUnread })
+        Storage.set(WIDGET_UNREAD_KEY, { account, baseline: unreadBaseline, count: unreadCountOverride, more: hasMoreUnread })
       } catch { /* 只影响小组件离线回退 */ }
       didUpdate = true
     }

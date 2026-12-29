@@ -1177,12 +1177,7 @@ export function RepoDetailPage({
   const displayTitle = repo?.name || fullName.split("/")[1] || fullName
   const webUrl = repo?.htmlUrl || `https://github.com/${fullName}`
 
-  const issuesTrailing =
-    summary?.openIssuesCount != null
-      ? String(summary.openIssuesCount)
-      : repo?.openIssuesCount != null
-        ? String(repo.openIssuesCount)
-        : undefined
+  const issuesTrailing = summary?.openIssuesCount != null ? String(summary.openIssuesCount) : undefined
   const pullsTrailing =
     summary?.openPullsCount != null ? String(summary.openPullsCount) : undefined
   const commitsTrailing =

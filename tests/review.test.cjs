@@ -246,17 +246,20 @@ function watchEditor(page) {
     assert.equal(next.type, first.type)
     assert.equal(next.props.content.props.controller, controller)
     const view = tabs.render(next.props)
-    assert.equal(view.type, 'TabView')
-    assert.deepEqual(view.children.map(n => n.props.tabItem.children[1].children[0]), ['原内容','改动项'])
-    for (const child of view.children) assert.equal(child.props.tabBarVisibility, modified ? 'visible' : 'hidden')
-    if (!modified) {
-      assert.equal(view.props.tabIndex, 0)
-      view.props.onTabIndexChanged(1)
+    assert.equal(view.children[0].children[0].props.controller, controller)
+    assert.ok(!all(view).some(n => n.type === 'TabView'))
+    const buttons = all(view).filter(n => n.type === 'Button')
+    assert.equal(buttons.length, modified ? 2 : 0)
+    if (modified) {
+      assert.deepEqual(buttons.map(b => b.children[0].children[1].children[0]), ['原内容','改动项'])
+    } else {
+      assert.equal(view.children.length, 1)
       assert.equal(next.props.selection.value, 0)
     }
   }
   expect(false)
-  return { expect, change: () => controller.onContentChanged(), close: () => tabs.unmount() }
+  return { expect, change: () => controller.onContentChanged(), close: () => tabs.unmount(),
+    showDiff: () => all(tabs.tree).filter(n => n.type === 'Button')[1].props.action() }
 }
 
 async function fileBaselines() {
@@ -267,11 +270,11 @@ async function fileBaselines() {
     assert.ok(diff.lines.some(x=>x.content.includes('末尾换行')))
   }
   for (const isNew of [true,false]) {
-    let live='',sha
+    let live='',sha,direct
     const mocks={
       '../services/localCodeEditor':{createLocalCodeEditorController:()=>({getContent:async()=>live,get content(){return live},dispose(){}})},
-      '../api/githubApi':{createRepoTextFile:async()=> 'blob2',saveRepoTextFile:async()=> 'blob2',
-        commitRepoFileToNewBranchAndPr:async(_,q)=>{sha=q.sha;return {branchName:'dev',pullRequest:{number:1}}}},
+      '../api/githubApi':{createRepoTextFile:async()=> 'blob2',saveRepoTextFile:async(_,q)=>{direct=q;return 'blob2'},
+        commitRepoFileToNewBranchAndPr:async(_,q)=>{sha=q.sha;return {branchName:'dev',fileSha:'prBlob',pullRequest:{number:1}}}},
     }
     const h=mount(load('pages/GitHubFileEditor.tsx',mocks).GitHubFileEditor,{
       fullName:'a/r',file:{path:'new.txt',sha:isNew?'':'blob1',text:''},branch:'main',isNew})
@@ -289,11 +292,17 @@ async function fileBaselines() {
     live='alpha\ngamma\n'
     bar.change();bar.expect(true)
     const layer=()=>all(h.render()).find(n=>n.type?.name==='FileChangeSwitcher').props
-    layer().selection.setValue(1)
+    bar.showDiff()
     await new Promise(resolve=>setTimeout(resolve,10))
     assert.deepEqual(layer().stats,{added:1,deleted:1})
     await submit(true)
     assert.equal(sha,'blob2')
+    assert.equal(h.render().props.sheet.content.props.branch,'dev')
+    bar.expect(false)
+    live+='delta\n';bar.change();bar.expect(true)
+    await submit(false)
+    assert.equal(direct.branch,'dev')
+    assert.equal(direct.sha,'prBlob')
     bar.expect(false)
     bar.close()
     h.unmount()

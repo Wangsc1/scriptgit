@@ -25,6 +25,7 @@ const KEYS = {
   cachedNotificationActivities: PREFIX + "cachedNotificationActivities",
   searchHistory: PREFIX + "searchHistory",
   widgetUnread: PREFIX + "widgetUnread",
+  widgetTopRepos: PREFIX + "widgetTopRepos",
   widgetLastBgSyncAt: PREFIX + "widgetLastBgSyncAt",
 } as const
 
@@ -85,7 +86,7 @@ function reposSignature(repos: GitHubRepo[]): string {
     const r = repos[i]
     const perm = r.permissions ? `${r.permissions.admin ? 1 : 0}${r.permissions.push ? 1 : 0}` : ""
     const topicsStr = r.topics?.length ? r.topics.join(",") : ""
-    out += `${r.fullName}|${r.private ? 1 : 0}|${r.archived ? 1 : 0}|${r.defaultBranch || ""}|${r.language || ""}|${r.stargazersCount}|${r.forksCount ?? 0}|${r.openIssuesCount ?? 0}|${r.pushedAt || r.updatedAt}|${r.description || ""}|${r.homepage || ""}|${topicsStr}|${r.license?.spdxId || ""}|${perm};`
+    out += `${r.fullName}|${r.fork ? 1 : 0}|${r.private ? 1 : 0}|${r.archived ? 1 : 0}|${r.defaultBranch || ""}|${r.language || ""}|${r.stargazersCount}|${r.forksCount ?? 0}|${r.openIssuesCount ?? 0}|${r.pushedAt || r.updatedAt}|${r.description || ""}|${r.homepage || ""}|${topicsStr}|${r.license?.spdxId || ""}|${perm};`
   }
   return out
 }
@@ -401,13 +402,16 @@ export function subscribeNotificationsCache(
   }
 }
 
+// 小组件跨进程读取，不能依赖当前 JS 实例的写穿缓存。
+export function readPersistedNotifications(): GitHubNotification[] {
+  const raw = Storage.get<GitHubNotification[]>(KEYS.cachedNotifications)
+  return Array.isArray(raw) ? raw : []
+}
+
 export function readCachedNotifications(): GitHubNotification[] {
   const list = getCached<GitHubNotification[]>(
     KEYS.cachedNotifications,
-    () => {
-      const raw = Storage.get<GitHubNotification[]>(KEYS.cachedNotifications)
-      return Array.isArray(raw) ? raw : []
-    },
+    readPersistedNotifications,
     notificationsSignature
   )
   return list.slice()

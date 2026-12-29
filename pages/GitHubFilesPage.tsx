@@ -49,7 +49,7 @@ import {
 } from "../api/githubApi"
 import type { GitHubBranch, GitHubTag } from "../types/github"
 import type { RemoteTextFile } from "../services/githubFileSession"
-import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getVerifiedUser, guardAccount, hasToken } from "../services/authStore"
 import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import {
   downloadAndPresentFile,
@@ -441,6 +441,7 @@ export function GitHubFilesPage({
   const aliveRef = useRef(true)
   const reqRef = useRef(0)
   const readmeReqRef = useRef(0)
+  const checkAccount = useMemo(() => guardAccount(), [])
   const branchRef = useRef(branch)
   branchRef.current = branch
 
@@ -473,6 +474,8 @@ export function GitHubFilesPage({
   }, [fullName, dirPath])
 
   async function loadDirReadmeIfAny(targetRef: string, list: GitHubContentEntry[]) {
+    const rSeq = ++readmeReqRef.current
+    setDirReadmeLoading(false)
     if (isRoot) {
       setDirReadme(null)
       return
@@ -482,7 +485,6 @@ export function GitHubFilesPage({
       setDirReadme(null)
       return
     }
-    const rSeq = ++readmeReqRef.current
     setDirReadmeLoading(true)
     try {
       const res = await getRepoFileHtml(fullName, targetRef, readmeEntry.path)
@@ -497,21 +499,29 @@ export function GitHubFilesPage({
 
   async function initLoad() {
     const seq = ++reqRef.current
+    readmeReqRef.current++
+    setDirReadmeLoading(false)
     setLoading(true)
     setError(null)
     setDirReadme(null)
     try {
-      let targetBranch = initialBranch || branchRef.current
+      let targetBranch = branchRef.current || initialBranch
       if (isRoot) {
         const [branchRes, tagRes] = await Promise.allSettled([
           listRepoBranchDetails(fullName),
           listRepoTags(fullName, 1, 50),
         ])
         if (!aliveRef.current || seq !== reqRef.current) return
-        const branchDetails: GitHubBranch[] = branchRes.status === "fulfilled" ? branchRes.value : []
+        if (branchRes.status === "rejected") throw new Error(`读取分支失败：${branchRes.reason?.message || branchRes.reason}`)
+        const branchDetails: GitHubBranch[] = branchRes.value
         const names = branchDetails.map((b) => b.name)
         const protectedNames = branchDetails.filter((b) => b.protected).map((b) => b.name)
-        const tagList = tagRes.status === "fulfilled" ? tagRes.value.tags : []
+        if (tagRes.status === "rejected") {
+          const msg = `读取标签失败：${tagRes.reason?.message || tagRes.reason}`
+          if (!names.length || initialIsTagRef || (targetBranch && !names.includes(targetBranch))) throw new Error(msg)
+          setError(msg)
+        }
+        const tagList = tagRes.status === "fulfilled" ? tagRes.value.tags : tags
         setBranches(names)
         setProtectedBranches(protectedNames)
         setTags(tagList)
@@ -557,6 +567,8 @@ export function GitHubFilesPage({
   async function reloadDir(nextBranch = branchRef.current, silent = false, nextIsTag = isTagRef) {
     if (!nextBranch) return
     const seq = ++reqRef.current
+    readmeReqRef.current++
+    setDirReadmeLoading(false)
     if (!silent) setLoading(true)
     setError(null)
     try {
@@ -820,6 +832,7 @@ export function GitHubFilesPage({
       })
       if (!msg?.trim()) return
       setBusyMessage(`正在上传 ${filename}…`)
+      checkAccount()
       await uploadRepoBinaryFile(fullName, {
         path: targetPath,
         branch: commitBranch,
@@ -859,6 +872,7 @@ export function GitHubFilesPage({
     }
     setBusyMessage(`正在重命名 ${entry.name}…`)
     try {
+      checkAccount()
       await renameRepoFile(fullName, {
         oldPath: entry.path,
         newPath: clean,
@@ -886,6 +900,7 @@ export function GitHubFilesPage({
     if (ok !== true) return
     setBusyMessage(`正在删除 ${entry.name}…`)
     try {
+      checkAccount()
       await deleteRepoFile(fullName, {
         path: entry.path,
         branch,
@@ -912,7 +927,7 @@ export function GitHubFilesPage({
       navigationBarTitleDisplayMode="inline"
       {...groupedNavigation}
       tabBarVisibility="hidden"
-      refreshable={() => reloadDir(branch, false)}
+      refreshable={() => isRoot && (error || !branch) ? initLoad() : reloadDir(branch, false)}
       overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
       toast={
         toastState
@@ -998,7 +1013,7 @@ export function GitHubFilesPage({
         ) : <></>,
       }}
       toolbar={
-        branch || (isEmptyRepo && effectiveCanWrite) ? (
+        !error && !loading && (branch || (isEmptyRepo && effectiveCanWrite)) ? (
           <Toolbar>
             {effectiveCanWrite ? (
               <ToolbarItem placement="topBarTrailing">
@@ -1106,6 +1121,7 @@ export function GitHubFilesPage({
       {error ? (
         <Section>
           <Text foregroundStyle={COLOR_RED}>{error}</Text>
+          <Button title="重新加载" action={() => void (isRoot ? initLoad() : reloadDir())} />
         </Section>
       ) : null}
 
@@ -1125,7 +1141,7 @@ export function GitHubFilesPage({
             <ProgressView />
             <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>加载目录…</Text>
           </HStack>
-        ) : entries.length === 0 ? (
+        ) : error && entries.length === 0 ? null : entries.length === 0 ? (
           <Text foregroundStyle={COLOR_SECONDARY_LABEL}>
             {isEmptyRepo
               ? effectiveCanWrite

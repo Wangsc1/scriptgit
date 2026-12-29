@@ -49,7 +49,7 @@ import {
   updateGistComment,
 } from "../api/githubApi"
 import type { GitHubGist, GitHubGistComment, GitHubGistFile } from "../types/github"
-import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getVerifiedUser, guardAccount, hasToken } from "../services/authStore"
 import { isGistPinned, togglePinnedGist } from "../services/remoteStore"
 import { deleteGistSnapshot, getGistSnapshot, saveGistSnapshot } from "../services/detailCache"
 import { downloadAndPresentFile } from "../services/fileDownloader"
@@ -116,6 +116,7 @@ function GistFileEditorView({
   gistId,
   filename,
   initialContent,
+  isNew = false,
   readOnly = false,
   onClose,
   onSaved,
@@ -123,11 +124,14 @@ function GistFileEditorView({
   gistId: string
   filename: string
   initialContent: string
+  isNew?: boolean
   readOnly?: boolean
   onClose: () => void
   onSaved: (updated: GitHubGist) => void
 }) {
   const baselineRef = useRef(initialContent)
+  const creatingFile = useRef(isNew)
+  const checkAccount = useMemo(() => guardAccount(), [])
   const editor = useMemo(() => {
     try {
       return {
@@ -243,16 +247,24 @@ function GistFileEditorView({
     try {
       const live = await controller.getContent()
       if (!live) throw new Error("GitHub Gist 不允许保存空文件")
+      checkAccount()
       const latest = await getGist(gistId)
       if (!aliveRef.current) return
       const remote = latest.files.find(f => f.filename === filename)
-      if (!remote || remote.truncated || remote.content !== baselineRef.current) {
+      checkAccount()
+      if (creatingFile.current) {
+        if (latest.files.some(f => f.filename.toLowerCase() === filename.toLowerCase())) {
+          throw new Error("远端已存在同名文件，未覆盖。请保留草稿并更换文件名。")
+        }
+      } else if (!remote || remote.truncated || remote.content !== baselineRef.current) {
         throw new Error("远端文件已变化或无法核对，未覆盖。草稿已保留，请复制后刷新比较。")
       }
       const updated = await updateGist(gistId, {
         files: { [filename]: { content: live } },
       })
       if (!aliveRef.current) return
+      checkAccount()
+      creatingFile.current = false
       baselineRef.current = live
       setModified(controller.content !== live)
       const cleanDiff = diffTextsToFileDiff(filename, live, live, false)
@@ -440,7 +452,7 @@ function GistCommentEditorSheet({
 }
 
 type GistNavTarget =
-  | { kind: "editor"; filename: string; content: string; readOnly?: boolean }
+  | { kind: "editor"; filename: string; content: string; isNew?: boolean; readOnly?: boolean }
   | { kind: "revisions" }
   | { kind: "forks" }
   | { kind: "gist"; gistId: string }
@@ -857,7 +869,7 @@ export function GistDetailPage({
       showToast(`已存在同名文件「${clean}」`, "warning")
       return
     }
-    setNavTarget({ kind: "editor", filename: clean, content: "\n", readOnly: false })
+    setNavTarget({ kind: "editor", filename: clean, content: "", isNew: true, readOnly: false })
   }
 
   async function handleRenameFile(file: GitHubGistFile) {
@@ -1026,6 +1038,7 @@ export function GistDetailPage({
               gistId={gistId}
               filename={navTarget.filename}
               initialContent={navTarget.content}
+              isNew={navTarget.isNew}
               readOnly={navTarget.readOnly ?? !isOwnGist}
               onClose={() => setNavTarget(null)}
               onSaved={(updated) => {

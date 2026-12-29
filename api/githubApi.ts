@@ -10,7 +10,7 @@ import {
   parseYamlIssueTemplate,
   type ParsedIssueTemplate,
 } from "../utils/issueTemplate"
-import { getToken } from "../services/authStore"
+import { getToken, guardAccount } from "../services/authStore"
 import { setLruEntry } from "../utils/lru"
 import type { GitHubUser, GitHubRepo } from "../types/git"
 import type {
@@ -291,6 +291,8 @@ function mapIssue(data: any): GitHubIssueItem {
     headRef: data.head?.ref ? String(data.head.ref) : undefined,
     headSha: data.head?.sha ? String(data.head.sha) : undefined,
     headRepoFullName: data.head?.repo?.full_name ? String(data.head.repo.full_name) : undefined,
+    baseSha: data.base?.sha || undefined,
+    baseRepoFullName: data.base?.repo?.full_name || undefined,
     baseRef: data.base?.ref ? String(data.base.ref) : undefined,
     requestedReviewers: Array.isArray(data.requested_reviewers)
       ? data.requested_reviewers.map((r: any) => mapActor(r)).filter((a: GitHubActor) => a.login)
@@ -1468,7 +1470,8 @@ export async function commitRepoFileToNewBranchAndPr(
     prTitle?: string
     prBody?: string
   }
-): Promise<{ branchName: string; pullRequest: GitHubIssueItem }> {
+): Promise<{ branchName: string; fileSha: string; pullRequest: GitHubIssueItem }> {
+  const checkAccount = guardAccount()
   const baseBranch = input.baseBranch.trim()
   const newBranch = input.newBranch.trim().replace(/^refs\/heads\//, "")
   if (!baseBranch || !newBranch) throw new Error("请填写源分支与新分支名称")
@@ -1480,23 +1483,26 @@ export async function commitRepoFileToNewBranchAndPr(
   )
   const baseSha = String(refData?.object?.sha || "")
   if (!baseSha) throw new Error(`无法读取基准分支「${baseBranch}」的最新提交 SHA`)
+  checkAccount()
   try {
     await createRepoBranch(fullName, newBranch, baseSha)
   } catch (e: any) {
     throw new Error(`新分支「${newBranch}」未确认创建，请核对同名分支，不会复用或覆盖：${e?.message || e}`)
   }
   // 3. 在新分支上提交文件改动
+  let fileSha: string
   try {
+    checkAccount()
     if (input.isNew) {
-      const sha = await createRepoTextFile(fullName, {
+      fileSha = await createRepoTextFile(fullName, {
         path: input.path,
         branch: newBranch,
         text: input.text,
         message: input.commitMessage,
       })
-      if (!sha) throw new Error("缺少文件 SHA")
+      if (!fileSha) throw new Error("缺少文件 SHA")
     } else {
-      await saveRepoTextFile(fullName, {
+      fileSha = await saveRepoTextFile(fullName, {
         path: input.path,
         branch: newBranch,
         sha: input.sha!,
@@ -1508,6 +1514,9 @@ export async function commitRepoFileToNewBranchAndPr(
     throw new Error(`分支「${newBranch}」已创建，文件提交未确认，请先核对该分支的 ${input.path}：${e?.message || e}`)
   }
   // 4. 创建指向原分支的 Pull Request
+  try { checkAccount() } catch {
+    throw new Error(`文件已提交到「${newBranch}」，账号已变化，未发起 PR`)
+  }
   const pullRequest = await createPullRequest(fullName, {
     title: (input.prTitle || "").trim() || input.commitMessage.trim(),
     body: input.prBody?.trim() || `通过 scriptgit 编辑 \`${input.path}\` 发起的改动。`,
@@ -1516,7 +1525,7 @@ export async function commitRepoFileToNewBranchAndPr(
   }).catch((e: any) => {
     throw new Error(`文件已提交到「${newBranch}」，PR 未确认。请先查已有 PR，若不存在仅需从此分支向「${baseBranch}」提 PR：${e?.message || e}`)
   })
-  return { branchName: newBranch, pullRequest }
+  return { branchName: newBranch, fileSha, pullRequest }
 }
 
 export async function loadRepoTextFile(fullName: string, branch: string, path: string): Promise<import("../services/githubFileSession").RemoteTextFile> {
@@ -1758,18 +1767,10 @@ export async function listAllMyRepos(): Promise<GitHubRepo[]> {
 }
 
 /** 拉取当前登录账号点过星标的仓库（按最近点星标倒序；过滤已禁用仓库） */
-export async function listStarredRepos(maxPages = 10): Promise<GitHubRepo[]> {
-  const all: GitHubRepo[] = []
-  const limit = Math.min(maxPages, MAX_AUTO_PAGINATION_PAGES)
-  for (let page = 1; page <= limit; page++) {
-    const data = await ghFetch(
-      `/user/starred?sort=created&direction=desc&per_page=100&page=${page}`
-    )
-    if (!Array.isArray(data)) throw new Error("星标仓库响应格式无效")
-    all.push(...data.filter((item: any) => !item?.disabled).map(mapRepo))
-    if (data.length < 100) break
-  }
-  return all
+export async function listStarredRepos(maxPages = MAX_AUTO_PAGINATION_PAGES): Promise<GitHubRepo[]> {
+  const { rows } = await collectPages("/user/starred?sort=created&direction=desc", undefined, true,
+    Math.min(maxPages, MAX_AUTO_PAGINATION_PAGES))
+  return rows.filter(item => !item?.disabled).map(mapRepo)
 }
 
 /** 查询当前账号是否已为目标仓库点星标 */
@@ -2160,6 +2161,7 @@ export async function renameRepoFile(
     throw new Error("新路径无效或与原路径相同")
   }
   // 1. 确认目标路径不存在，防止误覆盖已有文件
+  const checkAccount = guardAccount()
   let targetExists = false
   try {
     await readContents(fullName, input.branch, input.newPath)
@@ -2172,6 +2174,7 @@ export async function renameRepoFile(
   }
 
   // 2. 读取源文件并严格校验完整性（>1MB 文件 Contents API 返回空串，改走 Git Blobs API）
+  checkAccount()
   const source = await readContents(fullName, input.branch, input.oldPath)
   if (!source || source.type !== "file") {
     throw new Error("原路径不是普通文件，无法重命名")
@@ -2188,6 +2191,7 @@ export async function renameRepoFile(
       ? source.content.replace(/\s/g, "")
       : ""
   if (!base64 && expectedSize > 0 && typeof source.sha === "string" && source.sha) {
+    checkAccount()
     const blob = await ghFetch(
       `/repos/${encodeRepo(fullName)}/git/blobs/${encodeURIComponent(source.sha)}`
     )
@@ -2200,6 +2204,7 @@ export async function renameRepoFile(
     throw new Error("无法完整读取原文件内容，已中止重命名以保护原文件")
   }
 
+  checkAccount()
   const newSha = await uploadRepoBinaryFile(fullName, {
     path: input.newPath,
     branch: input.branch,
@@ -2210,6 +2215,9 @@ export async function renameRepoFile(
   })
   if (!newSha) {
     throw new Error("目标文件创建未返回有效 SHA，已中止删除原文件")
+  }
+  try { checkAccount() } catch {
+    throw new Error(`已创建「${input.newPath}」，账号已变化，未删除原文件`)
   }
   await deleteRepoFile(fullName, {
     path: input.oldPath,
@@ -2570,12 +2578,9 @@ export async function getRepoHomeSummary(
     openPullsCount = lastPage !== null ? lastPage : pullsRes.value.data.length
   }
 
-  const openIssuesCount =
-    typeof repoOpenIssuesAndPrs === "number"
-      ? openPullsCount !== null
-        ? Math.max(0, repoOpenIssuesAndPrs - openPullsCount)
-        : repoOpenIssuesAndPrs
-      : null
+  const openIssuesCount = typeof repoOpenIssuesAndPrs === "number" && openPullsCount !== null
+    ? Math.max(0, repoOpenIssuesAndPrs - openPullsCount)
+    : null
 
   let actionsTotalCount: number | null = null
   let latestActionRun: ActionRun | null = null
@@ -3669,18 +3674,41 @@ export async function compareRepoBranches(
   const safeBase = base.trim()
   const safeHead = head.trim()
   if (!safeBase || !safeHead) throw new Error("对比分支不能为空")
-  const data = await ghFetch(
-    `/repos/${encodeRepo(fullName)}/compare/${encodeGitRefPath(safeBase)}...${encodeGitRefPath(safeHead)}`,
-    { requireToken: false }
-  )
-  const files: GitHubCommitFile[] = Array.isArray(data?.files) ? data.files.map(mapCommitFile) : []
+  const path = `/repos/${encodeRepo(fullName)}/compare/${encodeGitRefPath(safeBase)}...${encodeGitRefPath(safeHead)}`
+  const checkAccount = guardAccount()
+  const getPage = (page: number) => ghFetchWithLink(`${path}?per_page=100&page=${page}`, { requireToken: false })
+  const { data } = await getPage(1)
+  checkAccount()
+  if (!Array.isArray(data?.commits)) throw new Error("对比响应缺少提交列表")
+  // GitHub 只在第一页附带文件，最多 300 个。提交与文件分别标明可见范围。
+  const files: GitHubCommitFile[] = Array.isArray(data.files) ? data.files.map(mapCommitFile) : []
+  const commits: GitHubCommitSummary[] = data.commits.map(mapCommitSummary)
+  const totalCommits = Number(data.total_commits ?? data.ahead_by ?? commits.length)
+  const seen = new Set(commits.map(c => c.sha))
+  for (let page = 2; commits.length < totalCommits && page <= MAX_AUTO_PAGINATION_PAGES; page++) {
+    const { data: next } = await getPage(page)
+    checkAccount()
+    if (!Array.isArray(next?.commits) || next.total_commits !== data.total_commits ||
+        next.base_commit?.sha !== data.base_commit?.sha || next.merge_base_commit?.sha !== data.merge_base_commit?.sha) {
+      throw new Error("对比范围已变化或分页响应不完整，请刷新后重试")
+    }
+    const before = commits.length
+    for (const raw of next.commits) {
+      const commit = mapCommitSummary(raw)
+      if (!commit.sha || seen.has(commit.sha)) continue
+      seen.add(commit.sha)
+      commits.push(commit)
+    }
+    if (commits.length === before) break
+  }
   return {
-    status: String(data?.status || "identical"),
-    aheadBy: Number(data?.ahead_by || 0),
-    behindBy: Number(data?.behind_by || 0),
-    totalCommits: Number(data?.total_commits || 0),
-    commits: Array.isArray(data?.commits) ? data.commits.map(mapCommitSummary) : [],
+    status: String(data.status || "identical"),
+    aheadBy: Number(data.ahead_by || 0),
+    behindBy: Number(data.behind_by || 0),
+    totalCommits,
+    commits,
     filesCount: files.length,
+    filesPartial: !Array.isArray(data.files) || files.length >= 300,
     files,
   }
 }
@@ -3774,18 +3802,14 @@ export async function listCommitCheckRuns(
 ): Promise<GitHubPullCheckItem[]> {
   const cleanRef = ref.trim()
   if (!cleanRef) return []
-  try {
-    const { rows: runs } = await collectPages(`/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(cleanRef)}/check-runs`, "check_runs")
-    return runs.map((c: any) => ({
-      id: Number(c?.id || 0),
-      name: String(c?.name || "Check"),
-      status: String(c?.status || "queued"),
-      conclusion: c?.conclusion ? String(c.conclusion) : null,
-      htmlUrl: String(c?.html_url || c?.details_url || ""),
-    }))
-  } catch {
-    return []
-  }
+  const { rows: runs } = await collectPages(`/repos/${encodeRepo(fullName)}/commits/${encodeURIComponent(cleanRef)}/check-runs`, "check_runs")
+  return runs.map((c: any) => ({
+    id: Number(c?.id || 0),
+    name: String(c?.name || "Check"),
+    status: String(c?.status || "queued"),
+    conclusion: c?.conclusion ? String(c.conclusion) : null,
+    htmlUrl: String(c?.html_url || c?.details_url || ""),
+  }))
 }
 
 /** 基于已有 SHA 在远端仓库新建分支 */

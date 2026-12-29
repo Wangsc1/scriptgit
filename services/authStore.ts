@@ -24,6 +24,19 @@ export function getToken(): string | null {
   return Keychain.get(KC_TOKEN_KEY)
 }
 
+let credentialGeneration = 0
+
+/** 多步远端写入必须由发起操作的同一登录会话完成。 */
+export function guardAccount() {
+  const generation = credentialGeneration
+  const token = getToken()
+  return () => {
+    if (generation !== credentialGeneration || getToken() !== token) {
+      throw new Error("登录账号已变化，后续操作已停止，请核对远端状态")
+    }
+  }
+}
+
 /** 保存 token（用户名默认 x-access-token，可覆盖） */
 export function setToken(token: string, username?: string): void {
   replaceCredentials(token, username || GITHUB_DEFAULT_USERNAME)
@@ -37,6 +50,7 @@ function replaceCredentials(token: string | null, username: string | null) {
   }
   try {
     if (!write(KC_USERNAME_KEY, username) || !write(KC_TOKEN_KEY, token)) throw new Error()
+    credentialGeneration++
     writeGithubUser(null)
   } catch {
     let restored = true

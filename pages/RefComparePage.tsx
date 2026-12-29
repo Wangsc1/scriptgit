@@ -147,12 +147,23 @@ export function RefComparePage({
       ) : result ? (
         <>
           <Section header={<Text>对比结果</Text>}>
+            {result.filesPartial || result.commits.length < result.totalCommits ? (
+              <VStack alignment="leading" spacing={6}>
+                {result.commits.length < result.totalCommits ? (
+                  <Text>提交仅加载 {result.commits.length}/{result.totalCommits} 条</Text>
+                ) : null}
+                {result.filesPartial ? <Text>文件列表可能不完整，增删统计仅含已返回文件。</Text> : null}
+                <Button title="在 GitHub 核对完整对比" action={() => {
+                  void Safari.openURL(`https://github.com/${fullName}/compare/${encodeURIComponent(baseRef)}...${encodeURIComponent(headRef)}`)
+                }} />
+              </VStack>
+            ) : null}
             <Text font={14} fontWeight="medium" foregroundStyle={COLOR_LABEL}>
               {statusSummary(result)}
             </Text>
             <HStack alignment="center" spacing={10}>
               <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>
-                共 {result.totalCommits} 个提交 · {compareFiles.length} 个改动文件
+                共 {result.totalCommits} 个提交 · {result.filesPartial ? "已返回" : ""}{compareFiles.length} 个改动文件
               </Text>
               <Spacer />
               <Text font="caption" foregroundStyle={CHANGE.added}>
@@ -209,7 +220,7 @@ export function RefComparePage({
             </Section>
           ) : parsedDiffs.length === 0 ? (
             <Section>
-              <Text foregroundStyle={COLOR_SECONDARY_LABEL}>无文件差异</Text>
+              <Text foregroundStyle={COLOR_SECONDARY_LABEL}>{result.filesPartial ? "文件差异未返回" : "无文件差异"}</Text>
             </Section>
           ) : (
             parsedDiffs.map(({ file, diff }) => (

@@ -120,10 +120,7 @@ export function RepoMarkdownDocPage({
   const fileName = filePath.split("/").pop() || filePath
   const encodedBranch = (branch || "HEAD").split("/").map(encodeURIComponent).join("/")
   const encodedPath = filePath.split("/").map(encodeURIComponent).join("/")
-  const isDefaultReadme = /^readme(?:\.[^/]+)?$/i.test(filePath)
-  const webUrl = isDefaultReadme
-    ? `https://github.com/${fullName}${initialAnchor ? `#${encodeURIComponent(initialAnchor)}` : ""}`
-    : `https://github.com/${fullName}/blob/${encodedBranch}/${encodedPath}${initialAnchor ? `#${encodeURIComponent(initialAnchor)}` : ""}`
+  const webUrl = `https://github.com/${fullName}/blob/${encodedBranch}/${encodedPath}${initialAnchor ? `#${encodeURIComponent(initialAnchor)}` : ""}`
 
   async function loadDoc() {
     const seq = ++seqRef.current

@@ -116,14 +116,22 @@ function ReleaseEditorSheet({
   async function handleGenerate() {
     const tag = tagField.getValue().trim()
     if (!tag || generatingNotes) return
+    const target = branchField.getValue().trim()
+    const draft = bodyField.getValue()
+    const title = nameField.getValue()
     setGeneratingNotes(true)
     setInlineHint(null)
     try {
       const notes = await generateReleaseNotes(fullName, {
         tagName: tag,
-        targetCommitish: branchField.getValue().trim() || undefined,
+        targetCommitish: target || undefined,
       })
-      if (!nameField.getValue().trim() && notes.name) nameField.setValue(notes.name)
+      if (tagField.getValue().trim() !== tag || branchField.getValue().trim() !== target ||
+          bodyField.getValue() !== draft || nameField.getValue() !== title) {
+        setInlineHint("草稿或目标已变化，未覆盖内容，请按需重新生成")
+        return
+      }
+      if (!title.trim() && notes.name) nameField.setValue(notes.name)
       bodyField.setValue(notes.body)
       setInlineHint("✓ 已根据提交记录自动生成更新日志")
     } catch (e: any) {

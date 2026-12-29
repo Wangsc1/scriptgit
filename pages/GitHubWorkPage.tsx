@@ -38,7 +38,7 @@ import {
   loadRepoIssueTemplate,
   updateIssueItem,
 } from "../api/githubApi"
-import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getVerifiedUser, guardAccount, hasToken } from "../services/authStore"
 import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
@@ -263,7 +263,7 @@ function CreatePullRequestSheet({
                 />
                 <Text font={12} foregroundStyle={COLOR_SECONDARY_LABEL}>
                   {compare.aheadBy > 0
-                    ? `领先 ${compare.aheadBy} 个提交 · 改动 ${compare.filesCount} 个文件`
+                    ? `领先 ${compare.aheadBy} 个提交 · ${compare.filesPartial ? "仅显示已返回的" : "改动"} ${compare.filesCount} 个文件`
                     : "两个分支之间没有可合并的新提交"}
                 </Text>
               </HStack>
@@ -540,7 +540,14 @@ export function GitHubWorkPage({
     setCreating(true)
     setCreateError(null)
     try {
+      const checkAccount = guardAccount()
       let created = await createIssue(fullName, { title, body })
+      if (!aliveRef.current) return
+      try { checkAccount() } catch {
+        setShowCreate(false)
+        showToast("Issue 已创建，账号已变化，未继续修改标签", "warning")
+        return
+      }
       if (issuePreset.labels && issuePreset.labels.length > 0) {
         try {
           created = await updateIssueItem(fullName, created.number, { labels: issuePreset.labels })

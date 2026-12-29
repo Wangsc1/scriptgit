@@ -24,6 +24,7 @@ import {
   useState,
 } from "scripting"
 import {
+  getRepo,
   listRepoTree,
   loadRepoImageDataUrl,
   loadRepoTextFile,
@@ -88,7 +89,8 @@ export function RepoCodeSearchPage({
   const codeSearchSeqRef = useRef(0)
   const openingFileRef = useRef(false)
   const aliveRef = useRef(true)
-  const defaultBranch = getRepoSnapshot(fullName)?.repo.defaultBranch || branch
+  const [fileLimit, setFileLimit] = useState(60)
+  const [defaultBranch, setDefaultBranch] = useState(() => getRepoSnapshot(fullName)?.repo.defaultBranch || "")
 
   useEffect(() => {
     aliveRef.current = true
@@ -114,14 +116,13 @@ export function RepoCodeSearchPage({
 
   const filteredFiles = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return treeItems.slice(0, 60)
+    if (!q) return treeItems
     const terms = q.split(/\s+/).filter(Boolean)
     return treeItems
       .filter((item) => {
         const lower = item.path.toLowerCase()
         return terms.every((t) => lower.includes(t))
       })
-      .slice(0, 100)
   }, [treeItems, query])
 
   async function runCodeSearch(targetPage: number, append: boolean) {
@@ -144,6 +145,12 @@ export function RepoCodeSearchPage({
     }
     setCodeError(null)
     try {
+      if (!append) {
+        const ref = getRepoSnapshot(fullName)?.repo.defaultBranch || (await getRepo(fullName)).defaultBranch
+        if (!aliveRef.current || seq !== codeSearchSeqRef.current) return
+        if (!ref) throw new Error("无法确定搜索目标分支，请刷新仓库")
+        setDefaultBranch(ref)
+      }
       const res = await searchRepoCode(fullName, q, targetPage, 25)
       if (!aliveRef.current || seq !== codeSearchSeqRef.current) return
       setCodeHits((prev) =>
@@ -164,60 +171,24 @@ export function RepoCodeSearchPage({
     }
   }
 
-  async function openRepoFile(filePath: string, preferredBranch = branch) {
-    if (openingFileRef.current) return
+  async function openRepoFile(filePath: string, ref = branch, expectedSha?: string) {
+    if (openingFileRef.current || !ref) return
     openingFileRef.current = true
-    const name = filePath.split("/").pop() || filePath
-    const tryBranches =
-      preferredBranch && preferredBranch !== branch
-        ? [preferredBranch, branch]
-        : [branch]
+    setBusyMessage(`正在读取 ${filePath.split("/").pop()}…`)
     try {
       if (IMAGE_EXT_RE.test(filePath)) {
-        setBusyMessage(`正在加载 ${name}…`)
-        try {
-          let url = ""
-          let lastErr: any = null
-          for (const b of tryBranches) {
-            try {
-              url = await loadRepoImageDataUrl(fullName, b, filePath)
-              break
-            } catch (e) {
-              lastErr = e
-            }
-          }
-          if (!url) throw lastErr
-          if (aliveRef.current) setPreviewImage({ id: ++previewSeqRef.current, url })
-        } catch (e: any) {
-          if (aliveRef.current) showToast("加载图片失败：" + String(e?.message || e), "error")
-        } finally {
-          if (aliveRef.current) setBusyMessage(null)
-        }
-        return
+        const url = await loadRepoImageDataUrl(fullName, ref, filePath)
+        if (aliveRef.current) setPreviewImage({ id: ++previewSeqRef.current, url })
+      } else {
+        const file = await loadRepoTextFile(fullName, ref, filePath)
+        if (expectedSha && file.sha !== expectedSha) throw new Error("文件已变化，请刷新后重新搜索")
+        if (aliveRef.current) setEditing({ file, branch: ref })
       }
-      setBusyMessage(`正在读取 ${name}…`)
-      try {
-        let loaded: RemoteTextFile | null = null
-        let targetBranch = branch
-        let lastErr: any = null
-        for (const b of tryBranches) {
-          try {
-            loaded = await loadRepoTextFile(fullName, b, filePath)
-            targetBranch = b
-            break
-          } catch (e) {
-            lastErr = e
-          }
-        }
-        if (!loaded) throw lastErr
-        if (aliveRef.current) setEditing({ file: loaded, branch: targetBranch })
-      } catch (e: any) {
-        if (aliveRef.current) showToast("读取失败：" + String(e?.message || e), "error")
-      } finally {
-        if (aliveRef.current) setBusyMessage(null)
-      }
+    } catch (e: any) {
+      if (aliveRef.current) showToast(`读取 ${ref} 失败：${e?.message || e}`, "error")
     } finally {
       openingFileRef.current = false
+      if (aliveRef.current) setBusyMessage(null)
     }
   }
 
@@ -284,10 +255,11 @@ export function RepoCodeSearchPage({
         <HStack alignment="center" spacing={8}>
           <Image systemName="magnifyingglass" font={14} foregroundStyle={COLOR_SECONDARY_LABEL} />
           <TextField
-            title={mode === "files" ? "输入文件名或路径关键词" : `输入代码关键词（${defaultBranch} 分支）`}
+            title={mode === "files" ? "输入文件名或路径关键词" : `输入代码关键词（${defaultBranch || "默认"} 分支）`}
             value={query}
             onChanged={(v) => {
               setQuery(v)
+              setFileLimit(v.trim() ? 100 : 60)
               if (mode === "code" && v.trim() !== codeSearchedQuery) {
                 setCodeHasMore(false)
               }
@@ -298,6 +270,7 @@ export function RepoCodeSearchPage({
               buttonStyle="plain"
               action={() => {
                 setQuery("")
+                setFileLimit(60)
                 if (mode === "code") setCodeHasMore(false)
               }}
             >
@@ -341,7 +314,7 @@ export function RepoCodeSearchPage({
           ) : filteredFiles.length === 0 ? (
             <Text foregroundStyle={COLOR_SECONDARY_LABEL}>未匹配到文件</Text>
           ) : (
-            filteredFiles.map((item) => {
+            filteredFiles.slice(0, fileLimit).map((item) => {
               const name = item.path.split("/").pop() || item.path
               const dir = item.path.includes("/") ? item.path.slice(0, item.path.lastIndexOf("/")) : ""
               return (
@@ -373,6 +346,9 @@ export function RepoCodeSearchPage({
               )
             })
           )}
+          {filteredFiles.length > fileLimit ? (
+            <Button title={`加载更多文件（${fileLimit}/${filteredFiles.length}）`} action={() => setFileLimit(n => n + 100)} />
+          ) : null}
         </Section>
       ) : (
         <Section
@@ -407,7 +383,7 @@ export function RepoCodeSearchPage({
                 key={hit.path}
                 buttonStyle="plain"
                 frame={{ maxWidth: "infinity", alignment: "leading" }}
-                action={() => void openRepoFile(hit.path, defaultBranch)}
+                action={() => void openRepoFile(hit.path, defaultBranch, hit.sha)}
               >
                 <VStack
                   alignment="leading"

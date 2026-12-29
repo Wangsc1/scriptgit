@@ -44,6 +44,8 @@ export interface GitHubIssueItem {
   headSha?: string
   headRepoFullName?: string
   baseRef?: string
+  baseSha?: string
+  baseRepoFullName?: string
   requestedReviewers?: GitHubActor[]
 }
 
@@ -463,6 +465,7 @@ export interface GitHubBranchCompare {
   totalCommits: number
   commits: GitHubCommitSummary[]
   filesCount: number
+  filesPartial?: boolean
   files: GitHubCommitFile[]
 }
 

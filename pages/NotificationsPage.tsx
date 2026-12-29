@@ -361,6 +361,10 @@ export function NotificationsPage() {
     filterRef.current = next
     setFilter(next)
     if (needRefetch) {
+      setItems([])
+      setPage(1)
+      setHasMore(false)
+      setRepoFilter("__all__")
       void loadPage(1, false, false, next)
     }
   }
@@ -649,7 +653,7 @@ export function NotificationsPage() {
                   <Image systemName="checkmark.circle.fill" font={21} foregroundStyle={COLOR_GREEN} />
                 </ZStack>
                 <Text font={15} fontWeight="semibold" foregroundStyle={COLOR_LABEL}>
-                  {filter !== "unread" ? "暂无消息通知" : error ? "暂时无法确认未读状态"
+                  {error ? (filter === "unread" ? "暂时无法确认未读状态" : "消息加载失败") : filter !== "unread" ? "暂无消息通知"
                     : hasMore ? "已加载的消息中暂无未读" : repoFilter !== "__all__" ? "此仓库暂无未读消息" : "全部消息已读"}
                 </Text>
                 <Text font="caption" foregroundStyle={COLOR_SECONDARY_LABEL}>

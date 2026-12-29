@@ -91,7 +91,7 @@ import { BusyOverlay } from "../components/BusyOverlay"
 import { GitHubLabelPills } from "../components/LanguageBadge"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
-import { getVerifiedUser, hasToken } from "../services/authStore"
+import { getVerifiedUser, guardAccount, hasToken } from "../services/authStore"
 import { deleteRepoSnapshot, getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
 import { CommitDetailPage } from "./CommitDetailPage"
@@ -338,6 +338,12 @@ function SubmitReviewSheet({
   )
 }
 
+function sameRevision(a?: GitHubIssueItem | null, b?: GitHubIssueItem | null) {
+  return !!a?.headSha && a.headSha === b?.headSha && a.number === b.number &&
+    a.headRepoFullName === b.headRepoFullName && a.headRef === b.headRef &&
+    a.baseRepoFullName === b.baseRepoFullName && a.baseRef === b.baseRef && a.baseSha === b.baseSha
+}
+
 export function GitHubItemDetailPage({
   fullName,
   number,
@@ -397,7 +403,9 @@ export function GitHubItemDetailPage({
   const aliveRef = useRef(true)
   const loadSeqRef = useRef(0)
   const tabRef = useRef(prTab)
-  const reviewHead = useRef<string | undefined>(undefined)
+  const checkAccount = useMemo(() => guardAccount(), [])
+  const reviewRevision = useRef<GitHubIssueItem | null>(null)
+  const [checkError, setCheckError] = useState<string | null>(null)
   const [filesError, setFilesError] = useState<string | null>(null)
   const [commitsError, setCommitsError] = useState<string | null>(null)
   const tabRequest = useRef({ files: 0, commits: 0 })
@@ -413,13 +421,14 @@ export function GitHubItemDetailPage({
         listIssueReactions(fullName, number).catch(() => [] as GitHubReaction[]),
       ])
       if (!aliveRef.current || seq !== loadSeqRef.current) return null
-      if (nextItem.isPullRequest && (!nextItem.headSha || nextItem.headSha !== item?.headSha || nextItem.number !== item?.number)) {
+      if (nextItem.isPullRequest && !sameRevision(nextItem, item)) {
         setPrFiles([])
         setPrCommits([])
         setPrFilesLoaded(false)
         setPrCommitsLoaded(false)
         setPrReviewComments([])
         setPrChecks([])
+        setCheckError(null)
         setFilesError(null)
         setCommitsError(null)
       }
@@ -454,20 +463,23 @@ export function GitHubItemDetailPage({
           .catch(() => {})
       }
       if (nextItem.isPullRequest) {
-        void Promise.all([
-          listPullReviews(fullName, number).catch(() => [] as GitHubPullReview[]),
+        void Promise.allSettled([
+          listPullReviews(fullName, number),
           nextItem.headSha
-            ? listCommitCheckRuns(fullName, nextItem.headSha).catch(() => [] as GitHubPullCheckItem[])
-            : Promise.resolve([] as GitHubPullCheckItem[]),
+            ? listCommitCheckRuns(fullName, nextItem.headSha)
+            : Promise.reject(new Error("缺少 PR 源提交")),
         ]).then(([reviews, checks]) => {
           if (!aliveRef.current || seq !== loadSeqRef.current) return
-          setPrReviews(reviews)
-          setPrChecks(checks)
+          setPrReviews(reviews.status === "fulfilled" ? reviews.value : [])
+          setCheckError(checks.status === "rejected" ? String(checks.reason?.message || checks.reason) : null)
+          const rank = (c: GitHubPullCheckItem) => c.status !== "completed" ? 1
+            : ["success", "skipped", "neutral"].includes(c.conclusion || "") ? 2 : 0
+          setPrChecks(checks.status === "fulfilled" ? [...checks.value].sort((a, b) => rank(a) - rank(b)) : [])
         })
       }
 
       if (nextItem.isPullRequest && tabRef.current !== "discussion") {
-        await fetchPrTab(tabRef.current, seq, nextItem.headSha)
+        await fetchPrTab(tabRef.current, seq, nextItem)
       }
       return nextItem
     } catch (e: any) {
@@ -485,7 +497,7 @@ export function GitHubItemDetailPage({
     }
   }, [fullName, number])
 
-  async function fetchPrTab(tab: "commits" | "files", seq: number, head?: string) {
+  async function fetchPrTab(tab: "commits" | "files", seq: number, revision?: GitHubIssueItem | null) {
     const request = ++tabRequest.current[tab]
     const current = () => aliveRef.current && seq === loadSeqRef.current && request === tabRequest.current[tab]
     const setFailure = tab === "files" ? setFilesError : setCommitsError
@@ -497,7 +509,7 @@ export function GitHubItemDetailPage({
         tab === "commits" ? listPullCommits(fullName, number) : [],
       ])
       if (!current()) return
-      if (head && (await getIssueOrPull(fullName, number)).headSha !== head) {
+      if (!sameRevision(revision, await getIssueOrPull(fullName, number))) {
         throw new Error("PR 已更新，请下拉刷新后重新核对")
       }
       if (!current()) return
@@ -521,16 +533,17 @@ export function GitHubItemDetailPage({
     tabRef.current = next
     setPrTab(next)
     if (next !== "discussion" && !(next === "files" ? prFilesLoaded : prCommitsLoaded)) {
-      void fetchPrTab(next, loadSeqRef.current, item?.headSha)
+      void fetchPrTab(next, loadSeqRef.current, item)
     }
   }
 
-  async function verifyHead(expected?: string): Promise<string> {
-    if (!expected || expected !== item?.headSha || (await getIssueOrPull(fullName, number)).headSha !== expected) {
+  async function verifyRevision(expected: GitHubIssueItem | null): Promise<string> {
+    if (!expected?.headSha || !expected.baseRef || !expected.baseSha || !sameRevision(expected, item) ||
+        !sameRevision(expected, await getIssueOrPull(fullName, number))) {
       throw new Error("PR 版本已变化或无法核对，请刷新并重新审阅")
     }
     if (!aliveRef.current) throw new Error("页面已关闭")
-    return expected
+    return expected.headSha
   }
 
   async function handleComment(initialDraft = "") {
@@ -661,6 +674,7 @@ export function GitHubItemDetailPage({
       // GitHub 删除 ref 不提供条件写入，确认后再核对一次。
       await verifyMergedBranch(fullName, targetBranch, sha)
       if (!aliveRef.current) return
+      checkAccount()
       await deleteRepoBranch(fullName, targetBranch)
       if (!aliveRef.current) return
       deleteRepoSnapshot(fullName)
@@ -690,6 +704,8 @@ export function GitHubItemDetailPage({
         headSha: item.headSha,
         headRepoFullName: item.headRepoFullName,
         baseRef: item.baseRef,
+        baseSha: item.baseSha,
+        baseRepoFullName: item.baseRepoFullName,
         requestedReviewers: item.requestedReviewers,
       }
       setItem(mergedItem)
@@ -707,13 +723,14 @@ export function GitHubItemDetailPage({
     const label = method === "squash" ? "Squash and merge" : method === "rebase" ? "Rebase and merge" : "Create a merge commit"
     const ok = await Dialog.confirm({
       title: `合并 Pull Request #${number}？`,
-      message: `方式：${label}\n标题：${item.title}`,
+      message: `${item.headRepoFullName || fullName}:${item.headRef} → ${fullName}:${item.baseRef}\n方式：${label}\n标题：${item.title}`,
       confirmLabel: "确认合并",
     })
     if (ok !== true) return
     setBusyMessage("正在合并 Pull Request…")
     try {
-      const expected = await verifyHead(item.headSha)
+      const expected = await verifyRevision(item)
+      checkAccount()
       const result = await mergePullRequest(fullName, number, method, expected)
       if (!result.merged) throw new Error(result.message || "GitHub 未确认合并")
       if (!aliveRef.current) return
@@ -879,7 +896,7 @@ export function GitHubItemDetailPage({
   function openReviewSheet() {
     const me = (getVerifiedUser()?.login || "").toLowerCase()
     const isSelfPr = Boolean(me && item && item.author.login.toLowerCase() === me)
-    reviewHead.current = item?.headSha
+    reviewRevision.current = item
     setReviewEvent(isSelfPr ? "COMMENT" : "APPROVE")
     setSheetError(null)
     setSheetSeq((s) => s + 1)
@@ -974,7 +991,8 @@ export function GitHubItemDetailPage({
     setSheetError(null)
     try {
       if (sheetMode === "review") {
-        const expected = await verifyHead(reviewHead.current)
+        const expected = await verifyRevision(reviewRevision.current)
+        checkAccount()
         const created = await submitPullReview(fullName, number, {
           commitId: expected,
           event: overridePayload?.reviewEvent ?? reviewEvent,
@@ -1008,6 +1026,8 @@ export function GitHubItemDetailPage({
         headSha: item.headSha,
         headRepoFullName: item.headRepoFullName,
         baseRef: item.baseRef,
+        baseSha: item.baseSha,
+        baseRepoFullName: item.baseRepoFullName,
         requestedReviewers: item.requestedReviewers,
       }
       setItem(mergedItem)
@@ -1466,9 +1486,12 @@ export function GitHubItemDetailPage({
             </VStack>
           </Section>
 
+          {item.isPullRequest && checkError ? (
+            <Section><Text foregroundStyle={COLOR_RED}>CI 检查读取失败：{checkError}，请下拉刷新</Text></Section>
+          ) : null}
           {item.isPullRequest && prChecks.length > 0 ? (
             <Section header={<Text>CI 检查（{prChecks.length}）</Text>}>
-              {prChecks.slice(0, 12).map((chk) => {
+              {prChecks.map((chk) => {
                 const ok = chk.status === "completed" && (chk.conclusion === "success" || chk.conclusion === "skipped" || chk.conclusion === "neutral")
                 const fail = chk.status === "completed" && !ok
                 return (

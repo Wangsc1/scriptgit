@@ -3,7 +3,7 @@
  *
  * - 使用 CodeMirror 6（LocalCodeEditor，已适配 iOS 26 键盘底色与节流 IPC）
  * - 顶栏快捷菜单：文件内查找/跳行、逐行 Blame 追溯、单文件提交历史、复制全文/路径/文件链接/Raw 链接、下载保存、浏览器打开
- * - 编辑后在底部展示原生「原内容 | 改动项 (-X +Y)」页签，随时查看行级 + 行内词级 Diff
+ * - 编辑后在底部展示「原内容 | 改动项 (-X +Y)」页签，随时查看行级 + 行内词级 Diff
  * - 支持直接提交到当前分支，或提交到新建分支并自动发起 Pull Request（受保护分支默认开启 PR 流程）
  */
 
@@ -32,7 +32,7 @@ import {
   saveRepoTextFile,
 } from "../api/githubApi"
 import { GitHubFileSession, type RemoteTextFile } from "../services/githubFileSession"
-import { hasToken } from "../services/authStore"
+import { guardAccount, hasToken } from "../services/authStore"
 import { presentLocalFilePayload } from "../services/fileDownloader"
 import { DiffViewer } from "../components/DiffViewer"
 import { FileChangeSwitcher } from "../components/FileChangeSwitcher"
@@ -172,7 +172,7 @@ function CommitFileSheet({
 
 export function GitHubFileEditor({
   fullName,
-  branch,
+  branch: initialBranch,
   file,
   isNew = false,
   readOnly = false,
@@ -193,7 +193,9 @@ export function GitHubFileEditor({
   onSaved?: () => void
   onPullRequestCreated?: (prNumber: number) => void
 }) {
-  const session = useMemo(() => new GitHubFileSession(file, branch), [])
+  const session = useMemo(() => new GitHubFileSession(file, initialBranch), [])
+  const branch = session.branch
+  const checkAccount = useMemo(() => guardAccount(), [])
   const effectiveReadOnly = readOnly || isTagRef || !!session.readOnlyReason
   const baselineTextRef = useRef<string>(file.text ?? "")
   const createdSha = session.currentSha
@@ -222,7 +224,6 @@ export function GitHubFileEditor({
   const [commitError, setCommitError] = useState<string | null>(null)
   const [subPage, setSubPage] = useState<"history" | "blame" | null>(null)
   const [commitSheetSeq, setCommitSheetSeq] = useState(0)
-  const prCommittedTextRef = useRef<string | null>(null)
 
   // 文件内查找关键词状态
   const [lastFindQuery, setLastFindQuery] = useState("")
@@ -254,7 +255,7 @@ export function GitHubFileEditor({
         file.path,
         baselineTextRef.current,
         draft,
-        isNew && !session.currentSha && prCommittedTextRef.current === null
+        isNew && !session.currentSha
       )
       const counts = countDiffLines(nextDiff)
       const nextStats = counts.added > 0 || counts.deleted > 0 ? counts : null
@@ -317,12 +318,7 @@ export function GitHubFileEditor({
     try {
       if (controller && !effectiveReadOnly) {
         const live = await controller.getContent()
-        const dirty =
-          prCommittedTextRef.current !== null
-            ? live !== prCommittedTextRef.current
-            : isNew && !createdSha
-              ? live.length > 0
-              : session.isDirty(live)
+        const dirty = session.isDirty(live)
         if (dirty) {
           const discard = await Dialog.confirm({
             title: "放弃未提交的修改？",
@@ -363,6 +359,8 @@ export function GitHubFileEditor({
     setStatus("")
     try {
       const text = await controller.getContent()
+      if (!aliveRef.current) return
+      checkAccount()
       if (payload.commitToPr) {
         const res = await commitRepoFileToNewBranchAndPr(fullName, {
           baseBranch: branch,
@@ -375,11 +373,11 @@ export function GitHubFileEditor({
           prTitle: payload.prTitle.trim() || msg,
         })
         if (!aliveRef.current) return
+        session.markSaved(res.fileSha, text, res.branchName)
         baselineTextRef.current = text
         setModified(controller.content !== text)
-        prCommittedTextRef.current = text
         setShowCommitSheet(false)
-        setStatus(`已提交到分支 ${res.branchName} 并发起 PR #${res.pullRequest.number}`)
+        setStatus(`已发起 PR #${res.pullRequest.number}，后续修改将提交到 ${res.branchName}`)
         showToast(`已创建 PR #${res.pullRequest.number}`, "success")
         const cleanDiff = diffTextsToFileDiff(file.path, text, text, false)
         setDiffStats(null)
@@ -398,7 +396,6 @@ export function GitHubFileEditor({
         session.markSaved(sha, text)
         baselineTextRef.current = text
         setModified(controller.content !== text)
-        prCommittedTextRef.current = null
         setShowCommitSheet(false)
         setStatus("已创建并提交到 GitHub")
         showToast("已创建并提交", "success")
@@ -412,7 +409,6 @@ export function GitHubFileEditor({
         if (!aliveRef.current) return
         baselineTextRef.current = text
         setModified(controller.content !== text)
-        prCommittedTextRef.current = null
         setShowCommitSheet(false)
         setStatus("已提交到 GitHub")
         showToast("已提交到 GitHub", "success")
@@ -580,13 +576,13 @@ export function GitHubFileEditor({
             branch={branch}
             filePath={file.path}
             isNew={Boolean(isNew && !createdSha)}
-            isProtectedBranch={Boolean(isProtectedBranch)}
+            isProtectedBranch={Boolean(isProtectedBranch && branch === initialBranch)}
             initialMessage={
               isNew && !createdSha
                 ? `feat: add ${file.path.split("/").pop() || file.path}`
                 : `update ${file.path.split("/").pop() || file.path}`
             }
-            initialCommitToPr={Boolean(isProtectedBranch)}
+            initialCommitToPr={Boolean(isProtectedBranch && branch === initialBranch)}
             initialNewBranch={buildDefaultPatchBranch(file.path)}
             busy={busy}
             error={commitError}

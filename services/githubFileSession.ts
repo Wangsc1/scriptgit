@@ -8,7 +8,7 @@ export interface RemoteTextFile {
 
 export class GitHubFileSession {
   readonly path: string
-  readonly branch: string
+  private activeBranch: string
   readonly readOnlyReason?: string
   private original: string
   private sha: string
@@ -16,19 +16,21 @@ export class GitHubFileSession {
 
   constructor(file: RemoteTextFile, branch: string) {
     this.path = file.path
-    this.branch = branch
+    this.activeBranch = branch
     this.sha = file.sha
     this.original = file.text ?? ""
     this.readOnlyReason = file.readOnlyReason || (file.text === null ? "非文本文件" : undefined)
   }
 
+  get branch(): string { return this.activeBranch }
   get currentSha(): string { return this.sha }
 
   isDirty(text: string): boolean { return text !== this.original }
 
   /** 新建远端文件首次提交成功后，同步更新会话 SHA 与原文基线 */
-  markSaved(sha: string, text: string): void {
+  markSaved(sha: string, text: string, branch = this.branch): void {
     if (!sha) throw new Error("保存响应缺少文件 SHA，请重新加载并核对远端状态")
+    this.activeBranch = branch
     this.sha = sha
     this.original = text
   }
