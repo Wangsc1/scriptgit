@@ -134,7 +134,11 @@ async function fileOverlay() {
       const normal=mount(overlay.content.type,{title:overlay.content.props.title})
       assert.equal(reading.tree.props.background,'clear')
       assert.notEqual(normal.tree.props.background[mode],'clear')
-      assert.deepEqual(reading.tree.children,normal.tree.children,'same card, shadow, spinner and filename')
+      const card=reading.tree.children[0], original=normal.tree.children[0]
+      assert.equal(original.props.overlay.props.stroke.strokeStyle.lineWidth,0.5)
+      assert.equal(card.props.overlay,undefined,`no file loading outline in ${mode} mode`)
+      assert.deepEqual(card.children,original.children,'same spinner and filename')
+      assert.deepEqual(card.props,{...original.props,overlay:card.props.overlay},'preserve material, corners and glow')
       assert.equal(reading.tree.children[0].props.background.style,'regularMaterial')
       assert.equal(reading.tree.children[0].props.shadow.radius,18)
       reading.unmount();normal.unmount()

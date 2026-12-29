@@ -89,7 +89,7 @@ export function BusyOverlay({
           shape: { type: "rect", cornerRadius: cardRadius, style: "continuous" },
         }}
         clipShape={{ type: "rect", cornerRadius: cardRadius, style: "continuous" }}
-        overlay={
+        overlay={dimBackground ? (
           <RoundedRectangle
             cornerRadius={cardRadius}
             stroke={{
@@ -100,7 +100,7 @@ export function BusyOverlay({
               strokeStyle: { lineWidth: 0.5 },
             }}
           />
-        }
+        ) : undefined}
         shadow={cardShadow}
       >
         <ProgressView />
