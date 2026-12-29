@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.95')
+    assert.equal(pkg.version, '2.96')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -413,7 +413,11 @@ async function main() {
     assert.equal(hs.tree.type, 'List')
     assert.equal(hs.tree.props.navigationTitle, '搜索 GitHub')
     const searchField = tree => all(tree).find(node => node.type === 'TextField').props
-    assert.equal(searchField(hs.tree).autofocus, true, 'empty GitHub search focuses on mount')
+    assert.equal(searchField(hs.tree).autofocus, false, 'do not summon the keyboard during the push transition')
+    const searchBackdrop = expand(hs.tree.props.background)
+    assert.deepEqual(searchBackdrop.props.fill, {light:'#f5f5f5', dark:'#0c0c0c'})
+    assert.deepEqual(searchBackdrop.props.ignoresSafeArea, {regions:'all', edges:'vertical'})
+    assert.equal(hs.tree.props.ignoresSafeArea, undefined, 'only paint behind the keyboard, do not move input underneath')
     assert.equal(hs.tree.props.scrollDismissesKeyboard, 'interactively')
     searchField(hs.tree).onChanged('scriptgit')
     assert.equal(searchField(hs.render()).value, 'scriptgit')
@@ -2102,7 +2106,7 @@ async function main() {
       // (30) v2.65 全仓白名单静态未定义标识符门禁（杜绝 ReferenceError 导致渲染卡死在加载态）
       const ALLOWED_SCRIPTING_GLOBALS = new Set([
         'Dialog', 'Safari', 'Pasteboard', 'FileManager', 'DocumentPicker', 'Photos',
-        'Device', 'Widget', 'Script', 'Keychain', 'Storage', 'ShareSheet', 'Data',
+        'Device', 'Widget', 'Script', 'Keychain', 'Keyboard', 'Storage', 'ShareSheet', 'Data',
         'Crypto', 'UUID', 'WebViewController', 'BackgroundURLSession', 'Navigation',
         'Observable', 'Intent', 'Notification', 'Calendar', 'Location', 'URL', 'UIImage',
         'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',

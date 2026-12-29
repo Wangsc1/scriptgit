@@ -67,7 +67,7 @@ function setup(custom = {}) {
     token = next
     preload.resetPreloadState()
   }
-  return { store, preload, visit, reset, db, calls }
+  return { store, preload, visit, reset, db, calls, get }
 }
 const text = page => JSON.stringify(page.render())
 function more(page, title) {
@@ -77,7 +77,97 @@ function more(page, title) {
   return buttons.find(node => node.props?.title === title)?.props.action
 }
 
+async function searchFocus() {
+  const {store, get} = setup()
+  const {GitHubSearchPage} = get('pages/GitHubSearchPage.tsx')
+  const field = page => all(page.render()).find(node => node.type === 'TextField').props
+  const open = (props = {}) => {
+    const page = mount(GitHubSearchPage, props)
+    page.tree.props.onAppear()
+    return page
+  }
+  const page = open()
+  const initialKey = field(page).key
+  await advance(250)
+  assert.equal(field(page).autofocus, false)
+  await advance(100)
+  const ready = field(page)
+  assert.equal(ready.autofocus, true)
+  assert.notEqual(ready.key, initialKey)
+  ready.onFocus()
+  ready.onChanged('owner/repo')
+  page.tree.props.onDisappear()
+  page.tree.props.onAppear()
+  await advance(500)
+  assert.equal(field(page).autofocus, false)
+  assert.equal(field(page).key, ready.key)
+  assert.equal(field(page).value, 'owner/repo')
+  page.unmount()
+
+  store.addSearchHistory('recent')
+  const manual = open()
+  field(manual).onFocus()
+  const history = open()
+  all(history.render()).find(n => n.props.key === 'recent').props.action()
+  const shared = open({initialQuery:'swift'})
+  const closed = open()
+  closed.tree.props.onDisappear()
+  const unmounted = open()
+  unmounted.unmount()
+  await advance(600)
+  assert.equal(unmounted.lateWrites, 0)
+  assert.equal(field(history).value, 'recent')
+  for (const h of [manual, history, shared, closed]) {
+    assert.equal(field(h).autofocus, false)
+    assert.equal(field(h).key, initialKey)
+    h.unmount()
+  }
+  console.log('PASS delayed one-shot search focus, manual tap, history, prefill and quick exit')
+}
+
+async function searchNavigation() {
+  const {visit} = setup()
+  const home = visit(0)
+  let hides = 0
+  global.Keyboard = {visible:true, hide() { hides++; this.visible = false }}
+  function open() {
+    const toolbar = all(home.render().props.toolbar)
+    toolbar.find(n => n.props.placement === 'topBarTrailing').children[0].props.action()
+    const dest = home.render().props.navigationDestination
+    const search = mount(dest.content.type, dest.content.props)
+    search.tree.props.onAppear()
+    assert.equal(search.tree.props.tabBarVisibility, 'hidden')
+    return search
+  }
+  const focus = page => all(page.render()).find(n => n.type === 'TextField').props.autofocus
+  const first = open()
+  assert.equal(hides, 1, 'release active list keyboard before push')
+  await advance(100)
+  home.tree.props.onAppear()
+  assert.equal(home.tree.props.tabBarVisibility, 'visible')
+  home.tree.props.navigationDestination.onChanged(false)
+  assert.equal(hides, 2, 'only dismiss once when home appears first')
+  const next = open()
+  await advance(350)
+  assert.equal(focus(first), false, 'a previous push cannot steal focus after reopening')
+  assert.equal(focus(next), true)
+  first.unmount()
+  global.Keyboard.visible = true
+  home.tree.props.navigationDestination.onChanged(false)
+  assert.equal(global.Keyboard.visible, false, 'release keyboard when navigation callback arrives first')
+  home.render().props.onAppear()
+  assert.equal(hides, 3)
+  assert.equal(home.tree.props.tabBarVisibility, 'visible')
+  assert.equal(home.tree.props.navigationDestination.isPresented, false)
+  next.unmount()
+  home.unmount()
+  delete global.Keyboard
+  console.log('PASS search push/pop, rapid reopen, immediate tab visibility and keyboard dismissal')
+}
+
 async function main() {
+  await searchFocus()
+  await searchNavigation()
   for (const next of ['second', null]) {
     const g = deferred(), n = deferred()
     const h = setup({ listMyGists: () => g.promise, listNotifications: () => n.promise })

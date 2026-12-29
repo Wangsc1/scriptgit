@@ -55,7 +55,7 @@ for (const file of files) {
       return
     }
     if (n.tagName.getText(ast) === 'VStack' && !bg && file === 'pages/GistRevisionsPage.tsx') return // 原生预览 Sheet
-    const name = spreads.includes('rootListStyle') ? 'rootListStyle' : bg === '{<ListBackdrop />}' ? 'paperNavigation' : bg === '{COLOR_BG}' ? 'documentNavigation' : 'groupedNavigation'
+    const name = spreads.includes('rootListStyle') ? 'rootListStyle' : bg === '{<ListBackdrop />}' || bg === '{<ListBackdrop behindKeyboard />}' ? 'paperNavigation' : bg === '{COLOR_BG}' ? 'documentNavigation' : 'groupedNavigation'
     assert.ok(spreads.includes(name), `${file}: expected ${name}`)
     const style = theme[name]
     const expected = name === 'documentNavigation' ? 'systemBackground' : name === 'groupedNavigation' ? 'systemGroupedBackground' : theme.BRANCH.paper

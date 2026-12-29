@@ -304,6 +304,7 @@ export function RepoListPage() {
   >(null)
   const [renderLimit, setRenderLimit] = useState(10)
   const starting = useRef(true)
+  const searchSession = useRef<{ kind: "search" } | null>(null)
 
   const [pendingDelete, setPendingDelete] = useState<GitHubRepo | null>(null)
 
@@ -334,6 +335,7 @@ export function RepoListPage() {
     })
     const unsubReset = subscribeCacheReset(() => {
       generation.current++
+      searchSession.current = null
       setActiveRoute(null)
       setPendingDelete(null)
       setShowCreate(false)
@@ -426,7 +428,22 @@ export function RepoListPage() {
     }
   }
 
+  function openSearch() {
+    if (searchSession.current) return
+    if (typeof Keyboard !== "undefined" && Keyboard.visible) Keyboard.hide()
+    searchSession.current = { kind: "search" }
+    setActiveRoute(searchSession.current)
+  }
+
+  // 侧滑返回与点击返回时，主页出现和导航状态回调的顺序可能相反。
+  function finishSearch() {
+    if (!searchSession.current) return
+    searchSession.current = null
+    if (typeof Keyboard !== "undefined") Keyboard.hide()
+  }
+
   function handleAppear() {
+    finishSearch()
     if (starting.current) return
     setPinned(readPinnedRepos())
     setBookmarked(readBookmarkedRepos())
@@ -672,6 +689,7 @@ export function RepoListPage() {
       {...rootListStyle}
       background={<ListBackdrop />}
       navigationTitle="scriptgit"
+      tabBarVisibility="visible"
       navigationBarTitleDisplayMode="inline"
       listSectionSpacing={12}
       scrollDismissesKeyboard="interactively"
@@ -695,9 +713,13 @@ export function RepoListPage() {
       }
       navigationDestination={{
         isPresented: activeRoute !== null,
-        onChanged: (presented: boolean) => { if (!presented) setActiveRoute(null) },
+        onChanged: (presented: boolean) => {
+          if (presented) return
+          finishSearch()
+          setActiveRoute(null)
+        },
         content: activeRoute?.kind === "search" ? (
-          <GitHubSearchPage />
+          <GitHubSearchPage canAutofocus={() => searchSession.current === activeRoute} />
         ) : activeRoute?.kind === "repo" ? (
           <RepoDetailPage
             key={activeRoute.repo.fullName}
@@ -840,7 +862,7 @@ export function RepoListPage() {
             <Text font={18} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>scriptgit</Text>
           </ToolbarItem>
           <ToolbarItem placement="topBarTrailing">
-            <Button action={() => setActiveRoute({ kind: "search" })}>
+            <Button action={openSearch}>
               <Image systemName="magnifyingglass" fontWeight="semibold" foregroundStyle={BRANCH.ink} />
             </Button>
           </ToolbarItem>
@@ -907,7 +929,7 @@ export function RepoListPage() {
             <Text font="subheadline" foregroundStyle={COLOR_SECONDARY_LABEL} multilineTextAlignment="center">
               前往底部「设置」页填入 GitHub Personal Access Token 后，即可直接管理全部远端仓库、星标仓库、代码、Issues、PR、Actions 与 Gist。
             </Text>
-            <Button buttonStyle="plain" action={() => setActiveRoute({ kind: "search" })}>
+            <Button buttonStyle="plain" action={openSearch}>
               <ZStack alignment="center" background={<RoundedRectangle cornerRadius={10} fill={SOFT_BG.blue} />}>
                 <Text font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} padding={{ horizontal: 16, vertical: 10 }}>
                   先搜索公开仓库、人员或组织

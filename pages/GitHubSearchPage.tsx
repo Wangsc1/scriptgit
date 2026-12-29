@@ -412,9 +412,38 @@ function SearchAccountsResultPage({
 export function GitHubSearchPage({
   initialQuery = "",
   onClose,
-}: { initialQuery?: string; onClose?: () => void } = {}) {
+  canAutofocus,
+}: { initialQuery?: string; onClose?: () => void; canAutofocus?: () => boolean } = {}) {
   const [query, setQuery] = useState(initialQuery)
   const [history, setHistory] = useState<string[]>(() => readSearchHistory())
+
+  const [focusRequested, setFocusRequested] = useState(false)
+  const focusPending = useRef(!initialQuery)
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  function cancelFocus() {
+    focusPending.current = false
+    if (focusTimer.current !== null) clearTimeout(focusTimer.current)
+    focusTimer.current = null
+  }
+
+  function handleAppear() {
+    setHistory(readSearchHistory())
+    if (focusRequested || !focusPending.current || focusTimer.current !== null) return
+    // TextField 在挂载时读取 autofocus，推入动画期间先保留可手动输入的普通文本框。
+    focusTimer.current = setTimeout(() => {
+      focusTimer.current = null
+      if (!focusPending.current || canAutofocus?.() === false) return
+      setFocusRequested(true)
+    }, 350)
+  }
+
+  useEffect(() => cancelFocus, [])
+
+  function updateQuery(value: string) {
+    cancelFocus()
+    setQuery(value)
+  }
 
   const trimmed = query.trim()
   const directRepo = trimmed ? parseDirectRepoInput(trimmed) : null
@@ -423,12 +452,13 @@ export function GitHubSearchPage({
     <List
       tint={BRANCH.accent}
       scrollContentBackground="hidden"
-      background={<ListBackdrop />}
+      background={<ListBackdrop behindKeyboard />}
       navigationTitle="搜索 GitHub"
       navigationBarTitleDisplayMode="inline"
       {...paperNavigation}
       tabBarVisibility="hidden"
-      onAppear={() => setHistory(readSearchHistory())}
+      onAppear={handleAppear}
+      onDisappear={cancelFocus}
       scrollDismissesKeyboard="interactively"
       toolbar={
         onClose
@@ -447,12 +477,14 @@ export function GitHubSearchPage({
           <Image systemName="magnifyingglass" font={17} foregroundStyle={BRANCH.accent} />
           <TextField
             title="搜索仓库、人员或组织"
-            autofocus={!initialQuery}
+            key={focusRequested ? "search-focused" : "search"}
+            autofocus={focusRequested && focusPending.current}
+            onFocus={cancelFocus}
             value={query}
-            onChanged={setQuery}
+            onChanged={updateQuery}
           />
           {query ? (
-            <Button buttonStyle="plain" action={() => setQuery("")}>
+            <Button buttonStyle="plain" action={() => updateQuery("")}>
               <Image systemName="xmark.circle.fill" font={16} foregroundStyle={COLOR_SECONDARY_LABEL} />
             </Button>
           ) : null}
@@ -522,7 +554,7 @@ export function GitHubSearchPage({
           {history.map((term) => (
             <Button
               key={term}
-              action={() => setQuery(term)}
+              action={() => updateQuery(term)}
               frame={{ maxWidth: "infinity", alignment: "leading" }}
             >
               <HStack
