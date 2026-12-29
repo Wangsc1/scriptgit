@@ -67,3 +67,31 @@ for (const file of files) {
 }
 assert.equal(counts.rootListStyle, 4)
 console.log('PASS adaptive navigation backgrounds', counts)
+
+// 只在文件页面根容器隐藏外层栏，不能把编辑器自己的两项切换一起隐藏。
+const filePages = new Set([
+  'GitHubFileEditor', 'GitHubFilesPage', 'InlineMarkdownViewerPage', 'RepoMarkdownDocPage',
+  'RepoCodeSearchPage', 'RepoDetailPage', 'GistDetailPage', 'GistFileEditorView',
+  'GistRevisionDetailPage', 'GistRevisionsPage', 'ImageViewer', 'CommitDetailPage',
+  'CommitSnapshotFilePage', 'CommitSnapshotTreePage', 'FileBlamePage', 'RefComparePage', 'ActionLogViewer',
+  'ActionsPage', 'GitHubItemDetailPage', 'BranchesTagsPage', 'ActionRunDetailPage',
+])
+let containers = 0
+for (const file of [...files, 'components/ImageViewer.tsx']) {
+  const ast = ts.createSourceFile(file, fs.readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  for (const fn of ast.statements) {
+    if (!ts.isFunctionDeclaration(fn) || !fn.name) continue
+    const name = fn.name.text
+    if (!filePages.has(name)) continue
+    walk(fn, n => {
+      if (!ts.isJsxOpeningElement(n) || !['List','VStack','ScrollView','ZStack'].includes(n.tagName.getText(ast))) return
+      const imageRoot = name === 'ImageViewer' && n.tagName.getText(ast) === 'ZStack' && prop(n, 'ignoresSafeArea')
+      if (!prop(n, 'navigationTitle') && !imageRoot) return
+      assert.equal(prop(n, 'tabBarVisibility')?.initializer.text, 'hidden', `${file}: ${name}`)
+      filePages.delete(name)
+      containers++
+    })
+  }
+}
+assert.deepEqual([...filePages], [])
+console.log('PASS hidden outer tabs on file and preview containers:', containers)

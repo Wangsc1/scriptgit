@@ -20,7 +20,7 @@ const pending = () => new Promise(() => {})
 let readCalls = 0
 const mocks = { '../api/githubApi': {
   listMyGists: pending, listStarredGists: pending, listNotifications: pending,
-  listAllMyRepos: pending, listStarredRepos: pending, parseNotificationTarget: () => ({kind:'repo'}),
+  listAllMyRepos: pending, listStarredRepos: pending, getRepoReadmeHtml: async () => null, parseNotificationTarget: () => ({kind:'repo'}),
   markAllNotificationsRead: async () => { readCalls++ }, getRepo: async () => repos[0],
   listCommitComments: async () => [], getRepoCommit: async () => ({
     sha: 'a'.repeat(40), message: 'Test commit', authorName: 'test', authorEmail: '', stats: { additions: 1, deletions: 1 },
@@ -151,6 +151,14 @@ async function main() {
     if (gist) {
       assert.equal(menu.children.length, 4)
     } else {
+      assert.equal(h.tree.props.tabBarVisibility, 'visible')
+      const row = all(h.tree).find(n => n.props.key === `all:${repos[0].fullName}`)
+      all(row).find(n => n.type === 'Button').props.action()
+      const detail = h.render().props
+      assert.equal(detail.navigationDestination.content.type.name, 'RepoDetailPage')
+      assert.equal(detail.tabBarVisibility, 'hidden', 'hide the outer tabs throughout the repository route')
+      detail.navigationDestination.onChanged(false)
+      assert.equal(h.render().props.tabBarVisibility, 'visible')
       const principal = toolbar.find(n => n.props.placement === 'principal')
       assert.equal(all(principal).some(n => n.type === 'Image'), false)
       assert.equal(principal.children[0].children[0], 'scriptgit')

@@ -321,6 +321,7 @@ export function ImageViewer({
 
   return (
     <ZStack
+      tabBarVisibility="hidden"
       alignment="topTrailing"
       frame={{ maxWidth: "infinity", maxHeight: "infinity", minHeight: 1 }}
       background={compactImage ? LOCAL_IMAGE_BACKGROUND : "black"}

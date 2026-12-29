@@ -513,6 +513,7 @@ export function GitHubFileEditor({
   return (
     <VStack
       navigationBarBackButtonHidden={true}
+      tabBarVisibility="hidden"
       spacing={0}
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       background={{ light: "white", dark: "#242424" }}

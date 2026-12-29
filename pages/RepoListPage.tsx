@@ -694,7 +694,7 @@ export function RepoListPage() {
       {...rootListStyle}
       background={<ListBackdrop behindKeyboard />}
       navigationTitle="scriptgit"
-      tabBarVisibility={activeRoute?.kind === "search" ? "hidden" : "visible"}
+      tabBarVisibility={activeRoute === null ? "visible" : "hidden"}
       navigationBarTitleDisplayMode="inline"
       listSectionSpacing={12}
       scrollDismissesKeyboard="interactively"

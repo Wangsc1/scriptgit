@@ -251,6 +251,7 @@ async function fileBaselines() {
     }
     const h=mount(load('pages/GitHubFileEditor.tsx',mocks).GitHubFileEditor,{
       fullName:'a/r',file:{path:'new.txt',sha:isNew?'':'blob1',text:''},branch:'main',isNew})
+    assert.equal(h.tree.props.tabBarVisibility,'hidden')
     const submit=async commitToPr=>{
       h.render().props.sheet.content.props.onConfirm({newBranch:'demo',prTitle:'',commitToPr,message:'update'})
       await drain()
@@ -339,6 +340,13 @@ async function gistConflict() {
   all(h.render()).find(n=>n.props.key==='x.txt').props.action()
   const view=h.render().props.navigationDestination.content
   const editor=mount(view.type,view.props)
+  assert.equal(editor.tree.props.tabBarVisibility,'hidden')
+  const switcher=all(editor.tree).find(n=>n.type?.name==='FileChangeSwitcher')
+  const tabs=mount(switcher.type,switcher.props)
+  assert.equal(tabs.tree.type,'TabView')
+  assert.deepEqual(tabs.tree.children.map(n=>n.props.tabItem.children[1].children[0]),['原内容','改动项'])
+  assert.notEqual(tabs.tree.props.tabBarVisibility,'hidden')
+  tabs.unmount()
   content='changed'
   editor.tree.props.toolbar.topBarTrailing.props.action()
   await drain()

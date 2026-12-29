@@ -261,6 +261,7 @@ function GistRevisionDetailPage({
           <NavigationStack>
             <VStack
               navigationTitle={activeFile.filename}
+              tabBarVisibility="hidden"
               navigationBarTitleDisplayMode="inline"
               frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
               toolbar={{
