@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.97')
+    assert.equal(pkg.version, '2.98')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -339,18 +339,18 @@ async function main() {
     const rootView = mount(View)
     const { BRANCH } = load('constants/theme.ts', mocks, cache)
     const tabStyle = rootView.tree.props
-    function checkBackdrop(props) {
+    function checkBackdrop(props, behindKeyboard = false) {
       const backdrop = expand(props.background)
       assert.equal(backdrop.type, 'Rectangle')
       assert.deepEqual(backdrop.props.fill, BRANCH.paper)
       assert.equal(backdrop.props.fill.light, '#f5f5f5')
       assert.equal(backdrop.props.fill.dark, '#0c0c0c')
-      assert.deepEqual(backdrop.props.ignoresSafeArea, {regions: 'container', edges: 'vertical'})
+      assert.deepEqual(backdrop.props.ignoresSafeArea, {regions: behindKeyboard ? 'all' : 'container', edges: 'vertical'})
       assert.equal(props.ignoresSafeArea, undefined, 'only the background extends below the last row')
     }
-    checkBackdrop(tabStyle)
+    checkBackdrop(tabStyle, true)
     for (const stack of rootView.tree.children) {
-      checkBackdrop(stack.props)
+      checkBackdrop(stack.props, stack.props.tag === 0)
       assert.deepEqual(stack.props.toolbarBackgroundVisibility, tabStyle.toolbarBackgroundVisibility)
     }
     assert.deepEqual(tabStyle.toolbarBackgroundVisibility, {visibility: 'hidden', bars: ['tabBar']})
@@ -365,7 +365,7 @@ async function main() {
     assert.deepEqual([mine, stars], [1, 1])
     for (const i of [1, 2, 3, 0]) {
       rootView.tree.props.onTabIndexChanged(i)
-      rootView.render()
+      checkBackdrop(rootView.render().props, i === 0)
       assert.equal(typeof tabs()[i], 'function')
     }
     assert.ok(tabs().every(t => typeof t === 'function'))
@@ -376,7 +376,7 @@ async function main() {
       assert.deepEqual(props.toolbarColorScheme, {colorScheme: null, bars: ['navigationBar']})
       assert.deepEqual(props.toolbarBackground, {style: BRANCH.paper, bars: ['navigationBar']})
       assert.deepEqual(props.toolbarBackgroundVisibility, {visibility: 'visible', bars: ['navigationBar']})
-      checkBackdrop(props)
+      checkBackdrop(props, Page === Home)
       assert.equal(props.scrollClipDisabled, true)
       assert.equal(props.safeAreaPadding?.bottom, undefined)
       if (page !== home) page.unmount()

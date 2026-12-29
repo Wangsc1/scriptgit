@@ -131,8 +131,8 @@ async function searchNavigation() {
   let hides = 0
   global.Keyboard = {visible:true, hide() { hides++; this.visible = false }}
   const keys = new Set(), inputKeys = new Set()
-  let search
-  for (let i = 0; i < 3; i++) {
+  let search, previousExit
+  for (let i = 0; i < 5; i++) {
     const toolbar = all(home.render().props.toolbar)
     toolbar.find(n => n.props.placement === 'topBarTrailing').children[0].props.action()
     const dest = home.render().props.navigationDestination
@@ -143,10 +143,21 @@ async function searchNavigation() {
     if (!search) search = mount(dest.content.type, dest.content.props)
     else search.render(dest.content.props)
     assert.equal(searchField(search).autofocus, false)
-    search.tree.props.onAppear()
+    const exitHome = home.tree.props.onDisappear
+    if (i % 2 === 0) {
+      search.tree.props.onAppear()
+      previousExit?.()
+      assert.equal(searchField(search).autofocus, false, 'no keyboard on the moving search page')
+      exitHome()
+    } else {
+      exitHome()
+      assert.equal(searchField(search).autofocus, false, 'wait for this search to appear')
+      search.tree.props.onAppear()
+    }
+    previousExit = exitHome
     const input = searchField(search)
     assert.equal(search.tree.props.tabBarVisibility, 'hidden')
-    assert.equal(input.autofocus, true, `opening ${i + 1} focuses on appearance`)
+    assert.equal(input.autofocus, true, `opening ${i + 1} focuses without a timer when both views are ready`)
     inputKeys.add(input.key)
     input.onFocus()
     global.Keyboard.visible = true
@@ -159,12 +170,30 @@ async function searchNavigation() {
     if (i !== 0) home.tree.props.onAppear()
     assert.equal(hides, i + 2, 'only dismiss once per return')
   }
-  assert.equal(keys.size, 3)
-  assert.equal(inputKeys.size, 3)
+  assert.equal(keys.size, 5)
+  assert.equal(inputKeys.size, 5)
   search.unmount()
+  for (const action of ['manual','exit','unmount']) {
+    const toolbar = all(home.render().props.toolbar)
+    toolbar.find(n => n.props.placement === 'topBarTrailing').children[0].props.action()
+    const dest = home.render().props.navigationDestination
+    const pending = mount(dest.content.type, dest.content.props)
+    pending.tree.props.onAppear()
+    if (action === 'manual') searchField(pending).onFocus()
+    if (action === 'exit') pending.tree.props.onDisappear()
+    if (action === 'unmount') pending.unmount()
+    home.tree.props.onDisappear()
+    if (action !== 'unmount') {
+      assert.equal(searchField(pending).autofocus, false)
+      pending.unmount()
+    }
+    assert.equal(pending.lateWrites, 0)
+    dest.onChanged(false)
+    home.render().props.onAppear()
+  }
   home.unmount()
   delete global.Keyboard
-  console.log('PASS three consecutive openings with reused state, keyboard dismissal and tab visibility')
+  console.log('PASS five openings, both navigation event orders, stale callbacks, manual input, exit and tab visibility')
 }
 
 async function main() {

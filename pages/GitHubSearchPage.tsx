@@ -413,19 +413,38 @@ export function GitHubSearchPage({
   initialQuery = "",
   onClose,
   sessionId = 0,
-}: { initialQuery?: string; onClose?: () => void; sessionId?: number } = {}) {
+  departedForSearch,
+}: {
+  initialQuery?: string
+  onClose?: () => void
+  sessionId?: number
+  departedForSearch?: Observable<number>
+} = {}) {
   const [query, setQuery] = useState(initialQuery)
   const [history, setHistory] = useState<string[]>(() => readSearchHistory())
 
-  // 同一导航目的地可能被复用。每次从首页打开只在页面出现时请求一次焦点。
+  // 两个页面的出现、消失回调不保证先后；不要在导航快照仍然可见时弹出键盘。
   const [focusSession, setFocusSession] = useState<number | null>(null)
+  const visibleSession = useRef<number | null>(null)
   const handledSession = useRef<number | null>(null)
 
+  function requestFocus() {
+    if (initialQuery || visibleSession.current !== sessionId || handledSession.current === sessionId) return
+    if (departedForSearch && departedForSearch.value !== sessionId) return
+    setFocusSession(sessionId)
+  }
+
+  useEffect(() => {
+    if (!departedForSearch) return
+    departedForSearch.subscribe(requestFocus)
+    requestFocus()
+    return () => { departedForSearch.unsubscribe(requestFocus) }
+  }, [departedForSearch, sessionId, initialQuery])
+
   function handleAppear() {
+    visibleSession.current = sessionId
     setHistory(readSearchHistory())
-    if (!initialQuery && handledSession.current !== sessionId && focusSession !== sessionId) {
-      setFocusSession(sessionId)
-    }
+    requestFocus()
   }
 
   function finishAutofocus() {
@@ -450,7 +469,10 @@ export function GitHubSearchPage({
       {...paperNavigation}
       tabBarVisibility="hidden"
       onAppear={handleAppear}
-      onDisappear={finishAutofocus}
+      onDisappear={() => {
+        if (visibleSession.current === sessionId) visibleSession.current = null
+        finishAutofocus()
+      }}
       scrollDismissesKeyboard="interactively"
       toolbar={
         onClose

@@ -151,13 +151,13 @@ export function View() {
   return (
     <TabView
       tint={BRANCH.accent}
-      background={<ListBackdrop />}
+      background={<ListBackdrop behindKeyboard={tabIndex === 0} />}
       {...floatingTabStyle}
       tabIndex={tabIndex}
       onTabIndexChanged={selectTab}
     >
       <NavigationStack
-        background={<ListBackdrop />}
+        background={<ListBackdrop behindKeyboard />}
         {...floatingTabStyle}
         tag={0}
         tabItem={<Label title="仓库" systemImage="book.closed" />}

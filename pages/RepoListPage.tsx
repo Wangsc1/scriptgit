@@ -28,6 +28,7 @@ import {
   Widget,
   useEffect,
   useMemo,
+  useObservable,
   useRef,
   useState,
 } from "scripting"
@@ -305,6 +306,7 @@ export function RepoListPage() {
   const [renderLimit, setRenderLimit] = useState(10)
   const starting = useRef(true)
   const searchSequence = useRef(0)
+  const departedForSearch = useObservable(0)
   const searchSession = useRef<number | null>(null)
 
   const [pendingDelete, setPendingDelete] = useState<GitHubRepo | null>(null)
@@ -441,6 +443,7 @@ export function RepoListPage() {
   function finishSearch() {
     if (!searchSession.current) return
     searchSession.current = null
+    departedForSearch.setValue(0)
     if (typeof Keyboard !== "undefined") Keyboard.hide()
   }
 
@@ -689,13 +692,18 @@ export function RepoListPage() {
   return (
     <List
       {...rootListStyle}
-      background={<ListBackdrop />}
+      background={<ListBackdrop behindKeyboard />}
       navigationTitle="scriptgit"
       tabBarVisibility={activeRoute?.kind === "search" ? "hidden" : "visible"}
       navigationBarTitleDisplayMode="inline"
       listSectionSpacing={12}
       scrollDismissesKeyboard="interactively"
       onAppear={handleAppear}
+      onDisappear={() => {
+        if (activeRoute?.kind === "search" && searchSession.current === activeRoute.sessionId) {
+          departedForSearch.setValue(activeRoute.sessionId)
+        }
+      }}
       refreshable={() => refreshRepos(false)}
       overlay={
         busyMessage
@@ -721,7 +729,11 @@ export function RepoListPage() {
           setActiveRoute(null)
         },
         content: activeRoute?.kind === "search" ? (
-          <GitHubSearchPage key={`github-search-${activeRoute.sessionId}`} sessionId={activeRoute.sessionId} />
+          <GitHubSearchPage
+            key={`github-search-${activeRoute.sessionId}`}
+            sessionId={activeRoute.sessionId}
+            departedForSearch={departedForSearch}
+          />
         ) : activeRoute?.kind === "repo" ? (
           <RepoDetailPage
             key={activeRoute.repo.fullName}
