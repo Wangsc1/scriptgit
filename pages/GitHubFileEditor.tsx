@@ -231,6 +231,7 @@ export function GitHubFileEditor({
   // 底部「原内容 / 改动项 (-X +Y)」切换器状态（始终稳定挂载，绝不因首次输入卸载重建 WebView 导致键盘收回）
   const selection = useObservable(0)
   const [viewKind, setViewKind] = useState(0)
+  const [modified, setModified] = useState(false)
   const [diffStats, setDiffStats] = useState<{ added: number; deleted: number } | null>(null)
   const [diff, setDiff] = useState<FileDiff | null>(null)
   const [diffRevision, setDiffRevision] = useState(0)
@@ -287,7 +288,10 @@ export function GitHubFileEditor({
       controller.onContentChanged = () => {
         if (!aliveRef.current) return
         if (statsTimerRef.current) clearTimeout(statsTimerRef.current)
-        statsTimerRef.current = setTimeout(() => void computeDiff(true), 700)
+        const changed = controller.content !== baselineTextRef.current
+        setModified(changed)
+        if (changed) statsTimerRef.current = setTimeout(() => void computeDiff(true), 700)
+        else setDiffStats(null)
       }
     }
 
@@ -372,6 +376,7 @@ export function GitHubFileEditor({
         })
         if (!aliveRef.current) return
         baselineTextRef.current = text
+        setModified(controller.content !== text)
         prCommittedTextRef.current = text
         setShowCommitSheet(false)
         setStatus(`已提交到分支 ${res.branchName} 并发起 PR #${res.pullRequest.number}`)
@@ -392,6 +397,7 @@ export function GitHubFileEditor({
         if (!aliveRef.current) return
         session.markSaved(sha, text)
         baselineTextRef.current = text
+        setModified(controller.content !== text)
         prCommittedTextRef.current = null
         setShowCommitSheet(false)
         setStatus("已创建并提交到 GitHub")
@@ -405,6 +411,7 @@ export function GitHubFileEditor({
         await session.save(text, msg, (input) => saveRepoTextFile(fullName, input))
         if (!aliveRef.current) return
         baselineTextRef.current = text
+        setModified(controller.content !== text)
         prCommittedTextRef.current = null
         setShowCommitSheet(false)
         setStatus("已提交到 GitHub")
@@ -739,6 +746,7 @@ export function GitHubFileEditor({
         <FileChangeSwitcher
           selection={selection}
           disabled={busy}
+          modified={modified}
           stats={diffStats}
           content={<LocalCodeEditor controller={controller} onBack={handleClose} />}
           changes={

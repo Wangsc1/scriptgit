@@ -43,6 +43,7 @@ export function FileChangeSwitcher({
   content,
   changes,
   disabled,
+  modified,
   stats,
 }: {
   stats: { added: number; deleted: number } | null
@@ -50,9 +51,10 @@ export function FileChangeSwitcher({
   content: VirtualNode
   changes: VirtualNode
   disabled: boolean
+  modified: boolean
 }) {
   const scheme = useColorScheme()
-  const hasCounts = Boolean(stats && (stats.added > 0 || stats.deleted > 0))
+  const hasCounts = Boolean(modified && stats && (stats.added > 0 || stats.deleted > 0))
   const label = hasCounts && stats ? `-${stats.deleted} +${stats.added}` : ""
   const stamp = hasCounts ? `${scheme}:${label}` : ""
   const cachedImage = stamp ? readCachedTabImage(stamp) : undefined
@@ -99,12 +101,17 @@ export function FileChangeSwitcher({
     }
   }, [stamp])
 
+  // 只切换内层标签栏的可见性，不卸载承载草稿和输入焦点的 WebView。
+  useEffect(() => {
+    if (!modified && selection.value !== 0) selection.setValue(0)
+  }, [modified, selection])
+
   const tabImage = cachedImage ?? (rendered?.stamp === stamp ? rendered.image : null)
 
   return (
     <TabView
-      tabIndex={selection.value}
-      onTabIndexChanged={(value: number) => selection.setValue(value)}
+      tabIndex={modified ? selection.value : 0}
+      onTabIndexChanged={(value: number) => { if (modified) selection.setValue(value) }}
       disabled={disabled}
       background={{ light: "white", dark: "#242424" }}
       ignoresSafeArea={{ regions: "all", edges: "bottom" }}
@@ -114,6 +121,7 @@ export function FileChangeSwitcher({
         spacing={0}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         tag={0}
+        tabBarVisibility={modified ? "visible" : "hidden"}
         ignoresSafeArea={{ regions: "all", edges: "bottom" }}
         toolbarBackgroundVisibility={{ visibility: "hidden", bars: ["tabBar"] }}
         tabItem={
@@ -129,6 +137,7 @@ export function FileChangeSwitcher({
         spacing={0}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         tag={1}
+        tabBarVisibility={modified ? "visible" : "hidden"}
         ignoresSafeArea={{ regions: "all", edges: "bottom" }}
         toolbarBackgroundVisibility={{ visibility: "hidden", bars: ["tabBar"] }}
         tabItem={

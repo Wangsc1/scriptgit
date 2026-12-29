@@ -235,6 +235,30 @@ async function pullReview() {
   console.log('PASS PR head change, retry, revision-bound requests and branch checks')
 }
 
+function watchEditor(page) {
+  const layer = () => all(page.render()).find(n => n.type?.name === 'FileChangeSwitcher')
+  const first = layer()
+  const controller = first.props.content.props.controller
+  const tabs = mount(first.type, first.props)
+  function expect(modified) {
+    const next = layer()
+    assert.equal(page.tree.props.tabBarVisibility, 'hidden')
+    assert.equal(next.type, first.type)
+    assert.equal(next.props.content.props.controller, controller)
+    const view = tabs.render(next.props)
+    assert.equal(view.type, 'TabView')
+    assert.deepEqual(view.children.map(n => n.props.tabItem.children[1].children[0]), ['原内容','改动项'])
+    for (const child of view.children) assert.equal(child.props.tabBarVisibility, modified ? 'visible' : 'hidden')
+    if (!modified) {
+      assert.equal(view.props.tabIndex, 0)
+      view.props.onTabIndexChanged(1)
+      assert.equal(next.props.selection.value, 0)
+    }
+  }
+  expect(false)
+  return { expect, change: () => controller.onContentChanged(), close: () => tabs.unmount() }
+}
+
 async function fileBaselines() {
   const patch=load('utils/patchDiff.ts')
   for(const [a,b] of [['line','line\n'],['line\n','line']]) {
@@ -243,7 +267,7 @@ async function fileBaselines() {
     assert.ok(diff.lines.some(x=>x.content.includes('末尾换行')))
   }
   for (const isNew of [true,false]) {
-    let live='alpha\nbeta\n',sha
+    let live='',sha
     const mocks={
       '../services/localCodeEditor':{createLocalCodeEditorController:()=>({getContent:async()=>live,get content(){return live},dispose(){}})},
       '../api/githubApi':{createRepoTextFile:async()=> 'blob2',saveRepoTextFile:async()=> 'blob2',
@@ -256,14 +280,22 @@ async function fileBaselines() {
       h.render().props.sheet.content.props.onConfirm({newBranch:'demo',prTitle:'',commitToPr,message:'update'})
       await drain()
     }
+    const bar=watchEditor(h)
+    live='first';bar.change();bar.expect(true)
+    live='';bar.change();bar.expect(false)
+    live='alpha\nbeta\n';bar.change();bar.expect(true)
     await submit(false)
+    bar.expect(false)
     live='alpha\ngamma\n'
+    bar.change();bar.expect(true)
     const layer=()=>all(h.render()).find(n=>n.type?.name==='FileChangeSwitcher').props
     layer().selection.setValue(1)
     await new Promise(resolve=>setTimeout(resolve,10))
     assert.deepEqual(layer().stats,{added:1,deleted:1})
     await submit(true)
     assert.equal(sha,'blob2')
+    bar.expect(false)
+    bar.close()
     h.unmount()
   }
   console.log('PASS saved file versions, new file diff and final newline differences')
@@ -328,12 +360,12 @@ async function inboxAndStars() {
 async function gistConflict() {
   const {db}=setup()
   db.set('gitgit.githubUser',{login:'a'})
-  let content='base', writes=0
+  let content='base', live='base', writes=0
   const gist=()=>({id:'aa01',owner:{login:'a'},description:'demo',files:[{filename:'x.txt',content,size:4}],updatedAt:'2026-01-01'})
   const mocks={
     '../api/githubApi':{getGist:async()=>gist(),updateGist:async()=>{writes++;return gist()},
       getGistEmbedCode:()=>'',isGistStarred:async()=>false,listGistComments:async()=>({comments:[],hasMore:false})},
-    '../services/localCodeEditor':{createLocalCodeEditorController:()=>({getContent:async()=> 'draft',dispose(){}})},
+    '../services/localCodeEditor':{createLocalCodeEditorController:()=>({getContent:async()=>live,get content(){return live},dispose(){}})},
   }
   const h=mount(load('pages/GistDetailPage.tsx',mocks).GistDetailPage,{gistId:'aa01',initialGist:gist()})
   await drain()
@@ -341,21 +373,22 @@ async function gistConflict() {
   const view=h.render().props.navigationDestination.content
   const editor=mount(view.type,view.props)
   assert.equal(editor.tree.props.tabBarVisibility,'hidden')
-  const switcher=all(editor.tree).find(n=>n.type?.name==='FileChangeSwitcher')
-  const tabs=mount(switcher.type,switcher.props)
-  assert.equal(tabs.tree.type,'TabView')
-  assert.deepEqual(tabs.tree.children.map(n=>n.props.tabItem.children[1].children[0]),['原内容','改动项'])
-  assert.notEqual(tabs.tree.props.tabBarVisibility,'hidden')
-  tabs.unmount()
+  const bar=watchEditor(editor)
+  live='base\n';bar.change();bar.expect(true)
+  live='base';bar.change();bar.expect(false)
+  live='draft';bar.change();bar.expect(true)
   content='changed'
   editor.tree.props.toolbar.topBarTrailing.props.action()
   await drain()
   assert.match(JSON.stringify(editor.render()),/未覆盖/)
   assert.equal(writes,0)
+  bar.expect(true)
   content='base'
   editor.tree.props.toolbar.topBarTrailing.props.action()
   await drain()
   assert.equal(writes,1)
+  bar.expect(false)
+  bar.close()
   editor.unmount()
   h.unmount()
   console.log('PASS Gist changed remotely: no overwrite; unchanged: save once')
