@@ -77,52 +77,52 @@ function more(page, title) {
   return buttons.find(node => node.props?.title === title)?.props.action
 }
 
+const searchField = page => all(page.render()).find(node => node.type === 'TextField').props
+
 async function searchFocus() {
   const {store, get} = setup()
   const {GitHubSearchPage} = get('pages/GitHubSearchPage.tsx')
-  const field = page => all(page.render()).find(node => node.type === 'TextField').props
-  const open = (props = {}) => {
-    const page = mount(GitHubSearchPage, props)
-    page.tree.props.onAppear()
-    return page
-  }
-  const page = open()
-  const initialKey = field(page).key
-  await advance(250)
-  assert.equal(field(page).autofocus, false)
-  await advance(100)
-  const ready = field(page)
-  assert.equal(ready.autofocus, true)
+  store.addSearchHistory('recent')
+  const page = mount(GitHubSearchPage)
+  const initialKey = searchField(page).key
+  assert.equal(searchField(page).autofocus, false)
+  page.tree.props.onAppear()
+  const ready = searchField(page)
+  assert.equal(ready.autofocus, true, 'request focus immediately on appearance, without advancing timers')
   assert.notEqual(ready.key, initialKey)
   ready.onFocus()
   ready.onChanged('owner/repo')
   page.tree.props.onDisappear()
   page.tree.props.onAppear()
-  await advance(500)
-  assert.equal(field(page).autofocus, false)
-  assert.equal(field(page).key, ready.key)
-  assert.equal(field(page).value, 'owner/repo')
+  assert.equal(searchField(page).autofocus, false, 'returning from results must not reopen the keyboard')
+  assert.equal(searchField(page).key, ready.key)
+  assert.equal(searchField(page).value, 'owner/repo')
   page.unmount()
 
-  store.addSearchHistory('recent')
-  const manual = open()
-  field(manual).onFocus()
-  const history = open()
+  const manual = mount(GitHubSearchPage)
+  searchField(manual).onFocus()
+  manual.tree.props.onAppear()
+  assert.equal(searchField(manual).key, initialKey, 'manual focus keeps the original field')
+  const history = mount(GitHubSearchPage)
+  history.tree.props.onAppear()
   all(history.render()).find(n => n.props.key === 'recent').props.action()
-  const shared = open({initialQuery:'swift'})
-  const closed = open()
+  const shared = mount(GitHubSearchPage, {initialQuery:'swift'})
+  shared.tree.props.onAppear()
+  const closed = mount(GitHubSearchPage)
+  closed.tree.props.onAppear()
   closed.tree.props.onDisappear()
-  const unmounted = open()
+  const unmounted = mount(GitHubSearchPage)
+  unmounted.tree.props.onAppear()
   unmounted.unmount()
   await advance(600)
   assert.equal(unmounted.lateWrites, 0)
-  assert.equal(field(history).value, 'recent')
+  assert.equal(searchField(history).value, 'recent')
+  assert.equal(searchField(shared).value, 'swift')
   for (const h of [manual, history, shared, closed]) {
-    assert.equal(field(h).autofocus, false)
-    assert.equal(field(h).key, initialKey)
+    assert.equal(searchField(h).autofocus, false)
     h.unmount()
   }
-  console.log('PASS delayed one-shot search focus, manual tap, history, prefill and quick exit')
+  console.log('PASS immediate one-shot search focus, manual tap, history, prefill and quick exit')
 }
 
 async function searchNavigation() {
@@ -130,39 +130,41 @@ async function searchNavigation() {
   const home = visit(0)
   let hides = 0
   global.Keyboard = {visible:true, hide() { hides++; this.visible = false }}
-  function open() {
+  const keys = new Set(), inputKeys = new Set()
+  let search
+  for (let i = 0; i < 3; i++) {
     const toolbar = all(home.render().props.toolbar)
     toolbar.find(n => n.props.placement === 'topBarTrailing').children[0].props.action()
     const dest = home.render().props.navigationDestination
-    const search = mount(dest.content.type, dest.content.props)
+    assert.equal(home.tree.props.tabBarVisibility, 'hidden', 'do not expose the root tab bar underneath the keyboard')
+    assert.equal(hides, i + 1)
+    keys.add(dest.content.props.key)
+    // 模拟宿主保留上次的导航目的地和组件状态。
+    if (!search) search = mount(dest.content.type, dest.content.props)
+    else search.render(dest.content.props)
+    assert.equal(searchField(search).autofocus, false)
     search.tree.props.onAppear()
+    const input = searchField(search)
     assert.equal(search.tree.props.tabBarVisibility, 'hidden')
-    return search
+    assert.equal(input.autofocus, true, `opening ${i + 1} focuses on appearance`)
+    inputKeys.add(input.key)
+    input.onFocus()
+    global.Keyboard.visible = true
+    search.tree.props.onDisappear()
+    if (i === 0) home.tree.props.onAppear()
+    dest.onChanged(false)
+    assert.equal(global.Keyboard.visible, false)
+    assert.equal(home.render().props.tabBarVisibility, 'visible')
+    assert.equal(home.tree.props.navigationDestination.isPresented, false)
+    if (i !== 0) home.tree.props.onAppear()
+    assert.equal(hides, i + 2, 'only dismiss once per return')
   }
-  const focus = page => all(page.render()).find(n => n.type === 'TextField').props.autofocus
-  const first = open()
-  assert.equal(hides, 1, 'release active list keyboard before push')
-  await advance(100)
-  home.tree.props.onAppear()
-  assert.equal(home.tree.props.tabBarVisibility, 'visible')
-  home.tree.props.navigationDestination.onChanged(false)
-  assert.equal(hides, 2, 'only dismiss once when home appears first')
-  const next = open()
-  await advance(350)
-  assert.equal(focus(first), false, 'a previous push cannot steal focus after reopening')
-  assert.equal(focus(next), true)
-  first.unmount()
-  global.Keyboard.visible = true
-  home.tree.props.navigationDestination.onChanged(false)
-  assert.equal(global.Keyboard.visible, false, 'release keyboard when navigation callback arrives first')
-  home.render().props.onAppear()
-  assert.equal(hides, 3)
-  assert.equal(home.tree.props.tabBarVisibility, 'visible')
-  assert.equal(home.tree.props.navigationDestination.isPresented, false)
-  next.unmount()
+  assert.equal(keys.size, 3)
+  assert.equal(inputKeys.size, 3)
+  search.unmount()
   home.unmount()
   delete global.Keyboard
-  console.log('PASS search push/pop, rapid reopen, immediate tab visibility and keyboard dismissal')
+  console.log('PASS three consecutive openings with reused state, keyboard dismissal and tab visibility')
 }
 
 async function main() {

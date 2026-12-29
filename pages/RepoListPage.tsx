@@ -298,13 +298,14 @@ export function RepoListPage() {
   const [createBusy, setCreateBusy] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [activeRoute, setActiveRoute] = useState<
-    | { kind: "search" }
+    | { kind: "search"; sessionId: number }
     | { kind: "repo"; repo: GitHubRepo; starred: boolean }
     | null
   >(null)
   const [renderLimit, setRenderLimit] = useState(10)
   const starting = useRef(true)
-  const searchSession = useRef<{ kind: "search" } | null>(null)
+  const searchSequence = useRef(0)
+  const searchSession = useRef<number | null>(null)
 
   const [pendingDelete, setPendingDelete] = useState<GitHubRepo | null>(null)
 
@@ -431,8 +432,9 @@ export function RepoListPage() {
   function openSearch() {
     if (searchSession.current) return
     if (typeof Keyboard !== "undefined" && Keyboard.visible) Keyboard.hide()
-    searchSession.current = { kind: "search" }
-    setActiveRoute(searchSession.current)
+    const sessionId = ++searchSequence.current
+    searchSession.current = sessionId
+    setActiveRoute({ kind: "search", sessionId })
   }
 
   // 侧滑返回与点击返回时，主页出现和导航状态回调的顺序可能相反。
@@ -689,7 +691,7 @@ export function RepoListPage() {
       {...rootListStyle}
       background={<ListBackdrop />}
       navigationTitle="scriptgit"
-      tabBarVisibility="visible"
+      tabBarVisibility={activeRoute?.kind === "search" ? "hidden" : "visible"}
       navigationBarTitleDisplayMode="inline"
       listSectionSpacing={12}
       scrollDismissesKeyboard="interactively"
@@ -719,7 +721,7 @@ export function RepoListPage() {
           setActiveRoute(null)
         },
         content: activeRoute?.kind === "search" ? (
-          <GitHubSearchPage canAutofocus={() => searchSession.current === activeRoute} />
+          <GitHubSearchPage key={`github-search-${activeRoute.sessionId}`} sessionId={activeRoute.sessionId} />
         ) : activeRoute?.kind === "repo" ? (
           <RepoDetailPage
             key={activeRoute.repo.fullName}

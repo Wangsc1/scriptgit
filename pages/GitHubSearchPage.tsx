@@ -412,36 +412,28 @@ function SearchAccountsResultPage({
 export function GitHubSearchPage({
   initialQuery = "",
   onClose,
-  canAutofocus,
-}: { initialQuery?: string; onClose?: () => void; canAutofocus?: () => boolean } = {}) {
+  sessionId = 0,
+}: { initialQuery?: string; onClose?: () => void; sessionId?: number } = {}) {
   const [query, setQuery] = useState(initialQuery)
   const [history, setHistory] = useState<string[]>(() => readSearchHistory())
 
-  const [focusRequested, setFocusRequested] = useState(false)
-  const focusPending = useRef(!initialQuery)
-  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  function cancelFocus() {
-    focusPending.current = false
-    if (focusTimer.current !== null) clearTimeout(focusTimer.current)
-    focusTimer.current = null
-  }
+  // 同一导航目的地可能被复用。每次从首页打开只在页面出现时请求一次焦点。
+  const [focusSession, setFocusSession] = useState<number | null>(null)
+  const handledSession = useRef<number | null>(null)
 
   function handleAppear() {
     setHistory(readSearchHistory())
-    if (focusRequested || !focusPending.current || focusTimer.current !== null) return
-    // TextField 在挂载时读取 autofocus，推入动画期间先保留可手动输入的普通文本框。
-    focusTimer.current = setTimeout(() => {
-      focusTimer.current = null
-      if (!focusPending.current || canAutofocus?.() === false) return
-      setFocusRequested(true)
-    }, 350)
+    if (!initialQuery && handledSession.current !== sessionId && focusSession !== sessionId) {
+      setFocusSession(sessionId)
+    }
   }
 
-  useEffect(() => cancelFocus, [])
+  function finishAutofocus() {
+    handledSession.current = sessionId
+  }
 
   function updateQuery(value: string) {
-    cancelFocus()
+    finishAutofocus()
     setQuery(value)
   }
 
@@ -458,7 +450,7 @@ export function GitHubSearchPage({
       {...paperNavigation}
       tabBarVisibility="hidden"
       onAppear={handleAppear}
-      onDisappear={cancelFocus}
+      onDisappear={finishAutofocus}
       scrollDismissesKeyboard="interactively"
       toolbar={
         onClose
@@ -477,9 +469,9 @@ export function GitHubSearchPage({
           <Image systemName="magnifyingglass" font={17} foregroundStyle={BRANCH.accent} />
           <TextField
             title="搜索仓库、人员或组织"
-            key={focusRequested ? "search-focused" : "search"}
-            autofocus={focusRequested && focusPending.current}
-            onFocus={cancelFocus}
+            key={`search-${sessionId}-${focusSession === sessionId ? "active" : "initial"}`}
+            autofocus={focusSession === sessionId && handledSession.current !== sessionId}
+            onFocus={finishAutofocus}
             value={query}
             onChanged={updateQuery}
           />
