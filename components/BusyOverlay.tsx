@@ -12,6 +12,8 @@ import {
   ProgressView,
   RoundedRectangle,
   useColorScheme,
+  useState,
+  useRef,
 } from "scripting"
 import type { Color } from "scripting"
 import {
@@ -20,14 +22,36 @@ import {
   COLOR_RED,
 } from "../constants/colors"
 
+/** 文件读取和写操作复用同一张卡片，但只有写操作等阻塞任务需要压暗背景。 */
+export function useFileBusy() {
+  const opening = useRef(false)
+  const [busy, setBusy] = useState<{ title: string; openingFile: boolean } | null>(null)
+  return {
+    busyMessage: busy?.title ?? null,
+    openingFile: busy?.openingFile ?? false,
+    setBusyMessage(title: string | null) {
+      opening.current = false
+      setBusy(title ? { title, openingFile: false } : null)
+    },
+    showFileOpening(title: string) {
+      if (opening.current) return false
+      opening.current = true
+      setBusy({ title, openingFile: true })
+      return true
+    },
+  }
+}
+
 export function BusyOverlay({
   title,
   message,
   onCancel,
   cancelling = false,
+  dimBackground = true,
 }: {
   title: string
   message?: string
+  dimBackground?: boolean
   /** 传入则显示取消按钮 */
   onCancel?: () => void
   /** 已请求取消：隐藏取消按钮（「取消中…」由进度文案展示） */
@@ -49,10 +73,11 @@ export function BusyOverlay({
         maxHeight: "infinity",
       }}
       ignoresSafeArea={{ regions: "all", edges: "all" }}
-      background={{
+      contentShape={dimBackground ? undefined : { kind: "interaction", shape: "rect" }}
+      background={dimBackground ? {
         light: "rgba(242, 242, 242, 0.62)",
         dark: "rgba(0, 0, 0, 0.48)",
-      }}
+      } : "clear"}
     >
       <VStack
         alignment="center"

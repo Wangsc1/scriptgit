@@ -112,6 +112,43 @@ async function directories() {
   assert.doesNotMatch(JSON.stringify(sub.render()),/OLD-DOC/);sub.unmount()
 }
 
+async function fileOverlay() {
+  const {ui}=require('./testHarness.cjs')
+  const scheme=ui.useColorScheme
+  let read=deferred(), calls=0
+  const {page}=setup({
+    listRepoContents:async()=>[{type:'file',name:'Caiyun.js',path:'Scripts/Caiyun.js',size:1024}],
+    loadRepoTextFile:async()=>{ calls++;return read.promise },
+  })
+  const h=page('GitHubFilesPage',{fullName:'a/r',initialBranch:'main',dirPath:'Scripts',canWrite:true})
+  try {
+    await drain()
+    const tap=()=>all(h.render()).find(n=>n.props.key==='Scripts/Caiyun.js').props.action()
+    tap();tap();assert.equal(calls,1)
+    const overlay=h.render().props.overlay
+    assert.equal(overlay.alignment,'center')
+    assert.equal(overlay.content.props.title,'正在读取 Caiyun.js…')
+    for (const mode of ['light','dark']) {
+      ui.useColorScheme=()=>mode
+      const reading=mount(overlay.content.type,overlay.content.props)
+      const normal=mount(overlay.content.type,{title:overlay.content.props.title})
+      assert.equal(reading.tree.props.background,'clear')
+      assert.notEqual(normal.tree.props.background[mode],'clear')
+      assert.deepEqual(reading.tree.children,normal.tree.children,'same card, shadow, spinner and filename')
+      assert.equal(reading.tree.children[0].props.background.style,'regularMaterial')
+      assert.equal(reading.tree.children[0].props.shadow.radius,18)
+      reading.unmount();normal.unmount()
+    }
+    read.reject(Error('offline'));await drain()
+    assert.equal(h.render().props.overlay,undefined)
+    assert.match(JSON.stringify(h.tree.props.toast),/offline/)
+    read=deferred();tap();assert.equal(calls,2)
+    read.resolve({path:'Scripts/Caiyun.js',sha:'test',text:'demo'});await drain()
+    assert.equal(h.render().props.overlay,undefined)
+    assert.equal(h.tree.props.navigationDestination.content.type.name,'GitHubFileEditor')
+  } finally {ui.useColorScheme=scheme;h.unmount()}
+}
+
 async function search() {
   const lookups=[]
   const {page,get}=setup({listRepoTree:async()=>({items:Array.from({length:101},(_,i)=>({path:`thing${i}.ts`,type:'blob'})),truncated:false}),
@@ -211,7 +248,7 @@ async function documentLink() {
 }
 
 async function main() {
-  for(const test of [reviewBase,switchAccount,addGistFile,directories,search,widgets,inbox,releases,workflow,pagination,documentLink]) {
+  for(const test of [reviewBase,switchAccount,addGistFile,directories,fileOverlay,search,widgets,inbox,releases,workflow,pagination,documentLink]) {
     await test();console.log('PASS',test.name)
   }
 }

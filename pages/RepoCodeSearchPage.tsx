@@ -34,7 +34,7 @@ import type { GitHubCodeSearchHit, GitHubTreeItem } from "../types/github"
 import type { RemoteTextFile } from "../services/githubFileSession"
 import { hasToken } from "../services/authStore"
 import { getRepoSnapshot } from "../services/detailCache"
-import { BusyOverlay } from "../components/BusyOverlay"
+import { BusyOverlay, useFileBusy } from "../components/BusyOverlay"
 import { FilledSegmentedControl } from "../components/FilledSegmentedControl"
 import { ImageViewer } from "../components/ImageViewer"
 import { FileTypeIcon } from "../components/LanguageBadge"
@@ -82,12 +82,11 @@ export function RepoCodeSearchPage({
   const [codeError, setCodeError] = useState<string | null>(null)
   const [codeSearchedQuery, setCodeSearchedQuery] = useState("")
 
-  const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const { busyMessage, setBusyMessage, showFileOpening, openingFile } = useFileBusy()
   const [editing, setEditing] = useState<{ file: RemoteTextFile; branch: string } | null>(null)
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
   const previewSeqRef = useRef(0)
   const codeSearchSeqRef = useRef(0)
-  const openingFileRef = useRef(false)
   const aliveRef = useRef(true)
   const [fileLimit, setFileLimit] = useState(60)
   const [defaultBranch, setDefaultBranch] = useState(() => getRepoSnapshot(fullName)?.repo.defaultBranch || "")
@@ -172,9 +171,8 @@ export function RepoCodeSearchPage({
   }
 
   async function openRepoFile(filePath: string, ref = branch, expectedSha?: string) {
-    if (openingFileRef.current || !ref) return
-    openingFileRef.current = true
-    setBusyMessage(`正在读取 ${filePath.split("/").pop()}…`)
+    if (!ref) return
+    if (!showFileOpening(`正在读取 ${filePath.split("/").pop()}…`)) return
     try {
       if (IMAGE_EXT_RE.test(filePath)) {
         const url = await loadRepoImageDataUrl(fullName, ref, filePath)
@@ -187,7 +185,6 @@ export function RepoCodeSearchPage({
     } catch (e: any) {
       if (aliveRef.current) showToast(`读取 ${ref} 失败：${e?.message || e}`, "error")
     } finally {
-      openingFileRef.current = false
       if (aliveRef.current) setBusyMessage(null)
     }
   }
@@ -200,7 +197,7 @@ export function RepoCodeSearchPage({
       tabBarVisibility="hidden"
       overlay={
         busyMessage
-          ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> }
+          ? { alignment: "center", content: <BusyOverlay title={busyMessage} dimBackground={!openingFile} /> }
           : undefined
       }
       toast={

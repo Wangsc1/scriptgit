@@ -54,7 +54,7 @@ import { isGistPinned, togglePinnedGist } from "../services/remoteStore"
 import { deleteGistSnapshot, getGistSnapshot, saveGistSnapshot } from "../services/detailCache"
 import { downloadAndPresentFile } from "../services/fileDownloader"
 import { AvatarView } from "../components/AvatarView"
-import { BusyOverlay } from "../components/BusyOverlay"
+import { BusyOverlay, useFileBusy } from "../components/BusyOverlay"
 import { DiffViewer } from "../components/DiffViewer"
 import { FileChangeSwitcher } from "../components/FileChangeSwitcher"
 import { FormSheet } from "../components/FormSheet"
@@ -494,7 +494,7 @@ export function GistDetailPage({
   const [loading, setLoading] = useState(!seedGist || seedGist.files.every((f) => f.content === undefined))
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const { busyMessage, setBusyMessage, showFileOpening, openingFile } = useFileBusy()
   const [navTarget, setNavTarget] = useState<GistNavTarget | null>(null)
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
   const [showDeleteAlert, setShowDeleteAlert] = useState(false)
@@ -710,7 +710,7 @@ export function GistDetailPage({
     if (busyMessage) return
     // 列表摘要（content === undefined）禁止直接以空字符串进入可编辑模式，避免误保存清空原文件
     if (!file.truncated && file.content === undefined) {
-      setBusyMessage(`正在拉取 ${file.filename} 内容…`)
+      if (!showFileOpening(`正在拉取 ${file.filename} 内容…`)) return
       try {
         const fresh = await getGist(gistId)
         if (!aliveRef.current) return
@@ -739,7 +739,7 @@ export function GistDetailPage({
       }
       return
     }
-    setBusyMessage(`正在拉取 ${file.filename} 完整内容…`)
+    if (!showFileOpening(`正在拉取 ${file.filename} 完整内容…`)) return
     try {
       const fullText = await fetchGistRawContent(file.rawUrl)
       if (!aliveRef.current) return
@@ -978,7 +978,7 @@ export function GistDetailPage({
       refreshable={async () => {
         await Promise.all([loadAll(false), loadComments(1, true)])
       }}
-      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
+      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} dimBackground={!openingFile} /> } : undefined}
       toast={
         toastState
           ? {

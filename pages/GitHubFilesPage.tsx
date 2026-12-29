@@ -56,7 +56,7 @@ import {
   isDirectDownloadUrl,
   presentLocalFilePayload,
 } from "../services/fileDownloader"
-import { BusyOverlay } from "../components/BusyOverlay"
+import { BusyOverlay, useFileBusy } from "../components/BusyOverlay"
 import {
   GitHubReadmeWebView,
   extractReadmeHeadings,
@@ -115,7 +115,7 @@ function InlineMarkdownViewerPage({
   const [html, setHtml] = useState<string | null>(preloadedHtml ?? null)
   const [loading, setLoading] = useState(!preloadedHtml)
   const [error, setError] = useState<string | null>(null)
-  const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const { busyMessage, setBusyMessage, showFileOpening, openingFile } = useFileBusy()
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
   const [scrollRequest, setScrollRequest] = useState<{ anchor: string; seq: number } | null>(null)
   const [editorTarget, setEditorTarget] = useState<{ file: RemoteTextFile; readOnly: boolean } | null>(null)
@@ -160,7 +160,7 @@ function InlineMarkdownViewerPage({
   }, [fullName, branch, filePath, preloadedHtml])
 
   async function openSourceEditor(readOnlyOverride: boolean) {
-    setBusyMessage(`正在读取 ${fileName}…`)
+    if (!showFileOpening(`正在读取 ${fileName}…`)) return
     try {
       const loaded = await loadRepoTextFile(fullName, branch, filePath)
       if (!aliveRef.current) return
@@ -178,7 +178,7 @@ function InlineMarkdownViewerPage({
     if (isPrivate) {
       const parsedRaw = parseRawGitHubRepoUrl(clean, fullName, branch)
       if (parsedRaw) {
-        setBusyMessage("正在加载图片…")
+        if (!showFileOpening("正在加载图片…")) return
         try {
           const dataUrl = await loadRepoImageDataUrl(fullName, parsedRaw.ref || branch, parsedRaw.path)
           if (aliveRef.current) {
@@ -236,7 +236,7 @@ function InlineMarkdownViewerPage({
       navigationBarTitleDisplayMode="inline"
       {...documentNavigation}
       tabBarVisibility="hidden"
-      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
+      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} dimBackground={!openingFile} /> } : undefined}
       toast={
         toastState
           ? {
@@ -422,7 +422,7 @@ export function GitHubFilesPage({
   const [isEmptyRepo, setIsEmptyRepo] = useState(false)
   const [entries, setEntries] = useState<GitHubContentEntry[]>([])
   const [loading, setLoading] = useState(true)
-  const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const { busyMessage, setBusyMessage, showFileOpening, openingFile } = useFileBusy()
   const [error, setError] = useState<string | null>(null)
   const [dirReadme, setDirReadme] = useState<{ path: string; html: string } | null>(null)
   const [dirReadmeLoading, setDirReadmeLoading] = useState(false)
@@ -642,7 +642,7 @@ export function GitHubFilesPage({
 
   async function openTextFileInEditor(filePath: string, readOnlyOverride?: boolean) {
     const labelName = filePath.split("/").pop() || filePath
-    setBusyMessage(`正在读取 ${labelName}…`)
+    if (!showFileOpening(`正在读取 ${labelName}…`)) return
     try {
       const loaded = await loadRepoTextFile(fullName, branch, filePath)
       if (!aliveRef.current) return
@@ -662,7 +662,7 @@ export function GitHubFilesPage({
 
   async function handleTapFile(entry: GitHubContentEntry) {
     if (IMAGE_EXT_RE.test(entry.path)) {
-      setBusyMessage(`正在加载图片 ${entry.name}…`)
+      if (!showFileOpening(`正在加载图片 ${entry.name}…`)) return
       try {
         const dataUrl = await loadRepoImageDataUrl(fullName, branch, entry.path)
         if (aliveRef.current) {
@@ -724,7 +724,7 @@ export function GitHubFilesPage({
       showToast(`符号链接目标「${targetRaw || "未知"}」超出仓库目录范围`, "warning")
       return
     }
-    setBusyMessage(`正在解析符号链接 → ${resolvedPath}…`)
+    if (!showFileOpening(`正在解析符号链接 → ${resolvedPath}…`)) return
     try {
       const probed = await inspectRepoContentEntry(fullName, branch, resolvedPath)
       if (!aliveRef.current) return
@@ -928,7 +928,7 @@ export function GitHubFilesPage({
       {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={() => isRoot && (error || !branch) ? initLoad() : reloadDir(branch, false)}
-      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
+      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} dimBackground={!openingFile} /> } : undefined}
       toast={
         toastState
           ? {
@@ -1440,7 +1440,7 @@ export function GitHubFilesPage({
                 if (isPrivateRepo) {
                   const parsedRaw = parseRawGitHubRepoUrl(clean, fullName, branch)
                   if (parsedRaw) {
-                    setBusyMessage("正在加载图片…")
+                    if (!showFileOpening("正在加载图片…")) return
                     try {
                       const dataUrl = await loadRepoImageDataUrl(fullName, parsedRaw.ref || branch, parsedRaw.path)
                       if (aliveRef.current) {

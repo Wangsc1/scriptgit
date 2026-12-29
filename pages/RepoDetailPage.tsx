@@ -87,7 +87,7 @@ import {
   isDirectDownloadUrl,
 } from "../services/fileDownloader"
 import { AvatarView } from "../components/AvatarView"
-import { BusyOverlay } from "../components/BusyOverlay"
+import { BusyOverlay, useFileBusy } from "../components/BusyOverlay"
 import { CreateIssueSheet } from "../components/CreateIssueSheet"
 import { ForkIcon } from "../components/ForkIcon"
 import { FormSheet } from "../components/FormSheet"
@@ -376,7 +376,7 @@ export function RepoDetailPage({
   } = view
 
   const [pinned, setPinned] = useState(() => isRepoPinned(fullName))
-  const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const { busyMessage, setBusyMessage, showFileOpening, openingFile } = useFileBusy()
   const [previewImage, setPreviewImage] = useState<{ id: number; url: string } | null>(null)
   const previewSeqRef = useRef(0)
   const issuePushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1147,7 +1147,7 @@ export function RepoDetailPage({
     if (repo?.private) {
       const parsedRaw = parseRawGitHubRepoUrl(clean, fullName, readmeBranch)
       if (parsedRaw) {
-        setBusyMessage("正在加载图片…")
+        if (!showFileOpening("正在加载图片…")) return
         try {
           const dataUrl = await loadRepoImageDataUrl(fullName, parsedRaw.ref || readmeBranch, parsedRaw.path)
           if (aliveRef.current) {
@@ -1219,7 +1219,7 @@ export function RepoDetailPage({
   async function handleOpenReadmeSource(readOnlyOverride?: boolean) {
     const targetPath = readmeHtml?.path || "README.md"
     const targetBranch = readmeBranch === "HEAD" ? (repo?.defaultBranch || "main") : readmeBranch
-    setBusyMessage(`正在读取 ${targetPath}…`)
+    if (!showFileOpening(`正在读取 ${targetPath}…`)) return
     try {
       const loaded = await loadRepoTextFile(fullName, targetBranch, targetPath)
       if (!aliveRef.current) return
@@ -1376,7 +1376,7 @@ export function RepoDetailPage({
         return
       }
       if (/\.(png|jpe?g|gif|webp|bmp|ico|svg|hei[cf]|tiff?|avif)$/i.test(blobOrTree.path)) {
-        setBusyMessage(`正在加载图片 ${blobOrTree.path.split("/").pop() || ""}…`)
+        if (!showFileOpening(`正在加载图片 ${blobOrTree.path.split("/").pop() || ""}…`)) return
         try {
           const dataUrl = await loadRepoImageDataUrl(blobOrTree.fullName, blobOrTree.ref, blobOrTree.path)
           if (aliveRef.current) {
@@ -1388,7 +1388,7 @@ export function RepoDetailPage({
           if (aliveRef.current) setBusyMessage(null)
         }
       }
-      setBusyMessage(`正在读取 ${blobOrTree.path.split("/").pop() || blobOrTree.path}…`)
+      if (!showFileOpening(`正在读取 ${blobOrTree.path.split("/").pop() || blobOrTree.path}…`)) return
       try {
         const loaded = await loadRepoTextFile(blobOrTree.fullName, blobOrTree.ref, blobOrTree.path)
         if (!aliveRef.current) return
@@ -1484,7 +1484,7 @@ export function RepoDetailPage({
       refreshable={() => loadAll(branch, false, true)}
       overlay={
         busyMessage
-          ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> }
+          ? { alignment: "center", content: <BusyOverlay title={busyMessage} dimBackground={!openingFile} /> }
           : undefined
       }
       toast={

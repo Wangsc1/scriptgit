@@ -35,7 +35,7 @@ import {
 import type { GitHubGist, GitHubGistFile, GitHubGistRevision } from "../types/github"
 import { downloadAndPresentFile } from "../services/fileDownloader"
 import { AvatarView } from "../components/AvatarView"
-import { BusyOverlay } from "../components/BusyOverlay"
+import { BusyOverlay, useFileBusy } from "../components/BusyOverlay"
 import { DiffViewer } from "../components/DiffViewer"
 import { toastContent } from "../components/Toast"
 import { useToast } from "../hooks/useToast"
@@ -108,7 +108,7 @@ function GistRevisionDetailPage({
   const [parentLoadError, setParentLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const { busyMessage, setBusyMessage, showFileOpening, openingFile } = useFileBusy()
   const [activeFile, setActiveFile] = useState<{
     filename: string
     content: string
@@ -191,7 +191,7 @@ function GistRevisionDetailPage({
       })
       return
     }
-    setBusyMessage(`正在拉取 ${file.filename} 完整内容…`)
+    if (!showFileOpening(`正在拉取 ${file.filename} 完整内容…`)) return
     try {
       const fullText = await fetchGistRawContent(file.rawUrl)
       if (!aliveRef.current) return
@@ -242,7 +242,7 @@ function GistRevisionDetailPage({
       {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={loadSnapshots}
-      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
+      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} dimBackground={!openingFile} /> } : undefined}
       toast={
         toastState
           ? {

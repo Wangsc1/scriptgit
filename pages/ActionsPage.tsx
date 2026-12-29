@@ -49,7 +49,7 @@ import { getRepoSnapshot } from "../services/detailCache"
 import { canWriteRepo } from "../utils/github"
 import { parseWorkflowDispatchInputs, type WorkflowDispatchInputSpec } from "../utils/workflowDispatch"
 import { AvatarView } from "../components/AvatarView"
-import { BusyOverlay } from "../components/BusyOverlay"
+import { BusyOverlay, useFileBusy } from "../components/BusyOverlay"
 import { FormRow } from "../components/FormRow"
 import { FormSheet } from "../components/FormSheet"
 import { useObservableField } from "../hooks/useObservableField"
@@ -419,7 +419,7 @@ export function ActionsPage({
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [busyMessage, setBusyMessage] = useState<string | null>(null)
+  const { busyMessage, setBusyMessage, showFileOpening, openingFile } = useFileBusy()
   const { toastState, showToast, handleToastChanged, toastPresented } = useToast()
 
   const [navTarget, setNavTarget] = useState<
@@ -643,7 +643,7 @@ export function ActionsPage({
   async function handleOpenWorkflowYaml(wf: ActionWorkflow) {
     if (!wf.path) return
     const targetBranch = branches.includes(defaultBranch) ? defaultBranch : branches[0] || defaultBranch
-    setBusyMessage(`正在读取 ${wf.name}…`)
+    if (!showFileOpening(`正在读取 ${wf.name}…`)) return
     try {
       const loaded = await loadRepoTextFile(fullName, targetBranch, wf.path)
       if (!aliveRef.current) return
@@ -767,7 +767,7 @@ export function ActionsPage({
       {...groupedNavigation}
       tabBarVisibility="hidden"
       refreshable={handleRefresh}
-      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} /> } : undefined}
+      overlay={busyMessage ? { alignment: "center", content: <BusyOverlay title={busyMessage} dimBackground={!openingFile} /> } : undefined}
       onAppear={() => {
         visibleRef.current = true
         if (detailMutatedRef.current) {
