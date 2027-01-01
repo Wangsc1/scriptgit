@@ -155,6 +155,25 @@ function actionRunBrief(run: ActionRun): { icon: string; color: any; label: stri
   }
 }
 
+function NavIcon({ icon, iconNode, radius = 8.5 }: {
+  icon: string
+  iconNode?: VirtualNode
+  radius?: number
+}) {
+  return (
+    <ZStack
+      alignment="center"
+      frame={{ width: 32, height: 32 }}
+      background={<RoundedRectangle cornerRadius={radius} fill={BRANCH.wash} />}
+      fixedSize
+    >
+      {iconNode ?? (
+        <Image systemName={icon} font={14} fontWeight="semibold" foregroundStyle={BRANCH.accent} />
+      )}
+    </ZStack>
+  )
+}
+
 function NavItemRow({
   icon,
   iconNode,
@@ -162,8 +181,6 @@ function NavItemRow({
   subtitle,
   trailing,
   trailingNode,
-  fgColor,
-  bgColor,
 }: {
   icon: string
   iconNode?: VirtualNode
@@ -171,21 +188,10 @@ function NavItemRow({
   subtitle?: string
   trailing?: string
   trailingNode?: VirtualNode
-  fgColor: string | { light: string; dark: string }
-  bgColor: { light: string; dark: string }
 }) {
   return (
     <HStack alignment="center" spacing={11} padding={{ vertical: 2 }}>
-      <ZStack
-        alignment="center"
-        frame={{ width: 32, height: 32 }}
-        background={<RoundedRectangle cornerRadius={8.5} fill={bgColor} />}
-        fixedSize
-      >
-        {iconNode ?? (
-          <Image systemName={icon} font={14} fontWeight="semibold" foregroundStyle={fgColor as any} />
-        )}
-      </ZStack>
+      <NavIcon icon={icon} iconNode={iconNode} />
       <VStack alignment="leading" spacing={2}>
         <Text font={15} fontWeight="medium" foregroundStyle={COLOR_LABEL} lineLimit={1}>
           {title}
@@ -2161,14 +2167,7 @@ export function RepoDetailPage({
 
       <Section header={<Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink}>代码</Text>}>
         <HStack alignment="center" spacing={10} padding={{ vertical: 2 }}>
-          <ZStack
-            alignment="center"
-            frame={{ width: 32, height: 32 }}
-            background={<RoundedRectangle cornerRadius={8} fill={BADGE_BG.blue} />}
-            fixedSize
-          >
-            <Image systemName="arrow.triangle.branch" font={14} fontWeight="semibold" foregroundStyle={COLOR_ACCENT} />
-          </ZStack>
+          <NavIcon icon="arrow.triangle.branch" radius={8} />
           {branches.length > 0 ? (
             <Picker
               title="当前分支"
@@ -2205,8 +2204,6 @@ export function RepoDetailPage({
             icon="folder"
             title="代码与文件"
             trailing={branch || repo?.defaultBranch || ""}
-            fgColor={COLOR_ACCENT}
-            bgColor={BADGE_BG.blue}
           />
         </NavigationLink>
 
@@ -2234,8 +2231,6 @@ export function RepoDetailPage({
             icon="arrow.triangle.branch"
             title="分支与标签"
             trailing={branches.length > 0 ? `${branches.length} 个分支` : undefined}
-            fgColor={COLOR_PURPLE}
-            bgColor={BADGE_BG.purple}
           />
         </NavigationLink>
 
@@ -2246,8 +2241,6 @@ export function RepoDetailPage({
             icon="clock.arrow.circlepath"
             title="提交历史"
             trailing={commitsTrailing}
-            fgColor={BRANCH.accent}
-            bgColor={BADGE_BG.green}
           />
         </NavigationLink>
       </Section>
@@ -2258,8 +2251,6 @@ export function RepoDetailPage({
             icon="smallcircle.filled.circle"
             title="Issues"
             trailing={issuesTrailing}
-            fgColor={COLOR_GREEN}
-            bgColor={BADGE_BG.green}
           />
         </NavigationLink>
 
@@ -2268,8 +2259,6 @@ export function RepoDetailPage({
             icon="arrow.triangle.merge"
             title="Pull Requests"
             trailing={pullsTrailing}
-            fgColor={BRANCH.purple}
-            bgColor={BADGE_BG.purple}
           />
         </NavigationLink>
 
@@ -2292,8 +2281,6 @@ export function RepoDetailPage({
                 </HStack>
               ) : undefined
             }
-            fgColor={COLOR_ORANGE}
-            bgColor={BADGE_BG.orange}
           />
         </NavigationLink>
 
@@ -2311,8 +2298,6 @@ export function RepoDetailPage({
             title="Releases"
             subtitle={latestReleaseSubtitle}
             trailing={releasesTrailing}
-            fgColor={COLOR_RED}
-            bgColor={BADGE_BG.red}
           />
         </NavigationLink>
 
@@ -2333,8 +2318,6 @@ export function RepoDetailPage({
                   foregroundStyle={COLOR_SECONDARY_LABEL}
                 />
               }
-              fgColor={COLOR_SECONDARY_LABEL}
-              bgColor={BADGE_BG.gray}
             />
           </Button>
         ) : null}
@@ -2352,8 +2335,6 @@ export function RepoDetailPage({
               icon="person.2.fill"
               title="贡献者"
               trailing={contributorsCount != null ? String(contributorsCount) : undefined}
-              fgColor={COLOR_ORANGE}
-              bgColor={BADGE_BG.orange}
             />
           </NavigationLink>
         ) : null}
@@ -2371,8 +2352,6 @@ export function RepoDetailPage({
               icon="star.fill"
               title="星标用户"
               trailing={repo?.stargazersCount != null ? String(repo.stargazersCount) : undefined}
-              fgColor={COLOR_ORANGE}
-              bgColor={BADGE_BG.orange}
             />
           </NavigationLink>
         ) : null}
@@ -2390,8 +2369,6 @@ export function RepoDetailPage({
               icon="eye.fill"
               title="关注者"
               trailing={repo?.subscribersCount != null ? String(repo.subscribersCount) : undefined}
-              fgColor={BRANCH.gold}
-              bgColor={BADGE_BG.amber}
             />
           </NavigationLink>
         ) : null}
@@ -2410,8 +2387,6 @@ export function RepoDetailPage({
               iconNode={<ForkIcon size={15} lightColor={BRANCH.accent.light} darkColor={BRANCH.accent.dark} />}
               title="Fork 列表"
               trailing={repo?.forksCount != null ? String(repo.forksCount) : undefined}
-              fgColor={COLOR_GREEN}
-              bgColor={BADGE_BG.green}
             />
           </NavigationLink>
         ) : null}
@@ -2429,8 +2404,6 @@ export function RepoDetailPage({
             <NavItemRow
               icon="shield.lefthalf.filled"
               title="高级设置与安全"
-              fgColor={COLOR_PURPLE}
-              bgColor={BADGE_BG.purple}
             />
           </NavigationLink>
         ) : null}
@@ -2443,8 +2416,6 @@ export function RepoDetailPage({
               icon="scale.3d"
               title="许可"
               trailing={licenseLabel}
-              fgColor={COLOR_RED}
-              bgColor={BADGE_BG.red}
             />
           </NavigationLink>
         ) : null}
@@ -2454,8 +2425,6 @@ export function RepoDetailPage({
             <NavItemRow
               icon="bubble.left.and.bubble.right.fill"
               title="Discussions"
-              fgColor={COLOR_PURPLE}
-              bgColor={BADGE_BG.purple}
             />
           </NavigationLink>
         ) : null}
@@ -2465,8 +2434,6 @@ export function RepoDetailPage({
             <NavItemRow
               icon="chart.bar.fill"
               title="流量统计（近 14 天）"
-              fgColor={COLOR_ACCENT}
-              bgColor={BADGE_BG.blue}
             />
           </NavigationLink>
         ) : null}
@@ -2507,8 +2474,6 @@ export function RepoDetailPage({
             icon="scale.3d"
             title="许可"
             trailing="无"
-            fgColor={COLOR_RED}
-            bgColor={BADGE_BG.red}
           />
         ) : null}
       </Section>

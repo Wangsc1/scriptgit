@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.107')
+    assert.equal(pkg.version, '2.108')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -820,6 +820,22 @@ async function main() {
         parent: { fullName: 'danger-dream/openbear', url: '', defaultBranch: 'main' },
       },
     })
+    function checkNavIcons(tree, count) {
+      const tiles = all(expand(tree)).filter(n => n.type === 'ZStack' && n.props.frame?.width === 32 && n.props.frame?.height === 32)
+      assert.equal(tiles.length, count)
+      for (const tile of tiles) {
+        assert.deepEqual(tile.props.background.props.fill, {light:'#eaeaea', dark:'#343434'})
+        const icon = tile.children[0]
+        if (icon.type === 'SVG') {
+          assert.ok(icon.props.code.light.includes('fill="#000000"'))
+          assert.ok(icon.props.code.dark.includes('fill="#ffffff"'))
+        } else {
+          assert.equal(icon.type, 'Image')
+          assert.deepEqual(icon.props.foregroundStyle, {light:'#000000', dark:'#ffffff'}, icon.props.systemName)
+        }
+      }
+    }
+    checkNavIcons(hFork.tree, 9)
     const forkTree = JSON.stringify(expand(hFork.tree))
     assert.ok(forkTree.includes('复刻自') && forkTree.includes('danger-dream/openbear'), 'forked repo shows parent origin line')
     assert.ok(forkTree.includes('"更多"'), 'RepoDetailPage initially collapses 更多 row')
@@ -855,7 +871,21 @@ async function main() {
     assert.ok(expandedTree.includes('贡献者'), 'expanded 更多 shows 贡献者')
     assert.ok(expandedTree.includes('关注者'), 'expanded 更多 shows 关注者')
     assert.ok(expandedTree.includes('许可') && expandedTree.includes('"无"'), 'expanded 更多 shows 许可 无 when repo has no license')
+    checkNavIcons(hFork.tree, 13)
     hFork.unmount()
+
+    auth.setToken('mock-repo-icons')
+    const hAdmin = mount(RepoDetailCheck, {
+      fullName:'owner/project', initialRepo:{name:'project', fullName:'owner/project', ownerLogin:'owner',
+        defaultBranch:'main', permissions:{admin:true, push:true, pull:true}, license:{spdxId:'MIT', name:'MIT License'}},
+    })
+    try {
+      all(hAdmin.tree).find(n => n.type === 'Button' && n.children[0]?.props?.title === '更多').props.action()
+      checkNavIcons(hAdmin.render(), 16)
+    } finally {
+      hAdmin.unmount()
+      auth.clearToken()
+    }
 
     // (i) 贡献者 / 关注者 / 许可 API 与三个子页挂载校验
     assert.equal(await api.getRepoContributorsCount('Wangsc1/openbear'), 3)
