@@ -193,6 +193,28 @@ async function main() {
       assert.equal(all(view).filter(n => n.type === 'Text' && n.children.includes('Fork')).length, isFork ? 1 : 0)
       const count = stats.children.find(n => find(n, 'ForkIcon'))
       assert.equal(count.children[1].children[0], isFork ? '0' : '12')
+      const updated = get('utils/format.ts').relativeTime(row.props.repo.updatedAt)
+      const time = stats.children.at(-1)
+      assert.equal(stats.props.alignment, 'center')
+      assert.ok(stats.children.some(n => all(n).some(c => c.props.systemName === 'star')))
+      assert.equal(time.type, 'Text')
+      assert.deepEqual(time.children, [updated])
+      assert.deepEqual(time.props.frame, {maxWidth:'infinity', alignment:'trailing'})
+      assert.equal(time.props.lineLimit, 1)
+      assert.equal(all(title).some(n => n.children.includes(updated)), false)
+      if (filter === 'starred') {
+        const repo = {...row.props.repo, fullName:'NousResearch/hermes-agent', language:'Jupyter Notebook',
+          stargazersCount:278600, forksCount:64000, description:null, pushedAt:now, updatedAt:old}
+        const content = row.type({...row.props,repo}).children[1]
+        assert.equal(content.children.length, 2)
+        assert.equal(content.children[0].children[0].children[0], repo.fullName)
+        const bottom = content.children[1]
+        assert.equal(bottom.children.at(-1).children[0], get('utils/format.ts').relativeTime(now))
+        const language = find(bottom,'LanguageDot')
+        assert.equal(language.type(language.props).props.fixedSize, false)
+        const undated = row.type({...row.props,repo:{...repo,pushedAt:null,updatedAt:'invalid'}})
+        assert.equal(all(undated).some(n => n.props.frame?.alignment === 'trailing'), false)
+      }
       if (!isFork) continue
       const badge = title.children[1]
       assert.equal(badge.props.background.type, 'Capsule')
@@ -207,7 +229,7 @@ async function main() {
     }
   }
   list.unmount()
-  console.log('PASS Fork identity badge independent of counts in all four repository filters')
+  console.log('PASS bottom-right update time and independent Fork badge in all four repository filters')
 
   store.writeCachedNotifications(messages)
   preload.markChannelSynced('notifications', {page: 1, hasMore: true})

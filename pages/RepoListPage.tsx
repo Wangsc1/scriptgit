@@ -198,11 +198,6 @@ function RepoRow({
             <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
           ) : null}
           <Spacer minLength={0} />
-          {updated ? (
-            <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1} minimumScaleFactor={0.75}>
-              {updated}
-            </Text>
-          ) : null}
         </HStack>
 
         {repo.description ? (
@@ -212,7 +207,7 @@ function RepoRow({
         ) : null}
 
         <HStack alignment="center" spacing={10}>
-          {repo.language ? <LanguageDot language={repo.language} fontSize={12} dotSize={8} /> : null}
+          {repo.language ? <LanguageDot language={repo.language} fontSize={12} dotSize={8} fixedSize={!updated} /> : null}
           <HStack spacing={4} foregroundStyle={BRANCH.muted} fixedSize>
             <Image systemName="star" font={11} />
             <Text font={12}>{formatCompactCount(repo.stargazersCount)}</Text>
@@ -223,7 +218,13 @@ function RepoRow({
               <Text font={12} foregroundStyle={BRANCH.muted}>{formatCompactCount(repo.forksCount)}</Text>
             </HStack>
           ) : null}
-          {repo.archived ? <Text font={11} foregroundStyle={BRANCH.gold}>已归档</Text> : null}
+          {repo.archived ? <Text font={11} foregroundStyle={BRANCH.gold} lineLimit={1}>已归档</Text> : null}
+          {updated ? (
+            <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1} minimumScaleFactor={0.75}
+              frame={{ maxWidth: "infinity", alignment: "trailing" }}>
+              {updated}
+            </Text>
+          ) : null}
         </HStack>
       </VStack>
     </HStack>

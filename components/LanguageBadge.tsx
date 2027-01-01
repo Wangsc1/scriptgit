@@ -14,13 +14,15 @@ export function LanguageDot({
   language,
   fontSize = 12,
   dotSize = 8,
+  fixedSize = true,
 }: {
   language: string
   fontSize?: number
   dotSize?: number
+  fixedSize?: boolean
 }) {
   return (
-    <HStack alignment="center" spacing={5} fixedSize>
+    <HStack alignment="center" spacing={5} fixedSize={fixedSize}>
       <Circle fill={languageColor(language) as any} frame={{ width: dotSize, height: dotSize }} />
       <Text font={fontSize} foregroundStyle={COLOR_SECONDARY_LABEL} lineLimit={1}>
         {language}
