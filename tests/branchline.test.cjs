@@ -188,6 +188,8 @@ async function main() {
     for (const row of rows) {
       const view = row.type(row.props)
       const title = view.children[1].children[0]
+      assert.equal(title.children[0].props.font, 15)
+      assert.equal(title.children[0].props.fontWeight, 'bold')
       const stats = view.children[1].children.at(-1)
       const isFork = row.props.repo.fork
       assert.equal(all(view).filter(n => n.type === 'Text' && n.children.includes('Fork')).length, isFork ? 1 : 0)

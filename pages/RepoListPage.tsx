@@ -180,7 +180,7 @@ function RepoRow({
 
       <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         <HStack alignment="center" spacing={6}>
-          <Text font={16} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>
+          <Text font={15} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>
             {showOwner ? repo.fullName : repo.name}
           </Text>
           {repo.fork ? (
