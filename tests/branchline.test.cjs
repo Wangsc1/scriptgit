@@ -188,14 +188,15 @@ async function main() {
     for (const row of rows) {
       const view = row.type(row.props)
       const lines = view.children[1].children
-      const title = lines.find(n => n.type === 'HStack')
+      const title = lines[row.props.repo.ownerLogin ? 1 : 0]
       assert.deepEqual(title.children[0].children, [row.props.repo.name])
       if (row.props.repo.ownerLogin) {
-        assert.equal(lines[0].type, 'Text')
-        assert.deepEqual(lines[0].children, [row.props.repo.ownerLogin])
+        assert.equal(lines[0].type, 'HStack')
+        assert.deepEqual(lines[0].children[0].children, [row.props.repo.ownerLogin])
         assert.equal(lines[1], title)
         const own = row.type({...row.props,currentLogin:'test',forceFullName:false})
-        assert.equal(own.children[1].children[0].type, 'HStack')
+        assert.deepEqual(own.children[1].children[0].children[0].children, [row.props.repo.name])
+        assert.equal(own.children[1].children[0].children.at(-1).type, 'Text')
       } else assert.equal(lines[0], title)
       assert.equal(title.children[0].props.font, 15)
       assert.equal(title.children[0].props.fontWeight, 'bold')
@@ -205,28 +206,28 @@ async function main() {
       const count = stats.children.find(n => find(n, 'ForkIcon'))
       assert.equal(count.children[1].children[0], isFork ? '0' : '12')
       const updated = get('utils/format.ts').relativeTime(row.props.repo.updatedAt)
-      const time = stats.children.at(-1)
+      const time = lines[0].children.at(-1)
       assert.equal(stats.props.alignment, 'center')
       assert.ok(stats.children.some(n => all(n).some(c => c.props.systemName === 'star')))
       assert.equal(time.type, 'Text')
       assert.deepEqual(time.children, [updated])
-      assert.deepEqual(time.props.frame, {maxWidth:'infinity', alignment:'trailing'})
+      assert.equal(lines[0].children.at(-2).type, 'Spacer')
       assert.equal(time.props.lineLimit, 1)
-      assert.equal(all(title).some(n => n.children.includes(updated)), false)
+      assert.equal(all(view).filter(n => n.children.includes(updated)).length, 1)
       if (filter === 'starred') {
         const repo = {...row.props.repo, fullName:'NginxProxyManager/nginx-proxy-manager',
           ownerLogin:undefined, name:'nginx-proxy-manager', language:'Jupyter Notebook',
           stargazersCount:278600, forksCount:64000, description:null, pushedAt:now, updatedAt:old}
         const content = row.type({...row.props,repo}).children[1]
         assert.equal(content.children.length, 3)
-        assert.deepEqual(content.children[0].children, ['NginxProxyManager'])
+        assert.deepEqual(content.children[0].children[0].children, ['NginxProxyManager'])
         assert.deepEqual(content.children[1].children[0].children, [repo.name])
         const bottom = content.children[2]
-        assert.equal(bottom.children.at(-1).children[0], get('utils/format.ts').relativeTime(now))
+        assert.equal(content.children[0].children.at(-1).children[0], get('utils/format.ts').relativeTime(now))
         const language = find(bottom,'LanguageDot')
         assert.equal(language.type(language.props).props.fixedSize, false)
         const undated = row.type({...row.props,repo:{...repo,pushedAt:null,updatedAt:'invalid'}})
-        assert.equal(all(undated).some(n => n.props.frame?.alignment === 'trailing'), false)
+        assert.equal(undated.children[1].children[0].children.at(-1).type, 'Spacer')
       }
       if (!isFork) continue
       const badge = title.children[1]
@@ -242,7 +243,7 @@ async function main() {
     }
   }
   list.unmount()
-  console.log('PASS bottom-right update time and independent Fork badge in all four repository filters')
+  console.log('PASS top-right update time and independent Fork badge in all four repository filters')
 
   store.writeCachedNotifications(messages)
   preload.markChannelSynced('notifications', {page: 1, hasMore: true})

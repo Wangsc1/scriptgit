@@ -127,7 +127,6 @@ import {
   TopicSearchReposPage,
 } from "./RepoMorePages"
 import { relativeTime } from "../utils/format"
-import { StackArt } from "../components/BranchOverview"
 import { BRANCH, CARD_BORDER, SOFT_BG, languageColor, paperNavigation } from "../constants/theme"
 import {
   COLOR_ACCENT,
@@ -1877,9 +1876,6 @@ export function RepoDetailPage({
               <Text font={22} fontWeight="bold" foregroundStyle={BRANCH.heroInk} lineLimit={2} minimumScaleFactor={0.75}>
                 {displayTitle}
               </Text>
-            </VStack>
-            <VStack padding={{ top: -6, trailing: -8 }}>
-              <StackArt width={64} />
             </VStack>
           </HStack>
 

@@ -140,6 +140,11 @@ function RepoRow({
     ? repo.ownerLogin || (repo.fullName.includes("/") ? repo.fullName.split("/")[0] : "")
     : ""
   const updated = safeRelativeUpdated(repo.pushedAt || repo.updatedAt)
+  const updateLabel = updated ? (
+    <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1} fixedSize>
+      {updated}
+    </Text>
+  ) : null
   const badgeIcon = repo.archived
     ? "archivebox.fill"
     : repo.private
@@ -182,9 +187,13 @@ function RepoRow({
 
       <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         {owner ? (
-          <Text font={12} fontWeight="medium" foregroundStyle={BRANCH.muted} lineLimit={1}>
-            {owner}
-          </Text>
+          <HStack alignment="center" spacing={6}>
+            <Text font={12} fontWeight="medium" foregroundStyle={BRANCH.muted} lineLimit={1}>
+              {owner}
+            </Text>
+            <Spacer minLength={0} />
+            {updateLabel}
+          </HStack>
         ) : null}
         <HStack alignment="center" spacing={6}>
           <Text font={15} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>
@@ -205,6 +214,7 @@ function RepoRow({
             <Image systemName="star.fill" font={10} foregroundStyle={COLOR_ORANGE} />
           ) : null}
           <Spacer minLength={0} />
+          {!owner ? updateLabel : null}
         </HStack>
 
         {repo.description ? (
@@ -214,7 +224,7 @@ function RepoRow({
         ) : null}
 
         <HStack alignment="center" spacing={10}>
-          {repo.language ? <LanguageDot language={repo.language} fontSize={12} dotSize={8} fixedSize={!updated} /> : null}
+          {repo.language ? <LanguageDot language={repo.language} fontSize={12} dotSize={8} fixedSize={false} /> : null}
           <HStack spacing={4} foregroundStyle={BRANCH.muted} fixedSize>
             <Image systemName="star" font={11} />
             <Text font={12}>{formatCompactCount(repo.stargazersCount)}</Text>
@@ -226,12 +236,6 @@ function RepoRow({
             </HStack>
           ) : null}
           {repo.archived ? <Text font={11} foregroundStyle={BRANCH.gold} lineLimit={1}>已归档</Text> : null}
-          {updated ? (
-            <Text font={11} foregroundStyle={BRANCH.muted} lineLimit={1} minimumScaleFactor={0.75}
-              frame={{ maxWidth: "infinity", alignment: "trailing" }}>
-              {updated}
-            </Text>
-          ) : null}
         </HStack>
       </VStack>
     </HStack>
