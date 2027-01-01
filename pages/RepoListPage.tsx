@@ -136,7 +136,9 @@ function RepoRow({
     repo.ownerLogin &&
       (!currentLogin || repo.ownerLogin.toLowerCase() !== currentLogin.toLowerCase())
   )
-  const showOwner = forceFullName || isOtherOwner
+  const owner = forceFullName || isOtherOwner
+    ? repo.ownerLogin || (repo.fullName.includes("/") ? repo.fullName.split("/")[0] : "")
+    : ""
   const updated = safeRelativeUpdated(repo.pushedAt || repo.updatedAt)
   const badgeIcon = repo.archived
     ? "archivebox.fill"
@@ -179,9 +181,14 @@ function RepoRow({
       )}
 
       <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+        {owner ? (
+          <Text font={12} fontWeight="medium" foregroundStyle={BRANCH.muted} lineLimit={1}>
+            {owner}
+          </Text>
+        ) : null}
         <HStack alignment="center" spacing={6}>
           <Text font={15} fontWeight="bold" foregroundStyle={BRANCH.ink} lineLimit={1}>
-            {showOwner ? repo.fullName : repo.name}
+            {repo.name}
           </Text>
           {repo.fork ? (
             <HStack alignment="center" spacing={3} padding={{ horizontal: 6, vertical: 1 }}

@@ -41,7 +41,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, 'vendor/index.umd.min.js')), false, 'isomorphic-git bundle removed')
     assert.equal(fs.existsSync(path.join(root, 'services/gitService.ts')), false, 'local gitService removed')
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'script.json'), 'utf8'))
-    assert.equal(pkg.version, '2.105')
+    assert.equal(pkg.version, '2.106')
     assert.deepEqual(pkg.intentInputTypes, ['Text', 'URLs'], 'script.json declares Text and URLs for Share Sheet')
     const idxSrc = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     assert.ok(idxSrc.indexOf('title="Gist"') < idxSrc.indexOf('title="消息"'), '消息 Tab is placed to the right of Gist')
@@ -470,6 +470,13 @@ async function main() {
 
     // 确认他人仓库在 RepoDetailPage 的右上角菜单中隐藏修改简介/私有/删仓菜单项
     const hOther = mount(RepoDetailPage, { fullName: 'crhywun/g1-acq', initialRepo: { name: 'g1-acq', fullName: 'crhywun/g1-acq', ownerLogin: 'crhywun', url: '', private: false, description: 'other', defaultBranch: 'main', updatedAt: '2026-11-29T00:00:00Z', stargazersCount: 1864, forksCount: 428, fork: false } })
+    const header = all(hOther.tree).find(n => n.type === 'HStack' && n.children[2]?.children?.[0]?.type?.name === 'StackArt')
+    assert.equal(header.props.alignment, 'top')
+    assert.equal(header.children[0].children[0].type.name, 'AvatarView')
+    assert.equal(header.children[1].props.frame.maxWidth, 'infinity')
+    assert.equal(header.children[1].children[1].children[0], 'g1-acq')
+    assert.deepEqual(header.children[2].props.padding, {top:-6, trailing:-8})
+    assert.equal(header.children[2].children[0].props.width, 64)
     const sOtherMenu = JSON.stringify(expand(hOther.tree.props.toolbar.topBarTrailing))
     assert.equal(sOtherMenu.includes('修改仓库简介'), false, 'other repo hides edit description in menu')
     assert.equal(sOtherMenu.includes('设为私有仓库'), false, 'other repo hides set private in menu')

@@ -187,7 +187,16 @@ async function main() {
     assert.equal(rows.length, filter === 'all' ? 2 : 1)
     for (const row of rows) {
       const view = row.type(row.props)
-      const title = view.children[1].children[0]
+      const lines = view.children[1].children
+      const title = lines.find(n => n.type === 'HStack')
+      assert.deepEqual(title.children[0].children, [row.props.repo.name])
+      if (row.props.repo.ownerLogin) {
+        assert.equal(lines[0].type, 'Text')
+        assert.deepEqual(lines[0].children, [row.props.repo.ownerLogin])
+        assert.equal(lines[1], title)
+        const own = row.type({...row.props,currentLogin:'test',forceFullName:false})
+        assert.equal(own.children[1].children[0].type, 'HStack')
+      } else assert.equal(lines[0], title)
       assert.equal(title.children[0].props.font, 15)
       assert.equal(title.children[0].props.fontWeight, 'bold')
       const stats = view.children[1].children.at(-1)
@@ -205,12 +214,14 @@ async function main() {
       assert.equal(time.props.lineLimit, 1)
       assert.equal(all(title).some(n => n.children.includes(updated)), false)
       if (filter === 'starred') {
-        const repo = {...row.props.repo, fullName:'NousResearch/hermes-agent', language:'Jupyter Notebook',
+        const repo = {...row.props.repo, fullName:'NginxProxyManager/nginx-proxy-manager',
+          ownerLogin:undefined, name:'nginx-proxy-manager', language:'Jupyter Notebook',
           stargazersCount:278600, forksCount:64000, description:null, pushedAt:now, updatedAt:old}
         const content = row.type({...row.props,repo}).children[1]
-        assert.equal(content.children.length, 2)
-        assert.equal(content.children[0].children[0].children[0], repo.fullName)
-        const bottom = content.children[1]
+        assert.equal(content.children.length, 3)
+        assert.deepEqual(content.children[0].children, ['NginxProxyManager'])
+        assert.deepEqual(content.children[1].children[0].children, [repo.name])
+        const bottom = content.children[2]
         assert.equal(bottom.children.at(-1).children[0], get('utils/format.ts').relativeTime(now))
         const language = find(bottom,'LanguageDot')
         assert.equal(language.type(language.props).props.fixedSize, false)
